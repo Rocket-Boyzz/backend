@@ -13,7 +13,9 @@ public enum ErrorCode {
 	FORBIDDEN(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
 	NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 대상을 찾을 수 없습니다."),
 	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식입니다."),
+	NOT_ACCEPTABLE(HttpStatus.NOT_ACCEPTABLE, "지원하지 않는 응답 형식입니다."),
 	CONFLICT(HttpStatus.CONFLICT, "현재 상태와 맞지 않는 요청입니다."),
+	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "지원하지 않는 요청 형식입니다."),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다.");
 
 	private final HttpStatus status;
@@ -31,6 +33,18 @@ public enum ErrorCode {
 
 	public String message() {
 		return this.message;
+	}
+
+	/**
+	 * 상태 코드에 대응하는 공통 코드. 대응하는 코드가 없으면 {@code null}.
+	 */
+	public static ErrorCode fromStatus(int status) {
+		for (ErrorCode code : values()) {
+			if (code.status.value() == status) {
+				return code;
+			}
+		}
+		return null;
 	}
 
 }
