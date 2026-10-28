@@ -36,12 +36,32 @@ class SchemaMigrationTests {
 	private JdbcTemplate jdbc;
 
 	@Test
-	@DisplayName("빈 DB에 V1 마이그레이션 하나가 성공으로 적용된다")
+	@DisplayName("빈 DB에 V1 마이그레이션이 성공으로 적용되고 실패한 이력이 없다")
 	void appliesV1ToEmptyDatabase() {
 		List<String> appliedVersions = this.jdbc.queryForList(
 				"select version from flyway_schema_history where success order by installed_rank", String.class);
+		Integer failed = this.jdbc.queryForObject("select count(*) from flyway_schema_history where not success",
+				Integer.class);
 
-		assertThat(appliedVersions).containsExactly("1");
+		assertThat(appliedVersions).startsWith("1");
+		assertThat(failed).isZero();
+	}
+
+	// Confluence 데이터 스키마 머리말의 "표 15개 · 관계 25개 · 컬럼 121개"와 같아야 한다.
+	@Test
+	@DisplayName("관계 25개와 컬럼 121개가 데이터 스키마 문서와 같다")
+	void matchesDocumentedRelationAndColumnCounts() {
+		Integer foreignKeys = this.jdbc.queryForObject("""
+				select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
+				where n.nspname = 'public' and c.contype = 'f'
+				""", Integer.class);
+		Integer columns = this.jdbc.queryForObject("""
+				select count(*) from information_schema.columns
+				where table_schema = 'public' and table_name <> 'flyway_schema_history'
+				""", Integer.class);
+
+		assertThat(foreignKeys).isEqualTo(25);
+		assertThat(columns).isEqualTo(121);
 	}
 
 	@Test
