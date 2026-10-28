@@ -28,7 +28,7 @@ create table "consumerIdentity" (
 );
 create index "consumerIdentity_consumerId_idx" on "consumerIdentity" ("consumerId");
 
--- 기업 계정 [Must] 기업 하나 = 로그인 계정 하나. 가입 때 회사명과 사업자등록번호를 받고 로그인은 아이디·비밀번호로 한다. 관리 화면(상품 관리·대시보드·AI 인사이트)과 상품 등록 도우미만 쓴다.
+-- 기업 계정 [Must] 기업 하나 = 로그인 계정 하나. 가입 때 회사명과 사업자등록번호를 받고 로그인은 아이디·비밀번호로 한다. 기업 관리 화면(상품 관리·대시보드·AI 인사이트)과 상품 등록 도우미만 쓴다.
 create table company (
   id                       uuid default gen_random_uuid() primary key,
   name                     text not null,
@@ -271,7 +271,7 @@ comment on column "consumerIdentity"."consumerId" is '소비자';
 comment on column "consumerIdentity".provider is 'OAuth 제공자';
 comment on column "consumerIdentity"."providerUid" is '제공자가 준 고유 ID';
 comment on column "consumerIdentity"."createdAt" is '연결 시각';
-comment on table company is '기업 계정 [Must] — 기업 하나 = 로그인 계정 하나. 가입 때 회사명과 사업자등록번호를 받고 로그인은 아이디·비밀번호로 한다. 관리 화면(상품 관리·대시보드·AI 인사이트)과 상품 등록 도우미만 쓴다.';
+comment on table company is '기업 계정 [Must] — 기업 하나 = 로그인 계정 하나. 가입 때 회사명과 사업자등록번호를 받고 로그인은 아이디·비밀번호로 한다. 기업 관리 화면(상품 관리·대시보드·AI 인사이트)과 상품 등록 도우미만 쓴다.';
 comment on column company.id is '기업 ID';
 comment on column company.name is '회사명. 운영자 화면에서 거래 기업 확인용, 소비자에게는 노출하지 않음';
 comment on column company."bizRegNo" is '사업자등록번호 10자리(가입 때 1회 입력). 운영자가 거래 기업 확인에 쓰고 로그인에는 쓰지 않는다';
