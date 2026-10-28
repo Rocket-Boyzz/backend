@@ -5,7 +5,8 @@ skills:
   - git-convention
   - code-convention
   - api-convention
-model: sonnet
+model: opus
+effort: high
 ---
 
 받은 작업을 팀 지침에 맞춰 구현한다.
