@@ -16,7 +16,15 @@ public enum ErrorCode {
 	NOT_ACCEPTABLE(HttpStatus.NOT_ACCEPTABLE, "지원하지 않는 응답 형식입니다."),
 	CONFLICT(HttpStatus.CONFLICT, "현재 상태와 맞지 않는 요청입니다."),
 	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "지원하지 않는 요청 형식입니다."),
-	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다.");
+	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다."),
+
+	// 기능별 코드는 공통 코드 뒤에 둔다. fromStatus가 앞에서부터 찾으므로 같은 상태의 공통 코드가 먼저 나와야 한다.
+
+	// 소비자 가입·프로필 (API 명세서 §4)
+	PROFILE_REQUIRED(HttpStatus.BAD_REQUEST, "연령대와 성별을 선택해 주세요. 기업 분석에 집계 단위로만 사용합니다."),
+	INVALID_PROFILE_VALUE(HttpStatus.BAD_REQUEST, "연령대 또는 성별 값이 올바르지 않습니다."),
+	NICKNAME_TAKEN(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
+	UNSUPPORTED_PROVIDER(HttpStatus.BAD_REQUEST, "지원하지 않는 로그인 제공자입니다.");
 
 	private final HttpStatus status;
 

@@ -1,0 +1,103 @@
+package com.naeilmarket.rocket.consumer;
+
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.common.persistence.UniqueConstraints;
+
+/**
+ * 소셜 로그인으로 처음 온 소비자의 가입. OAuth 확인 뒤 받은 provider·providerUid와 프로필 입력
+ * (닉네임·연령대·성별)으로 consumer와 consumerIdentity를 한 트랜잭션에서 만든다. 서버에 임시 저장하지 않는다(ADR-005).
+ *
+ * <p>가입용 토큰 발급·검증과 HTTP 엔드포인트는 ROC-109·ROC-119에서 붙인다.
+ */
+@Service
+public class ConsumerSignupService {
+
+	static final String NICKNAME_UNIQUE_CONSTRAINT = "consumer_nickname_key";
+
+	static final String IDENTITY_UNIQUE_CONSTRAINT = "consumerIdentity_provider_providerUid_key";
+
+	private final ConsumerRepository consumers;
+
+	private final ConsumerIdentityRepository identities;
+
+	public ConsumerSignupService(ConsumerRepository consumers, ConsumerIdentityRepository identities) {
+		this.consumers = consumers;
+		this.identities = identities;
+	}
+
+	/**
+	 * 소비자를 가입시키고 만든 소비자를 돌려준다.
+	 * @param provider OAuth 제공자 코드(kakao·naver·google)
+	 * @param providerUid 제공자가 준 고유 ID
+	 * @param nickname 소비자가 직접 입력한 닉네임
+	 * @param ageGroup 연령대 6구간 값(예: "20대", "60세 이상")
+	 * @param gender 성별 값("여", "남")
+	 * @throws BusinessException 입력이 규칙에 맞지 않거나 이미 쓰는 닉네임·로그인 수단일 때
+	 */
+	@Transactional
+	public Consumer signUp(String provider, String providerUid, String nickname, String ageGroup, String gender) {
+		OAuthProvider oauthProvider = OAuthProvider.fromCode(provider)
+			.orElseThrow(() -> new BusinessException(ErrorCode.UNSUPPORTED_PROVIDER));
+		if (isBlank(providerUid)) {
+			throw invalidField("providerUid", "로그인 수단 ID가 없습니다.");
+		}
+		if (isBlank(nickname)) {
+			throw invalidField("nickname", "닉네임을 입력해 주세요.");
+		}
+		// 둘 중 하나라도 없으면 필수 선택 안내와 수집 목적(집계 단위로만 사용)을 보낸다(FR-001, 03 8장).
+		if (isBlank(ageGroup) || isBlank(gender)) {
+			throw new BusinessException(ErrorCode.PROFILE_REQUIRED);
+		}
+		AgeGroup validAgeGroup = AgeGroup.fromLabel(ageGroup)
+			.orElseThrow(() -> new BusinessException(ErrorCode.INVALID_PROFILE_VALUE));
+		Gender validGender = Gender.fromLabel(gender)
+			.orElseThrow(() -> new BusinessException(ErrorCode.INVALID_PROFILE_VALUE));
+		String trimmedNickname = nickname.strip();
+
+		// 같은 provider + providerUid는 가입이 아니라 기존 계정 로그인 대상이다.
+		if (this.identities.existsByProviderAndProviderUid(oauthProvider, providerUid)) {
+			throw alreadySignedUp();
+		}
+		if (this.consumers.existsByNickname(trimmedNickname)) {
+			throw new BusinessException(ErrorCode.NICKNAME_TAKEN);
+		}
+
+		// 위 확인 뒤 동시에 들어온 가입은 UNIQUE 제약에 걸린다. 같은 오류 코드로 바꾸고 트랜잭션은 롤백한다.
+		try {
+			Consumer consumer = this.consumers.saveAndFlush(new Consumer(trimmedNickname, validAgeGroup, validGender));
+			this.identities.saveAndFlush(new ConsumerIdentity(consumer, oauthProvider, providerUid));
+			return consumer;
+		}
+		catch (DataIntegrityViolationException ex) {
+			if (UniqueConstraints.isViolated(ex, NICKNAME_UNIQUE_CONSTRAINT)) {
+				throw new BusinessException(ErrorCode.NICKNAME_TAKEN);
+			}
+			if (UniqueConstraints.isViolated(ex, IDENTITY_UNIQUE_CONSTRAINT)) {
+				throw alreadySignedUp();
+			}
+			throw ex;
+		}
+	}
+
+	private static boolean isBlank(String value) {
+		return value == null || value.isBlank();
+	}
+
+	private static BusinessException invalidField(String field, String reason) {
+		return new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
+				Map.of("fields", List.of(Map.of("field", field, "reason", reason))));
+	}
+
+	private static BusinessException alreadySignedUp() {
+		return new BusinessException(ErrorCode.CONFLICT, "이미 가입된 계정입니다.", Map.of());
+	}
+
+}
