@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -458,6 +459,43 @@ class ShoppingProductApiTests {
 		assertProductNotFound(this.mvc.perform(as(get(PRODUCTS + "/" + hidden), AccountRole.OPERATOR)).andReturn());
 	}
 
+	// ===== 응답 필드: 기업 정보 없음 =====
+
+	@Test
+	@DisplayName("테스트 상품(upcoming)도 목록·상세 응답에 companyId와 회사명이 없다")
+	void responsesHaveNoCompanyInformation() throws Exception {
+		int categoryId = insertCategory();
+		String companyName = "숨겨야할회사-" + UUID.randomUUID();
+		UUID companyId = insertCompany(companyName);
+		UUID productId = product(categoryId).company(companyId).name("테스트 상품").insert();
+
+		MvcResult list = this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(categoryId))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.length()").value(2))
+			.andExpect(jsonPath("$.items.length()").value(1))
+			.andExpect(jsonPath("$.items[0].length()").value(7))
+			.andExpect(jsonPath("$.items[0].id").value(productId.toString()))
+			.andExpect(jsonPath("$.items[0].productType").value("upcoming"))
+			.andExpect(jsonPath("$.items[0].categoryId").value(categoryId))
+			.andExpect(jsonPath("$.items[0].name").value("테스트 상품"))
+			.andExpect(jsonPath("$.items[0].price").value(3_500))
+			.andExpect(jsonPath("$.items[0].unitLabel").value("500g"))
+			.andExpect(jsonPath("$.items[0].imageUrl").isEmpty())
+			.andReturn();
+		MvcResult detail = this.mvc.perform(asConsumer(get(PRODUCTS + "/" + productId)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.length()").value(8))
+			.andExpect(jsonPath("$.productType").value("upcoming"))
+			.andReturn();
+
+		for (MvcResult result : List.of(list, detail)) {
+			assertThat(body(result)).doesNotContain("companyId")
+				.doesNotContain("companyName")
+				.doesNotContain(companyId.toString())
+				.doesNotContain(companyName);
+		}
+	}
+
 	// ===== 도우미 =====
 
 	private static void assertUnauthorized(MvcResult result) throws Exception {
@@ -553,12 +591,21 @@ class ShoppingProductApiTests {
 				(companyId != null) ? "upload" : "internal", "test/" + UUID.randomUUID() + ".png");
 	}
 
+	private UUID insertCompany(String name) {
+		String bizRegNo = String.format("%010d", ThreadLocalRandom.current().nextLong(10_000_000_000L));
+		return this.jdbc.queryForObject("""
+				insert into company (name, "bizRegNo", "loginId", "passwordHash")
+				values (?, ?, ?, 'not-a-real-hash') returning id""", UUID.class, name, bizRegNo,
+				"shop_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+	}
+
 	private ProductFixture product(int categoryId) {
 		return new ProductFixture(categoryId);
 	}
 
 	/**
-	 * 진열 상품 한 행. 기본값은 기존 상품(existing, 기업 없음)·listed·지금 시각이다.
+	 * 진열 상품 한 행. 기본값은 기존 상품(existing, 기업 없음)·listed·지금 시각이다. {@link #company}를 주면 승인된 등록 건·수정본과
+	 * 연결된 테스트 상품(upcoming)으로 넣는다.
 	 */
 	private final class ProductFixture {
 
@@ -578,7 +625,7 @@ class ShoppingProductApiTests {
 
 		private String[] keywords = {};
 
-		private UUID id;
+		private UUID companyId;
 
 		ProductFixture(int categoryId) {
 			this.categoryId = categoryId;
@@ -604,19 +651,40 @@ class ShoppingProductApiTests {
 			return this;
 		}
 
-		ProductFixture id(UUID id) {
-			this.id = id;
+		ProductFixture company(UUID companyId) {
+			this.companyId = companyId;
 			return this;
 		}
 
 		UUID insert() {
-			UUID imageId = insertImage(null);
-			return ShoppingProductApiTests.this.jdbc.queryForObject("""
-					insert into product (id, "productType", "categoryId", name, price, "unitLabel", description, keywords,
-					  "mainProductImageId", status, "listedAt")
-					values (coalesce(?, gen_random_uuid()), 'existing', ?, ?, ?, ?, ?, cast(? as text[]), ?, ?, ?)
-					returning id""", UUID.class, this.id, this.categoryId, this.name, this.price, this.unitLabel,
-					this.description, this.keywords, imageId, this.status, Timestamp.from(this.listedAt));
+			JdbcTemplate jdbc = ShoppingProductApiTests.this.jdbc;
+			UUID imageId = insertImage(this.companyId);
+			UUID revisionId = null;
+			UUID draftId = null;
+			if (this.companyId != null) {
+				draftId = jdbc.queryForObject("""
+						insert into "productDraft" ("companyId", "entryPath") values (?, 'direct') returning id""",
+						UUID.class, this.companyId);
+				revisionId = jdbc.queryForObject("""
+						insert into "productRevision" ("productDraftId", "revisionNo", name, "categoryId", price,
+						  "unitLabel", "companyDescription", keywords, description, "mainProductImageId")
+						values (?, 1, ?, ?, ?, ?, ?, cast(? as text[]), ?, ?) returning id""", UUID.class, draftId,
+						this.name, this.categoryId, this.price, this.unitLabel, this.description, this.keywords,
+						this.description, imageId);
+			}
+			UUID productId = jdbc.queryForObject("""
+					insert into product ("productType", "categoryId", "companyId", name, price, "unitLabel", description,
+					  keywords, "mainProductImageId", "publishedProductRevisionId", status, "listedAt")
+					values (?, ?, ?, ?, ?, ?, ?, cast(? as text[]), ?, ?, ?, ?)
+					returning id""", UUID.class, (this.companyId != null) ? "upcoming" : "existing", this.categoryId,
+					this.companyId, this.name, this.price, this.unitLabel, this.description, this.keywords, imageId,
+					revisionId, this.status, Timestamp.from(this.listedAt));
+			if (draftId != null) {
+				jdbc.update("""
+						update "productDraft" set status = 'approved', "latestProductRevisionId" = ?, "productId" = ?
+						where id = ?""", revisionId, productId, draftId);
+			}
+			return productId;
 		}
 
 	}
