@@ -11,6 +11,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.naeilmarket.rocket.hello.dto.HelloRequest;
+import com.naeilmarket.rocket.hello.dto.HelloResponse;
+
 /**
  * 템플릿 동작 확인용 샘플 API. 실제 기능 API를 만들면 지워도 된다.
  */
@@ -26,12 +29,6 @@ public class HelloController {
 	@PostMapping
 	public HelloResponse helloBody(@Valid @RequestBody HelloRequest request) {
 		return new HelloResponse("Hello, " + request.name() + "!");
-	}
-
-	public record HelloRequest(@NotBlank @Size(max = 20) String name) {
-	}
-
-	public record HelloResponse(String message) {
 	}
 
 }

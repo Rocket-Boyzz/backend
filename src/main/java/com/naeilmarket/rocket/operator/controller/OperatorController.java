@@ -1,7 +1,5 @@
 package com.naeilmarket.rocket.operator.controller;
 
-import java.util.UUID;
-
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -12,6 +10,9 @@ import org.springframework.web.bind.annotation.RestController;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthTokenIssuer;
 import com.naeilmarket.rocket.common.security.AuthTokenIssuer.IssuedTokens;
+import com.naeilmarket.rocket.operator.dto.OperatorLoginRequest;
+import com.naeilmarket.rocket.operator.dto.OperatorLoginResponse;
+import com.naeilmarket.rocket.operator.dto.OperatorSummary;
 import com.naeilmarket.rocket.operator.entity.Operator;
 import com.naeilmarket.rocket.operator.service.OperatorLoginService;
 
@@ -40,27 +41,6 @@ public class OperatorController {
 			.header(HttpHeaders.SET_COOKIE, tokens.refreshCookie().toString())
 			.body(new OperatorLoginResponse(tokens.accessToken(), AuthTokenIssuer.TOKEN_TYPE,
 					new OperatorSummary(operator.getId(), operator.getLoginId())));
-	}
-
-	public record OperatorLoginRequest(String loginId, String password) {
-
-		// 요청 객체가 로그에 찍혀도 비밀번호 원문이 남지 않게 한다(API 명세서 §13).
-		@Override
-		public String toString() {
-			return "OperatorLoginRequest[loginId=" + this.loginId + "]";
-		}
-
-	}
-
-	/**
-	 * 로그인 응답. 기업 응답의 {@code company} 대신 {@code operator}를 준다. refreshToken은 본문에 넣지 않는다.
-	 */
-	public record OperatorLoginResponse(String accessToken, String tokenType, OperatorSummary operator) {
-
-	}
-
-	public record OperatorSummary(UUID id, String loginId) {
-
 	}
 
 }

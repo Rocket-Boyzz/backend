@@ -1,8 +1,6 @@
 package com.naeilmarket.rocket.productimage.controller;
 
-import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -19,7 +17,7 @@ import org.springframework.web.multipart.MultipartHttpServletRequest;
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
-import com.naeilmarket.rocket.productimage.entity.ProductImage;
+import com.naeilmarket.rocket.productimage.dto.ProductImageResponse;
 import com.naeilmarket.rocket.productimage.service.ProductImageService;
 import com.naeilmarket.rocket.productimage.service.ProductImageService.UploadedImage;
 
@@ -61,17 +59,6 @@ public class ProductImageController {
 			// 경계(boundary)가 없거나 깨진 본문 등. 사용자가 고칠 수 있는 입력 오류로 본다.
 			throw new BusinessException(ErrorCode.INVALID_INPUT);
 		}
-	}
-
-	public record ProductImageResponse(UUID id, String imageType, String mimeType, int byteSize, String url,
-			Instant createdAt) {
-
-		static ProductImageResponse from(UploadedImage uploaded) {
-			ProductImage image = uploaded.image();
-			return new ProductImageResponse(image.getId(), image.getImageType(), image.getMimeType(),
-					image.getByteSize(), uploaded.url(), image.getCreatedAt());
-		}
-
 	}
 
 }

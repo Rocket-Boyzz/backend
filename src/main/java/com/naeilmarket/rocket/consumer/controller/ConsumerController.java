@@ -1,9 +1,5 @@
 package com.naeilmarket.rocket.consumer.controller;
 
-import java.util.UUID;
-
-import com.fasterxml.jackson.annotation.JsonProperty;
-
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,6 +18,14 @@ import com.naeilmarket.rocket.common.security.AuthTokenIssuer;
 import com.naeilmarket.rocket.common.security.AuthTokenIssuer.IssuedTokens;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.JwtTokenService.SignupClaims;
+import com.naeilmarket.rocket.consumer.dto.ConsumerProfileResponse;
+import com.naeilmarket.rocket.consumer.dto.ConsumerSummary;
+import com.naeilmarket.rocket.consumer.dto.ExistingConsumerLoginResponse;
+import com.naeilmarket.rocket.consumer.dto.NewConsumerLoginResponse;
+import com.naeilmarket.rocket.consumer.dto.OAuthLoginRequest;
+import com.naeilmarket.rocket.consumer.dto.OAuthLoginResponse;
+import com.naeilmarket.rocket.consumer.dto.ProfileRequest;
+import com.naeilmarket.rocket.consumer.dto.SignupCompleteResponse;
 import com.naeilmarket.rocket.consumer.entity.Consumer;
 import com.naeilmarket.rocket.consumer.service.ConsumerAccountService;
 import com.naeilmarket.rocket.consumer.service.ConsumerOAuthLoginService;
@@ -103,84 +107,6 @@ public class ConsumerController {
 	@GetMapping("/me")
 	public ConsumerProfileResponse me(@AuthenticationPrincipal AuthenticatedAccount account) {
 		return ConsumerProfileResponse.from(this.accountService.me(account));
-	}
-
-	/**
-	 * @param code 제공자가 준 인가 코드
-	 * @param redirectUri 인가 요청에 쓴 redirectUri
-	 * @param state 인가 요청에 쓴 state. 네이버만 필요하다. 값 확인은 프론트가 한다
-	 */
-	public record OAuthLoginRequest(String code, String redirectUri, String state) {
-
-		// 인가 코드는 유효 시간 안에 토큰으로 바꿀 수 있어 로그에 남기지 않는다.
-		@Override
-		public String toString() {
-			return "OAuthLoginRequest[redirectUri=" + this.redirectUri + "]";
-		}
-
-	}
-
-	public record ProfileRequest(String nickname, String ageGroup, String gender) {
-
-	}
-
-	/**
-	 * 소셜 로그인 응답. 기존 소비자와 처음 온 소비자의 필드가 다르다.
-	 */
-	public sealed interface OAuthLoginResponse permits ExistingConsumerLoginResponse, NewConsumerLoginResponse {
-
-	}
-
-	/**
-	 * 기존 소비자. refreshToken은 본문이 아니라 쿠키로 준다.
-	 */
-	public record ExistingConsumerLoginResponse(String accessToken, String tokenType, ConsumerSummary consumer,
-			@JsonProperty("isNew") boolean isNew, boolean profileComplete) implements OAuthLoginResponse {
-
-	}
-
-	/**
-	 * 처음 온 소비자. 계정이 아직 없어 accessToken·consumer·쿠키가 없다.
-	 */
-	public record NewConsumerLoginResponse(String signupToken, @JsonProperty("isNew") boolean isNew,
-			boolean profileComplete) implements OAuthLoginResponse {
-
-	}
-
-	public record ConsumerSummary(UUID id, String nickname, String ageGroup, String gender) {
-
-		static ConsumerSummary from(Consumer consumer) {
-			return new ConsumerSummary(consumer.getId(), consumer.getNickname(), consumer.getAgeGroup().label(),
-					consumer.getGender().label());
-		}
-
-	}
-
-	/**
-	 * 내 계정. 연령대·성별이 가입 때 필수라 계정이 있으면 profileComplete는 항상 true다.
-	 */
-	public record ConsumerProfileResponse(UUID id, String nickname, String ageGroup, String gender,
-			boolean profileComplete) {
-
-		static ConsumerProfileResponse from(Consumer consumer) {
-			return new ConsumerProfileResponse(consumer.getId(), consumer.getNickname(),
-					consumer.getAgeGroup().label(), consumer.getGender().label(), true);
-		}
-
-	}
-
-	/**
-	 * 가입 완료. 내 계정 응답에 로그인 토큰을 더했다. refreshToken은 쿠키로 준다.
-	 */
-	public record SignupCompleteResponse(UUID id, String nickname, String ageGroup, String gender,
-			boolean profileComplete, String accessToken, String tokenType) {
-
-		static SignupCompleteResponse from(Consumer consumer, String accessToken) {
-			return new SignupCompleteResponse(consumer.getId(), consumer.getNickname(),
-					consumer.getAgeGroup().label(), consumer.getGender().label(), true, accessToken,
-					AuthTokenIssuer.TOKEN_TYPE);
-		}
-
 	}
 
 }

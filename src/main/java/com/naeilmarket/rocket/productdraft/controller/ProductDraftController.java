@@ -1,8 +1,5 @@
 package com.naeilmarket.rocket.productdraft.controller;
 
-import java.time.Instant;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,13 +17,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.naeilmarket.rocket.common.idempotency.IdempotencyService;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
-import com.naeilmarket.rocket.productdraft.dto.ProductDraftListItem;
-import com.naeilmarket.rocket.productdraft.entity.ProductCheck;
+import com.naeilmarket.rocket.productdraft.dto.CreateDraftRequest;
+import com.naeilmarket.rocket.productdraft.dto.DraftCreatedResponse;
+import com.naeilmarket.rocket.productdraft.dto.DraftDetailResponse;
+import com.naeilmarket.rocket.productdraft.dto.DraftListResponse;
+import com.naeilmarket.rocket.productdraft.dto.RevisionSavedResponse;
+import com.naeilmarket.rocket.productdraft.dto.SubmitResponse;
 import com.naeilmarket.rocket.productdraft.entity.ProductDraft;
-import com.naeilmarket.rocket.productdraft.entity.ProductReview;
-import com.naeilmarket.rocket.productdraft.entity.ProductRevision;
 import com.naeilmarket.rocket.productdraft.service.ProductDraftService;
-import com.naeilmarket.rocket.productdraft.service.ProductDraftService.DraftDetail;
 import com.naeilmarket.rocket.productdraft.service.ProductDraftService.DraftPage;
 import com.naeilmarket.rocket.productdraft.service.ProductDraftService.RevisionInput;
 import com.naeilmarket.rocket.productdraft.service.ProductDraftService.SavedRevision;
@@ -88,94 +86,6 @@ public class ProductDraftController {
 			@AuthenticationPrincipal AuthenticatedAccount account) {
 		Submitted submitted = this.reviewService.submit(account, productDraftId, IdempotencyService.header(request));
 		return ResponseEntity.status(HttpStatus.CREATED).body(SubmitResponse.from(submitted));
-	}
-
-	public record CreateDraftRequest(String entryPath) {
-	}
-
-	/**
-	 * 진열 요청 응답(API 명세서 §6). 진열 요청이 만든 심사 대기의 결과라 {@code status}는 언제나 {@code pending}이다. 같은 키로
-	 * 다시 요청하면 그 사이 심사가 끝났어도 처음 응답을 그대로 준다. 현재 상태는 등록 건 상세로 확인한다.
-	 */
-	public record SubmitResponse(UUID productReviewId, UUID productDraftId, String status, String message) {
-
-		static SubmitResponse from(Submitted submitted) {
-			return new SubmitResponse(submitted.productReviewId(), submitted.productDraftId(),
-					ProductReview.STATUS_PENDING, ProductReviewService.SUBMIT_MESSAGE);
-		}
-
-	}
-
-	public record DraftCreatedResponse(UUID id, String entryPath, String status, UUID latestProductRevisionId,
-			UUID productId, Instant createdAt) {
-
-		static DraftCreatedResponse from(ProductDraft draft) {
-			return new DraftCreatedResponse(draft.getId(), draft.getEntryPath(), draft.getStatus(),
-					draft.getLatestProductRevisionId(), draft.getProductId(), draft.getCreatedAt());
-		}
-
-	}
-
-	/**
-	 * 수정본 저장 응답. {@code productCheck}는 이번 저장 때 실행한 문구 검사 결과다(금지어가 있으면 {@code fail}이어도 201).
-	 */
-	public record RevisionSavedResponse(UUID id, int revisionNo, ProductCheckResponse productCheck,
-			Instant createdAt) {
-
-		static RevisionSavedResponse from(SavedRevision saved) {
-			ProductRevision revision = saved.revision();
-			return new RevisionSavedResponse(revision.getId(), revision.getRevisionNo(),
-					ProductCheckResponse.from(saved.check()), revision.getCreatedAt());
-		}
-
-	}
-
-	public record DraftListResponse(List<ProductDraftListItem> items, String nextCursor) {
-	}
-
-	public record DraftDetailResponse(UUID id, String entryPath, String status, UUID productId,
-			RevisionResponse latestRevision, ProductCheckResponse latestProductCheck, List<ReviewResponse> reviews,
-			Instant updatedAt) {
-
-		static DraftDetailResponse from(DraftDetail detail) {
-			ProductDraft draft = detail.draft();
-			return new DraftDetailResponse(draft.getId(), draft.getEntryPath(), draft.getStatus(), draft.getProductId(),
-					(detail.latestRevision() != null) ? RevisionResponse.from(detail.latestRevision()) : null,
-					(detail.latestCheck() != null) ? ProductCheckResponse.from(detail.latestCheck()) : null,
-					detail.reviews().stream().map(ReviewResponse::from).toList(), draft.getUpdatedAt());
-		}
-
-	}
-
-	public record RevisionResponse(UUID id, int revisionNo, String name, Integer categoryId, int price,
-			String unitLabel, String companyDescription, List<String> keywords, String description,
-			UUID mainProductImageId, Instant createdAt) {
-
-		static RevisionResponse from(ProductRevision revision) {
-			return new RevisionResponse(revision.getId(), revision.getRevisionNo(), revision.getName(),
-					revision.getCategoryId(), revision.getPrice(), revision.getUnitLabel(),
-					revision.getCompanyDescription(), revision.getKeywords(), revision.getDescription(),
-					revision.getMainProductImageId(), revision.getCreatedAt());
-		}
-
-	}
-
-	public record ProductCheckResponse(String result, List<Map<String, Object>> hits, Instant checkedAt) {
-
-		static ProductCheckResponse from(ProductCheck check) {
-			return new ProductCheckResponse(check.getResult(), check.getHits(), check.getCheckedAt());
-		}
-
-	}
-
-	// 반려 사유는 기업 화면에 그대로 보여 준다(08).
-	public record ReviewResponse(UUID id, String status, String reason, Instant submittedAt, Instant reviewedAt) {
-
-		static ReviewResponse from(ProductReview review) {
-			return new ReviewResponse(review.getId(), review.getStatus(), review.getReason(), review.getSubmittedAt(),
-					review.getReviewedAt());
-		}
-
 	}
 
 }

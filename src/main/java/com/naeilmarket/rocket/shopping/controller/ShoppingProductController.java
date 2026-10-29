@@ -1,6 +1,5 @@
 package com.naeilmarket.rocket.shopping.controller;
 
-import java.util.List;
 import java.util.UUID;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -9,8 +8,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.naeilmarket.rocket.shopping.dto.ProductListResponse;
 import com.naeilmarket.rocket.shopping.dto.ShoppingProductDetail;
-import com.naeilmarket.rocket.shopping.dto.ShoppingProductItem;
 import com.naeilmarket.rocket.shopping.service.ShoppingProductService;
 import com.naeilmarket.rocket.shopping.service.ShoppingProductService.ShoppingProductPage;
 
@@ -40,9 +39,6 @@ public class ShoppingProductController {
 	@GetMapping("/{productId}")
 	public ShoppingProductDetail detail(@PathVariable UUID productId) {
 		return this.service.detail(productId);
-	}
-
-	public record ProductListResponse(List<ShoppingProductItem> items, String nextCursor) {
 	}
 
 }

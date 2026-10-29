@@ -1,0 +1,20 @@
+package com.naeilmarket.rocket.consumer.dto;
+
+import java.util.UUID;
+
+import com.naeilmarket.rocket.common.security.AuthTokenIssuer;
+import com.naeilmarket.rocket.consumer.entity.Consumer;
+
+/**
+ * 가입 완료. 내 계정 응답에 로그인 토큰을 더했다. refreshToken은 쿠키로 준다.
+ */
+public record SignupCompleteResponse(UUID id, String nickname, String ageGroup, String gender,
+		boolean profileComplete, String accessToken, String tokenType) {
+
+	public static SignupCompleteResponse from(Consumer consumer, String accessToken) {
+		return new SignupCompleteResponse(consumer.getId(), consumer.getNickname(),
+				consumer.getAgeGroup().label(), consumer.getGender().label(), true, accessToken,
+				AuthTokenIssuer.TOKEN_TYPE);
+	}
+
+}

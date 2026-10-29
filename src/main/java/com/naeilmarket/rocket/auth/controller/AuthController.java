@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.naeilmarket.rocket.auth.dto.AccessTokenResponse;
 import com.naeilmarket.rocket.auth.service.TokenRefreshService;
 import com.naeilmarket.rocket.common.security.AuthTokenIssuer;
 
@@ -44,10 +45,6 @@ public class AuthController {
 		return ResponseEntity.noContent()
 			.header(HttpHeaders.SET_COOKIE, this.tokenIssuer.clearedRefreshCookie().toString())
 			.build();
-	}
-
-	public record AccessTokenResponse(String accessToken, String tokenType) {
-
 	}
 
 }
