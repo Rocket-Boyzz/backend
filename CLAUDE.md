@@ -23,6 +23,7 @@
 | `api-convention` | API 설계·구현·연동 |
 | `ai-agent-rules` | AI 서버·에이전트·프롬프트 작업 |
 | `adr` | 결정을 기록하거나, 이미 정해진 결정이 있는지 찾을 때 |
+| `bdd-test` | 기능 구현·테스트 작성(.feature에서 시작하는 TDD), 테스트 규칙 점검(`/bdd-test check`) |
 
 ---
 
@@ -34,7 +35,7 @@
 ## 명령어
 - 빌드: `./gradlew build`
 - 실행: `./gradlew bootRun`
-- 테스트: `./gradlew test`
+- 테스트: `./gradlew test` (`@todo` 시나리오만: `./gradlew test -Dcucumber.filter.tags="@todo"`, 한 TC만: `-Dcucumber.filter.tags="@TC-EVT-001"`)
 - 포매팅: 포매터(spotless)는 아직 설정되지 않았다. 설정되면 여기에 적는다.
 
 ## 이 저장소에서 지킬 것

@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 빈 PostgreSQL 17에 Flyway V1을 적용한 결과를 확인한다.
+ * 빈 PostgreSQL 17에 Flyway 마이그레이션(V1 초기 스키마, V2 멱등 요청 기록)을 적용한 결과를 확인한다.
  * 테스트끼리 같은 컨테이너를 쓰므로 고유값(닉네임·사업자등록번호 등)은 매번 새로 만들고,
  * 제약 위반이 다음 문장에 영향을 주지 않도록 트랜잭션 없이(문장마다 자동 커밋) 실행한다.
  */
@@ -27,10 +27,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import(TestcontainersConfiguration.class)
 class SchemaMigrationTests {
 
+	// 데이터 스키마 문서 15개 + idempotencyRecord(V2, ROC-114)
 	private static final List<String> EXPECTED_TABLES = List.of(
 			"behaviorEvent", "category", "categoryPriceStat", "company", "consumer", "consumerIdentity",
-			"operator", "product", "productCheck", "productDraft", "productImage", "productReview",
-			"productRevision", "virtualOrder", "virtualOrderItem");
+			"idempotencyRecord", "operator", "product", "productCheck", "productDraft", "productImage",
+			"productReview", "productRevision", "virtualOrder", "virtualOrderItem");
 
 	@Autowired
 	private JdbcTemplate jdbc;
@@ -47,9 +48,11 @@ class SchemaMigrationTests {
 		assertThat(failed).isZero();
 	}
 
-	// Confluence 데이터 스키마 머리말의 "표 15개 · 관계 25개 · 컬럼 121개"와 같아야 한다.
+	// Confluence 데이터 스키마 머리말의 "표 15개 · 관계 25개 · 컬럼 121개"에 idempotencyRecord(V2, ROC-114)의
+	// 컬럼 8개를 더한 값이다. idempotencyRecord는 외래 키가 없어 관계 수는 같다.
+	// 데이터 스키마 문서 갱신 필요(ADR 2026-10-29-product-review-submit-approve).
 	@Test
-	@DisplayName("관계 25개와 컬럼 121개가 데이터 스키마 문서와 같다")
+	@DisplayName("관계 25개와 컬럼 129개(데이터 스키마 문서 121개 + idempotencyRecord 8개)다")
 	void matchesDocumentedRelationAndColumnCounts() {
 		Integer foreignKeys = this.jdbc.queryForObject("""
 				select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
@@ -61,11 +64,11 @@ class SchemaMigrationTests {
 				""", Integer.class);
 
 		assertThat(foreignKeys).isEqualTo(25);
-		assertThat(columns).isEqualTo(121);
+		assertThat(columns).isEqualTo(121 + 8);
 	}
 
 	@Test
-	@DisplayName("표 15개가 camelCase 이름 그대로 생긴다")
+	@DisplayName("표 16개(데이터 스키마 문서 15개 + idempotencyRecord)가 camelCase 이름 그대로 생긴다")
 	void createsAllTables() {
 		List<String> tables = this.jdbc.queryForList("""
 				select table_name from information_schema.tables
@@ -74,6 +77,52 @@ class SchemaMigrationTests {
 				""", String.class);
 
 		assertThat(tables).containsExactlyInAnyOrderElementsOf(EXPECTED_TABLES);
+	}
+
+	@Test
+	@DisplayName("V2 마이그레이션(멱등 요청 기록)이 V1 다음에 성공으로 적용된다")
+	void appliesV2AfterV1() {
+		List<String> appliedVersions = this.jdbc.queryForList(
+				"select version from flyway_schema_history where success and version is not null order by installed_rank",
+				String.class);
+
+		assertThat(appliedVersions).containsSubsequence("1", "2");
+	}
+
+	@Test
+	@DisplayName("멱등 요청 기록은 같은 계정·종류·키를 한 번만 저장하고, 계정이나 종류가 다르면 같은 키를 저장할 수 있다")
+	void idempotencyRecordIsUniquePerAccountTypeAndKey() {
+		UUID accountId = UUID.randomUUID();
+		String key = "submit-" + UUID.randomUUID();
+		insertIdempotencyRecord(accountId, "company", "product_submit", key);
+
+		assertThatThrownBy(() -> insertIdempotencyRecord(accountId, "company", "product_submit", key))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("idempotencyRecord_accountId_requestType_idempotencyKey_key");
+		assertThatCode(() -> insertIdempotencyRecord(accountId, "company", "virtual_order", key))
+			.doesNotThrowAnyException();
+		assertThatCode(() -> insertIdempotencyRecord(UUID.randomUUID(), "company", "product_submit", key))
+			.doesNotThrowAnyException();
+	}
+
+	@Test
+	@DisplayName("멱등 요청 기록의 요청 종류·역할은 정해진 값만, 키는 1~255자만 저장된다")
+	void idempotencyRecordChecksValues() {
+		assertThatThrownBy(() -> insertIdempotencyRecord(UUID.randomUUID(), "company", "product_update", "k"))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("idempotencyRecord_requestType_check");
+		assertThatThrownBy(() -> insertIdempotencyRecord(UUID.randomUUID(), "admin", "product_submit", "k"))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("idempotencyRecord_accountRole_check");
+		assertThatThrownBy(() -> insertIdempotencyRecord(UUID.randomUUID(), "company", "product_submit", ""))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("idempotencyRecord_idempotencyKey_check");
+		assertThatThrownBy(
+				() -> insertIdempotencyRecord(UUID.randomUUID(), "company", "product_submit", "k".repeat(256)))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("idempotencyRecord_idempotencyKey_check");
+		assertThatCode(() -> insertIdempotencyRecord(UUID.randomUUID(), "company", "product_submit", "k".repeat(255)))
+			.doesNotThrowAnyException();
 	}
 
 	@Test
@@ -180,6 +229,14 @@ class SchemaMigrationTests {
 		this.jdbc.update("""
 				insert into "productReview" ("productDraftId", "productRevisionId") values (?, ?)
 				""", draftId, revisionId);
+	}
+
+	private void insertIdempotencyRecord(UUID accountId, String accountRole, String requestType, String key) {
+		this.jdbc.update("""
+				insert into "idempotencyRecord"
+				  ("accountId", "accountRole", "requestType", "idempotencyKey", "requestHash", "resourceId")
+				values (?, ?, ?, ?, 'hash', ?)
+				""", accountId, accountRole, requestType, key, UUID.randomUUID());
 	}
 
 	private static String randomBizRegNo() {
