@@ -21,6 +21,8 @@ public class Consumer {
 
 	static final String STATUS_ACTIVE = "active";
 
+	static final String STATUS_WITHDRAWN = "withdrawn";
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
@@ -82,6 +84,10 @@ public class Consumer {
 
 	public Instant getLastLoginAt() {
 		return this.lastLoginAt;
+	}
+
+	public boolean isWithdrawn() {
+		return STATUS_WITHDRAWN.equals(this.status);
 	}
 
 }

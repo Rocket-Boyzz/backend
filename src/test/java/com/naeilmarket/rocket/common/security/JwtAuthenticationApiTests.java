@@ -38,6 +38,7 @@ import com.naeilmarket.rocket.common.web.RequestIdFilter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -118,6 +119,8 @@ class JwtAuthenticationApiTests {
 	@Test
 	@DisplayName("공개 경로는 만료되거나 잘못된 토큰을 함께 보내도 막지 않는다")
 	void publicPathIgnoresInvalidToken() throws Exception {
+		this.mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"))
+			.andExpect(status().isNoContent());
 		this.mvc.perform(get("/api/v1/hello").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"))
 			.andExpect(status().isOk());
 		this.mvc.perform(get("/actuator/health")).andExpect(status().isOk());
