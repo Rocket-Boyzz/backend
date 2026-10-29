@@ -34,7 +34,6 @@ import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -379,13 +378,33 @@ class ShoppingProductApiTests {
 	}
 
 	@Test
-	@DisplayName("빈 문자열 파라미터는 생략과 같다")
+	@DisplayName("빈 문자열 파라미터는 생략과 같다: size 기본 20, 처음부터, keyword 필터 없음(keywords가 빈 상품도 나옴)")
 	void listTreatsEmptyParametersAsOmitted() throws Exception {
-		this.mvc
-			.perform(asConsumer(
-					get(PRODUCTS).param("categoryId", "").param("keyword", "").param("cursor", "").param("size", "")))
+		int categoryId = insertCategory();
+		Instant base = Instant.parse("2026-10-23T00:00:00Z");
+		List<String> withKeywords = new ArrayList<>();
+		for (int i = 1; i <= 20; i++) {
+			withKeywords.add(product(categoryId).keywords("사과").listedAt(base.plusSeconds(i)).insert().toString());
+		}
+		// 가장 오래된 상품이라 두 번째 페이지에 나온다. keyword= 를 필터로 쓰면(ILIKE '%%') 빈 배열이라 빠진다.
+		UUID withoutKeywords = product(categoryId).listedAt(base).insert();
+
+		MvcResult first = this.mvc
+			.perform(asConsumer(get(URI.create(PRODUCTS + "?categoryId=" + categoryId + "&keyword=&cursor=&size="))))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.items.length()").value(lessThanOrEqualTo(20)));
+			.andExpect(jsonPath("$.items.length()").value(20))
+			.andExpect(jsonPath("$.nextCursor").isString())
+			.andReturn();
+		String cursor = JsonPath.read(body(first), "$.nextCursor");
+		MvcResult second = this.mvc
+			.perform(asConsumer(
+					get(URI.create(PRODUCTS + "?categoryId=" + categoryId + "&keyword=&size=&cursor=" + cursor))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.nextCursor").isEmpty())
+			.andReturn();
+
+		assertThat(ids(first)).containsExactlyInAnyOrderElementsOf(withKeywords);
+		assertThat(ids(second)).containsExactly(withoutKeywords.toString());
 	}
 
 	// ===== 상세 =====
