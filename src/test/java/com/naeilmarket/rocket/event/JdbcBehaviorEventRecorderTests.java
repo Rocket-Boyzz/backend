@@ -1,0 +1,194 @@
+package com.naeilmarket.rocket.event;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.consumer.AgeGroup;
+import com.naeilmarket.rocket.consumer.Gender;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 행동 이벤트 저장과 이벤트 id 중복 판정을 PostgreSQL 17(Testcontainers)에 실제로 저장하며 확인한다.
+ * "behaviorEvent"는 consumer·product·category·virtualOrder를 외래 키로 가리키므로 테스트마다 그 행을 새로 만든다.
+ * 테스트끼리 같은 DB를 쓰므로 이벤트 id·닉네임·주문 번호는 매번 새로 만든다.
+ */
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
+class JdbcBehaviorEventRecorderTests {
+
+	private static final Instant OCCURRED_AT = Instant.parse("2026-11-02T01:23:45.678Z");
+
+	@Autowired
+	private BehaviorEventRecorder recorder;
+
+	@Autowired
+	private JdbcTemplate jdbc;
+
+	private UUID consumerId;
+
+	private int categoryId;
+
+	private UUID productId;
+
+	@BeforeEach
+	void createReferencedRows() {
+		this.consumerId = insertConsumer();
+		this.categoryId = insertCategory();
+		this.productId = insertProduct(this.categoryId);
+	}
+
+	@Test
+	@DisplayName("새 id의 이벤트는 저장하고 saved에 요청 순서대로 담는다")
+	void savesNewEvents() {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+		NewBehaviorEvent cartAdd = event(BehaviorEventType.CART_ADD).build();
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(view, cartAdd));
+
+		assertThat(result.saved()).containsExactly(view.id(), cartAdd.id());
+		assertThat(result.duplicates()).isEmpty();
+		Map<String, Object> row = row(view.id());
+		assertThat(row).containsEntry("eventType", "product_view")
+			.containsEntry("consumerId", this.consumerId)
+			.containsEntry("productId", this.productId)
+			.containsEntry("categoryId", this.categoryId)
+			.containsEntry("ageGroup", "20대")
+			.containsEntry("gender", "여")
+			.containsEntry("presentedPrice", 15900)
+			.containsEntry("quantity", null)
+			.containsEntry("virtualOrderId", null);
+		assertThat(occurredAt(view.id())).isEqualTo(OCCURRED_AT);
+		assertThat(row.get("receivedAt")).isNotNull();
+		assertThat(row(cartAdd.id())).containsEntry("eventType", "cart_add");
+	}
+
+	@Test
+	@DisplayName("가상 구매 이벤트는 수량과 가상 주문 id를 함께 저장한다")
+	void savesVirtualPurchase() {
+		UUID orderId = insertVirtualOrder(this.consumerId);
+		NewBehaviorEvent purchase = purchase(3, orderId).build();
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(purchase));
+
+		assertThat(result.saved()).containsExactly(purchase.id());
+		assertThat(row(purchase.id())).containsEntry("eventType", "virtual_purchase")
+			.containsEntry("quantity", 3)
+			.containsEntry("virtualOrderId", orderId);
+	}
+
+	@Test
+	@DisplayName("빈 묶음은 아무것도 저장하지 않고 빈 결과를 돌려준다")
+	void returnsEmptyResultForEmptyBatch() {
+		BehaviorEventRecordResult result = this.recorder.record(List.of());
+
+		assertThat(result.saved()).isEmpty();
+		assertThat(result.duplicates()).isEmpty();
+	}
+
+	private EventBuilder event(BehaviorEventType type) {
+		return new EventBuilder(UUID.randomUUID(), type, this.consumerId, this.productId, this.categoryId);
+	}
+
+	private EventBuilder purchase(int quantity, UUID virtualOrderId) {
+		EventBuilder builder = event(BehaviorEventType.VIRTUAL_PURCHASE);
+		builder.quantity = quantity;
+		builder.virtualOrderId = virtualOrderId;
+		return builder;
+	}
+
+	private Map<String, Object> row(UUID id) {
+		return this.jdbc.queryForMap("select * from \"behaviorEvent\" where id = ?", id);
+	}
+
+	private Instant occurredAt(UUID id) {
+		return this.jdbc
+			.queryForObject("select \"occurredAt\" from \"behaviorEvent\" where id = ?", OffsetDateTime.class, id)
+			.toInstant();
+	}
+
+	private UUID insertConsumer() {
+		return this.jdbc.queryForObject(
+				"insert into consumer (nickname, \"ageGroup\", gender) values (?, '20대', '여') returning id", UUID.class,
+				"소비자" + UUID.randomUUID().toString().substring(0, 8));
+	}
+
+	private int insertCategory() {
+		return this.jdbc.queryForObject("insert into category (depth, name) values (1, ?) returning id",
+				Integer.class, "카테고리-" + UUID.randomUUID());
+	}
+
+	private UUID insertProduct(int categoryId) {
+		UUID imageId = this.jdbc.queryForObject("""
+				insert into "productImage" ("imageType", "storageKey", "mimeType", "byteSize")
+				values ('internal', ?, 'image/png', 1) returning id
+				""", UUID.class, "test/" + UUID.randomUUID() + ".png");
+		return this.jdbc.queryForObject("""
+				insert into product ("productType", "categoryId", name, price, "unitLabel", description, "mainProductImageId")
+				values ('existing', ?, '테스트 상품', 15900, '1개', '설명', ?) returning id
+				""", UUID.class, categoryId, imageId);
+	}
+
+	private UUID insertVirtualOrder(UUID consumerId) {
+		return this.jdbc.queryForObject("""
+				insert into "virtualOrder" ("orderNo", "consumerId", "purchasePath", "totalAmount")
+				values (?, ?, 'direct', 47700) returning id
+				""", UUID.class, "VO-" + UUID.randomUUID(), consumerId);
+	}
+
+	/**
+	 * 기본값을 채운 이벤트를 만들고, 테스트에 필요한 값만 바꾼다.
+	 */
+	private static final class EventBuilder {
+
+		private final UUID id;
+
+		private BehaviorEventType eventType;
+
+		private UUID consumerId;
+
+		private UUID productId;
+
+		private int categoryId;
+
+		private AgeGroup ageGroup = AgeGroup.TWENTIES;
+
+		private Gender gender = Gender.FEMALE;
+
+		private int presentedPrice = 15900;
+
+		private Integer quantity;
+
+		private UUID virtualOrderId;
+
+		private Instant occurredAt = OCCURRED_AT;
+
+		private EventBuilder(UUID id, BehaviorEventType eventType, UUID consumerId, UUID productId, int categoryId) {
+			this.id = id;
+			this.eventType = eventType;
+			this.consumerId = consumerId;
+			this.productId = productId;
+			this.categoryId = categoryId;
+		}
+
+		private NewBehaviorEvent build() {
+			return new NewBehaviorEvent(this.id, this.eventType, this.consumerId, this.productId, this.categoryId,
+					this.ageGroup, this.gender, this.presentedPrice, this.quantity, this.virtualOrderId,
+					this.occurredAt);
+		}
+
+	}
+
+}

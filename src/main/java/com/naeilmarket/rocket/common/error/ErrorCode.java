@@ -39,7 +39,11 @@ public enum ErrorCode {
 	// 로그인·토큰 갱신 (API 명세서 §4). 로그인 실패는 아이디와 비밀번호 중 어느 쪽이 틀렸는지 알려 주지 않는다.
 	INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 올바르지 않습니다."),
 	ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다."),
-	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다.");
+	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다."),
+
+	// 행동 이벤트 (API 명세서 §9). details.eventIds에 문제가 된 이벤트 id 목록(문자열 배열)을 담는다.
+	INVALID_EVENT(HttpStatus.BAD_REQUEST, "행동 이벤트에 빠진 필수 값이나 허용되지 않은 값이 있습니다."),
+	EVENT_ID_CONFLICT(HttpStatus.CONFLICT, "같은 이벤트 id로 내용이 다른 이벤트가 이미 저장되어 있습니다.");
 
 	private final HttpStatus status;
 
