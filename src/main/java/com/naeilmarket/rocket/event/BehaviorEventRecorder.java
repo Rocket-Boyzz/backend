@@ -16,6 +16,8 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
  * <li>이미 저장된 id인데 내용이 다름: 거부한다. 비교하는 값은 eventType·productId·presentedPrice·occurredAt
  * (마이크로초)·quantity·virtualOrderId·consumerId다. 서버가 채우는 ageGroup·gender·categoryId·receivedAt은
  * 재전송 사이에 바뀔 수 있어 비교하지 않는다.</li>
+ * <li>한 묶음 안에 같은 id가 여러 번 있음: 처음 나온 것만 저장 대상으로 삼고, 나머지는 반복된 횟수만큼
+ * {@link BehaviorEventRecordResult#duplicates()}에 담는다. 처음 것이 이미 저장되어 있으면 처음 것도 duplicates다.</li>
  * </ul>
  * 같은 id가 동시에 들어와도 한 번만 저장되고 결과 분류가 맞다.
  *
@@ -47,8 +49,6 @@ public interface BehaviorEventRecorder {
 	 * 행동 이벤트 묶음을 저장한다. 빈 묶음이면 아무것도 저장하지 않고 빈 결과를 돌려준다.
 	 * @param events 필수값 검사와 서버 값 채우기를 마친 이벤트
 	 * @return 새로 저장한 id와 중복으로 건너뛴 id
-	 * @throws BusinessException {@link ErrorCode#INVALID_EVENT}(400): 한 묶음 안에 같은 id가 두 번 이상 있을 때.
-	 * {@code details.eventIds}에 그 id를 담는다.
 	 * @throws BusinessException {@link ErrorCode#EVENT_ID_CONFLICT}(409): 이미 저장된 id인데 내용이 다를 때.
 	 * {@code details.eventIds}에 충돌한 id를 담는다.
 	 */

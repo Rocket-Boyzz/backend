@@ -247,33 +247,49 @@ class JdbcBehaviorEventRecorderTests {
 	}
 
 	@Test
-	@DisplayName("한 묶음 안에 같은 id가 두 번 이상 있으면 INVALID_EVENT로 묶음 전체를 거부한다")
-	void rejectsRepeatedIdInBatch() {
-		NewBehaviorEvent newView = event(BehaviorEventType.PRODUCT_VIEW).build();
-		NewBehaviorEvent repeated = event(BehaviorEventType.IMPRESSION).build();
-		NewBehaviorEvent tripled = event(BehaviorEventType.IMPRESSION).build();
+	@DisplayName("한 묶음 안에 같은 id가 두 번 있으면 첫 번째만 저장하고 두 번째는 duplicates다(TC-EVT-003)")
+	void savesFirstOfIdRepeatedTwiceInBatch() {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
 
-		assertThatThrownBy(() -> this.recorder
-			.record(List.of(tripled, newView, repeated, tripled, repeated, tripled)))
-			.isInstanceOfSatisfying(BusinessException.class, (ex) -> {
-				assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_EVENT);
-				assertThat(ex.getDetails()).containsExactly(Map.entry(BehaviorEventRecorder.EVENT_IDS_DETAIL,
-						List.of(tripled.id().toString(), repeated.id().toString())));
-			});
-		assertThat(countRows(newView.id())).isZero();
-		assertThat(countRows(repeated.id())).isZero();
-		assertThat(countRows(tripled.id())).isZero();
+		BehaviorEventRecordResult result = this.recorder.record(List.of(view, view));
+
+		assertThat(result.saved()).containsExactly(view.id());
+		assertThat(result.duplicates()).containsExactly(view.id());
+		assertThat(countRows(view.id())).isOne();
 	}
 
 	@Test
-	@DisplayName("묶음 안 중복 id는 내용이 같아도 거부한다")
-	void rejectsRepeatedIdEvenWithSameContent() {
-		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+	@DisplayName("한 묶음 안에 같은 id가 세 번 있으면 반복된 횟수만큼 duplicates에 담고 첫 번째 값을 저장한다")
+	void savesFirstOfIdRepeatedThreeTimesInBatch() {
+		NewBehaviorEvent newView = event(BehaviorEventType.PRODUCT_VIEW).build();
+		NewBehaviorEvent repeated = event(BehaviorEventType.IMPRESSION).build();
+		NewBehaviorEvent tripled = event(BehaviorEventType.IMPRESSION).build();
+		EventBuilder laterTripled = event(BehaviorEventType.IMPRESSION).withId(tripled.id());
+		laterTripled.occurredAt = OCCURRED_AT.plusSeconds(60);
+		laterTripled.presentedPrice = 100;
 
-		assertThatThrownBy(() -> this.recorder.record(List.of(view, view)))
-			.isInstanceOfSatisfying(BusinessException.class,
-					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_EVENT));
-		assertThat(countRows(view.id())).isZero();
+		BehaviorEventRecordResult result = this.recorder
+			.record(List.of(tripled, newView, repeated, laterTripled.build(), repeated, tripled));
+
+		assertThat(result.saved()).containsExactly(tripled.id(), newView.id(), repeated.id());
+		assertThat(result.duplicates()).containsExactly(tripled.id(), repeated.id(), tripled.id());
+		assertThat(countRows(tripled.id())).isOne();
+		assertThat(countRows(repeated.id())).isOne();
+		assertThat(occurredAt(tripled.id())).isEqualTo(OCCURRED_AT);
+		assertThat(row(tripled.id())).containsEntry("presentedPrice", 15900);
+	}
+
+	@Test
+	@DisplayName("묶음 안에서 반복된 id가 이미 저장되어 있으면 첫 번째도 duplicates다")
+	void reportsEveryRepeatAsDuplicateWhenAlreadyStored() {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+		this.recorder.record(List.of(view));
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(view, view));
+
+		assertThat(result.saved()).isEmpty();
+		assertThat(result.duplicates()).containsExactly(view.id(), view.id());
+		assertThat(countRows(view.id())).isOne();
 	}
 
 	@Test

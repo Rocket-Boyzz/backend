@@ -13,7 +13,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -60,8 +59,6 @@ public class JdbcBehaviorEventRecorder implements BehaviorEventRecorder {
 			where id = any(?)
 			""";
 
-	private static final String REPEATED_ID_MESSAGE = "한 요청에 같은 이벤트 id가 두 번 이상 있습니다.";
-
 	private final JdbcTemplate jdbc;
 
 	public JdbcBehaviorEventRecorder(JdbcTemplate jdbc) {
@@ -74,35 +71,28 @@ public class JdbcBehaviorEventRecorder implements BehaviorEventRecorder {
 		if (events.isEmpty()) {
 			return new BehaviorEventRecordResult(List.of(), List.of());
 		}
-		rejectRepeatedIds(events);
 		List<NewBehaviorEvent> normalized = events.stream().map(JdbcBehaviorEventRecorder::toDbPrecision).toList();
-		Set<UUID> inserted = insertIgnoringExisting(normalized);
+		List<NewBehaviorEvent> firstOccurrences = firstOccurrences(normalized);
+		Set<UUID> inserted = insertIgnoringExisting(firstOccurrences);
 
-		rejectConflicts(normalized.stream().filter((event) -> !inserted.contains(event.id())).toList());
+		rejectConflicts(firstOccurrences.stream().filter((event) -> !inserted.contains(event.id())).toList());
 
+		// 새로 넣은 id는 묶음에서 처음 나온 것만 saved이고, 같은 id가 다시 나오면 반복된 횟수만큼 duplicates다.
+		Set<UUID> unclaimed = new HashSet<>(inserted);
 		List<UUID> saved = new ArrayList<>();
 		List<UUID> duplicates = new ArrayList<>();
 		for (NewBehaviorEvent event : normalized) {
-			(inserted.contains(event.id()) ? saved : duplicates).add(event.id());
+			(unclaimed.remove(event.id()) ? saved : duplicates).add(event.id());
 		}
 		return new BehaviorEventRecordResult(saved, duplicates);
 	}
 
 	/**
-	 * 한 묶음 안에 같은 id가 두 번 이상 있으면 어느 것을 저장할지 정할 수 없으므로 저장 전에 묶음 전체를 거부한다.
+	 * 한 묶음 안에 같은 id가 여러 번 있으면 처음 나온 것만 저장 대상으로 남긴다(TC-EVT-003).
 	 */
-	private static void rejectRepeatedIds(List<NewBehaviorEvent> events) {
+	private static List<NewBehaviorEvent> firstOccurrences(List<NewBehaviorEvent> events) {
 		Set<UUID> seen = new HashSet<>();
-		Set<String> repeated = new LinkedHashSet<>();
-		for (NewBehaviorEvent event : events) {
-			if (!seen.add(event.id())) {
-				repeated.add(event.id().toString());
-			}
-		}
-		if (!repeated.isEmpty()) {
-			throw new BusinessException(ErrorCode.INVALID_EVENT, REPEATED_ID_MESSAGE,
-					Map.of(EVENT_IDS_DETAIL, List.copyOf(repeated)));
-		}
+		return events.stream().filter((event) -> seen.add(event.id())).toList();
 	}
 
 	/**
