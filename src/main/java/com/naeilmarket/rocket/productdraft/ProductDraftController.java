@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -12,7 +14,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -71,13 +72,13 @@ public class ProductDraftController {
 		return ResponseEntity.status(HttpStatus.CREATED).body(RevisionSavedResponse.from(revision));
 	}
 
-	// 헤더는 선택으로 받아 서비스가 소유 확인 뒤에 검사한다. 필수로 받으면 헤더 누락 400이 404·403보다 먼저 나간다.
-	// 같은 키의 재요청도 처음과 같은 201과 같은 본문이다(ADR 2026-10-29-product-review-submit-approve).
+	// Idempotency-Key 헤더는 여기서 읽지 않고 서비스가 소유 확인 뒤에 읽는다. @RequestHeader로 받으면 헤더 누락·거부된 값의
+	// 오류가 404·403보다 먼저 나간다. 같은 키의 재요청도 처음과 같은 201과 같은 본문이다
+	// (ADR 2026-10-29-product-review-submit-approve).
 	@PostMapping("/{productDraftId}/submit")
-	public ResponseEntity<SubmitResponse> submit(@PathVariable UUID productDraftId,
-			@RequestHeader(name = IdempotencyService.HEADER, required = false) String idempotencyKey,
+	public ResponseEntity<SubmitResponse> submit(@PathVariable UUID productDraftId, HttpServletRequest request,
 			@AuthenticationPrincipal AuthenticatedAccount account) {
-		Submitted submitted = this.reviewService.submit(account, productDraftId, idempotencyKey);
+		Submitted submitted = this.reviewService.submit(account, productDraftId, IdempotencyService.header(request));
 		return ResponseEntity.status(HttpStatus.CREATED).body(SubmitResponse.from(submitted));
 	}
 

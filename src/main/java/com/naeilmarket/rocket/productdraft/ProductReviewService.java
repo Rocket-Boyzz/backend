@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -86,17 +87,19 @@ public class ProductReviewService {
 	/**
 	 * 자사 등록 건의 최신 수정본으로 진열 요청(심사 대기)을 만든다. 같은 Idempotency-Key로 다시 요청하면 새 심사를 만들지 않고
 	 * 처음 만든 심사를 돌려준다.
+	 * @param idempotencyKeyHeader {@link IdempotencyService#header}. 소유 확인 뒤에 읽는다
 	 * @throws BusinessException 404 {@code DRAFT_NOT_FOUND}, 403 {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_INPUT}(헤더),
 	 * 409 {@code CONFLICT}(같은 키로 다른 등록 건, 승인·반려된 등록 건), 409 {@code REVIEW_ALREADY_PENDING}, 400
 	 * {@code NO_REVISION}
 	 */
 	@Transactional
-	public Submitted submit(AuthenticatedAccount account, UUID productDraftId, String rawIdempotencyKey) {
+	public Submitted submit(AuthenticatedAccount account, UUID productDraftId,
+			Supplier<String> idempotencyKeyHeader) {
 		// 행 잠금으로 읽어 같은 등록 건의 진열 요청을 줄 세운다. 뒤의 요청은 앞의 요청이 커밋한 상태를 본다.
 		ProductDraft draft = this.drafts.findByIdForUpdate(productDraftId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.DRAFT_NOT_FOUND));
 		Ownership.requireOwnedBy(account, draft.getCompanyId());
-		String key = IdempotencyService.requireKey(rawIdempotencyKey);
+		String key = IdempotencyService.requireKey(idempotencyKeyHeader);
 
 		// 요청 본문이 없어 요청 대상(등록 건)만으로 같은 요청인지 가린다. 같은 키를 다른 등록 건에 쓰면 409.
 		String requestHash = IdempotencyService.hash("POST", "/api/v1/product-drafts/{productDraftId}/submit",

@@ -222,7 +222,7 @@ class ProductReviewApiTests {
 		AuthenticatedAccount account = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
 		String key = "submit-" + UUID.randomUUID();
 
-		List<Object> results = runConcurrently(8, () -> this.service.submit(account, draft.id(), key));
+		List<Object> results = runConcurrently(8, () -> this.service.submit(account, draft.id(), () -> key));
 
 		assertThat(results).allSatisfy((r) -> assertThat(r).isInstanceOf(Submitted.class));
 		List<Submitted> submitted = results.stream().map(Submitted.class::cast).toList();
@@ -239,7 +239,7 @@ class ProductReviewApiTests {
 		AuthenticatedAccount account = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
 
 		List<Object> results = runConcurrently(6,
-				() -> this.service.submit(account, draft.id(), "submit-" + UUID.randomUUID()));
+				() -> this.service.submit(account, draft.id(), () -> "submit-" + UUID.randomUUID()));
 
 		assertThat(results.stream().filter(Submitted.class::isInstance)).hasSize(1);
 		assertThat(results.stream().filter((r) -> !(r instanceof Submitted)))
