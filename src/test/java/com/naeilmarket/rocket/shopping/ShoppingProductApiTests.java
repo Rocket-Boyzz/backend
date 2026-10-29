@@ -99,7 +99,91 @@ class ShoppingProductApiTests {
 			.andExpect(jsonPath("$.nextCursor").isEmpty());
 	}
 
+	// ===== 목록: keyword =====
+
+	@Test
+	@DisplayName("keyword는 keywords 원소 중 하나라도 검색어를 포함하면 나오고, 대소문자를 구분하지 않으며 앞뒤 공백을 지운다")
+	void listFiltersByKeywordPartialCaseInsensitive() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID matchesSecond = product(categoryId).keywords("사과", "Fresh-" + token + "-Apple").insert();
+		UUID matchesFirst = product(categoryId).keywords(token.toUpperCase(), "배").insert();
+		// 상품명은 검색 대상이 아니다.
+		product(categoryId).name(token).keywords("배").insert();
+		product(categoryId).status("hidden").keywords(token).insert();
+
+		MvcResult result = this.mvc
+			.perform(asConsumer(get(PRODUCTS).param("keyword", "  " + token.toLowerCase() + "\t")))
+			.andExpect(status().isOk())
+			.andReturn();
+
+		assertThat(ids(result)).containsExactlyInAnyOrder(matchesSecond.toString(), matchesFirst.toString());
+	}
+
+	@Test
+	@DisplayName("keyword의 %·_·\\는 LIKE 특수문자가 아니라 글자 그대로 찾는다")
+	void listKeywordEscapesLikeWildcards() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID percent = product(categoryId).keywords(token + "100%").insert();
+		product(categoryId).keywords(token + "1000").insert();
+		UUID underscore = product(categoryId).keywords(token + "a_b").insert();
+		product(categoryId).keywords(token + "axb").insert();
+		UUID backslash = product(categoryId).keywords(token + "c\\d").insert();
+		product(categoryId).keywords(token + "cd").insert();
+
+		assertThat(ids(listByKeyword(token + "100%"))).containsExactly(percent.toString());
+		assertThat(ids(listByKeyword(token + "a_b"))).containsExactly(underscore.toString());
+		assertThat(ids(listByKeyword(token + "c\\d"))).containsExactly(backslash.toString());
+	}
+
+	@Test
+	@DisplayName("keyword가 공백뿐이면 필터를 쓰지 않는다")
+	void listBlankKeywordIsIgnored() throws Exception {
+		int categoryId = insertCategory();
+		UUID first = product(categoryId).keywords("사과").insert();
+		UUID second = product(categoryId).insert();
+
+		MvcResult result = this.mvc
+			.perform(asConsumer(
+					get(PRODUCTS).param("categoryId", String.valueOf(categoryId)).param("keyword", "   ")))
+			.andExpect(status().isOk())
+			.andReturn();
+
+		assertThat(ids(result)).containsExactlyInAnyOrder(first.toString(), second.toString());
+	}
+
+	@Test
+	@DisplayName("categoryId와 keyword를 함께 주면 두 조건을 모두 만족하는 상품만 나온다")
+	void listCombinesCategoryAndKeyword() throws Exception {
+		int categoryId = insertCategory();
+		int otherCategoryId = insertCategory();
+		String token = uniqueToken();
+		UUID both = product(categoryId).keywords(token).insert();
+		product(categoryId).keywords("배").insert();
+		product(otherCategoryId).keywords(token).insert();
+
+		MvcResult result = this.mvc
+			.perform(asConsumer(
+					get(PRODUCTS).param("categoryId", String.valueOf(categoryId)).param("keyword", token)))
+			.andExpect(status().isOk())
+			.andReturn();
+
+		assertThat(ids(result)).containsExactly(both.toString());
+	}
+
 	// ===== 도우미 =====
+
+	private MvcResult listByKeyword(String keyword) throws Exception {
+		return this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", keyword)))
+			.andExpect(status().isOk())
+			.andReturn();
+	}
+
+	/** 다른 테스트의 키워드와 겹치지 않는 영문 검색어. 대소문자 검사를 위해 영문 대소문자를 섞는다. */
+	private static String uniqueToken() {
+		return "Kw" + UUID.randomUUID().toString().replace("-", "").substring(0, 12) + "Zq";
+	}
 
 	private static List<String> ids(MvcResult result) throws Exception {
 		return JsonPath.read(body(result), "$.items[*].id");

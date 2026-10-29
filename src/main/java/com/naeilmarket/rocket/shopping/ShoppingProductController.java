@@ -14,15 +14,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/products")
 public class ShoppingProductController {
 
-	private final ShoppingProductQuery query;
+	private final ShoppingProductService service;
 
-	ShoppingProductController(ShoppingProductQuery query) {
-		this.query = query;
+	ShoppingProductController(ShoppingProductService service) {
+		this.service = service;
 	}
 
 	@GetMapping
-	public ProductListResponse list(@RequestParam(required = false) Integer categoryId) {
-		return new ProductListResponse(this.query.findListed(categoryId), null);
+	public ProductListResponse list(@RequestParam(required = false) Integer categoryId,
+			@RequestParam(required = false) String keyword) {
+		return new ProductListResponse(this.service.list(categoryId, keyword), null);
 	}
 
 	public record ProductListResponse(List<ShoppingProductItem> items, String nextCursor) {
