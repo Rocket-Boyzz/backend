@@ -63,8 +63,12 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/product-drafts/{productDraftId}` | 자사 등록 건 상세(기업). 200 `{ id, entryPath, status, productId, latestRevision, latestProductCheck, reviews, updatedAt }` |
 | `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck, createdAt }`. `productCheck`는 문구 검사(ROC-129) 전까지 null |
+| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/submit` | 진열 요청(기업, 헤더 `Idempotency-Key` 필수). 201 `{ productReviewId, productDraftId, status: "pending", message }`. 문구 검사 pass 조건은 ROC-129에서 붙임 |
+| `GET http://localhost:8080/api/v1/operator/product-reviews?status=&companyId=&cursor=&size=` | 운영자 심사 목록(운영자). 200 `{ items: [{ id, company: { id, name }, productName, status, submittedAt }], nextCursor }`. size 기본 20·최대 100 |
+| `GET http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}` | 운영자 심사 상세(운영자). 200 `{ id, status, submittedAt, reviewedAt, reason, company, productDraftId, revision, mainProductImage, latestProductCheck, history }` |
+| `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/approve` | 승인(운영자). 진열 상품을 만든다. 200 `{ productReviewId, status, productDraftStatus, productId, listedAt }`. 반려는 ROC-130 |
 
-상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에 있습니다.
+상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에 있습니다.
 
 테스트:
 
@@ -74,9 +78,60 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 
 DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 컨테이너를 띄우므로 Docker가 실행 중이어야 합니다. compose DB가 아니라 테스트용으로 띄운 빈 컨테이너에 접속합니다. `@WebMvcTest`는 DB 없이 돕니다.
 
+## 진열 상품 공개 규칙 (공개 상품 API 담당, ROC-111)
+
+- 테스트 상품의 진열 상품(`product`) 행은 운영자 승인 때만 생깁니다. 승인 전 등록 건에는 행이 없습니다(BR-002, AC-07).
+- 공개 상품 API(`GET /products`, `GET /products/{id}`)는 `product.status = 'listed'`인 상품만 돌려주고, 소비자 응답에 `companyId`·회사명을 넣지 않습니다(BR-003). `product` 표에는 브랜드·회사명 컬럼이 없습니다.
+
+## 중복 요청 방지 (Idempotency-Key)
+
+결정 기록: `docs/adr/2026-10-29-product-review-submit-approve.md`. 근거는 공통 ADR-012.
+
+진열 요청과 가상 주문은 `Idempotency-Key` 헤더를 받습니다. 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
+
+| 경우 | 응답 |
+|---|---|
+| 헤더 없음·공백뿐·255바이트 초과·쓸 수 없는 문자(UTF-8 한글 등) | 400 `INVALID_INPUT`, `details.fields[0].field` = `Idempotency-Key` |
+| 같은 키, 같은 요청(요청 해시 같음) | 처음 결과를 그대로 재생 |
+| 같은 키, 다른 요청(다른 등록 건·다른 본문) | 409 `CONFLICT`(details 없음) |
+| 처음 요청이 업무 오류로 실패 | 기록이 남지 않아 같은 키로 다시 보내면 다시 실행 |
+
+키 값은 실제 Tomcat에서 이렇게 들어옵니다(`SubmitIdempotencyKeyHttpTests`로 확인).
+
+- 앞뒤 공백·탭은 서버 앞단(Tomcat)에서 잘립니다. `" abc "`와 `"abc"`는 같은 키입니다.
+- 헤더 바이트는 한 바이트당 한 글자(ISO-8859-1)로 읽힙니다. 그래서 255자 상한은 헤더 값 255바이트입니다.
+- UTF-8 한글은 Spring Security 방화벽이 거부해 400입니다. 통과하는 비ASCII(예: `é`)도 다른 글자(`Ã©`)로 읽힙니다. 키는 ASCII(예: `submit-{uuid}`)로 만듭니다.
+
+새 API에서 쓰는 방법(`common.idempotency.IdempotencyService`):
+
+```java
+// 컨트롤러: @RequestHeader로 받지 않고 헤더 공급자를 넘긴다.
+service.create(account, targetId, IdempotencyService.header(request), body);
+
+@Transactional
+public Result create(AuthenticatedAccount account, UUID targetId, Supplier<String> keyHeader, Request body) {
+	Target target = targets.findByIdForUpdate(targetId).orElseThrow(...); // 404. 업무 행 잠금은 execute 전에
+	Ownership.requireOwnedBy(account, target.getCompanyId());            // 403 — 헤더 검사보다 먼저
+	String key = IdempotencyService.requireKey(keyHeader);               // 400
+	String hash = IdempotencyService.hash("POST", "/api/v1/...", targetId.toString(), canonical(body));
+	Outcome outcome = idempotency.execute(account, IdempotentRequestType.VIRTUAL_ORDER, key, hash,
+			() -> doCreate(target, body).getId());  // 재생이면 실행하지 않음. 업무 조건·생성은 여기서, 기존 행을 새로 잠그지 않음
+	// 재생이어도 현재 상태로 만들지 않고 처음 응답과 같은 값으로 만든다.
+	// 예: 진열 요청은 그 사이 승인됐어도 status를 언제나 "pending"으로 준다(ProductDraftController.SubmitResponse).
+	return firstResponseOf(outcome.resourceId());
+}
+```
+
+- 컨트롤러는 `@RequestHeader`로 받지 않고 `IdempotencyService.header(request)`를 넘깁니다. `@RequestHeader`로 받으면 헤더 누락 400이 404·403보다 먼저 나가고, 방화벽이 거부하는 값(UTF-8 한글 등)은 500이 됩니다.
+- `execute`는 호출한 쪽 트랜잭션 안에서만 부릅니다(작업과 기록이 함께 커밋·롤백). 같은 키의 동시 요청은 advisory lock으로 줄을 서서 한 번만 실행됩니다(`IdempotencyServiceTests`).
+- **잠금 순서: 업무 행 잠금은 `execute` 전에 잡고, action 안에서는 기존 행을 새로 잠그지 않습니다**(`SELECT … FOR UPDATE` 등). 새 행 INSERT와 이미 잠근 행의 UPDATE는 괜찮습니다. action 안에서 행을 잠그면 그 행을 먼저 잡고 같은 키를 기다리는 다른 요청과 교착이 됩니다.
+- 재생 응답은 현재 상태가 아니라 처음 응답을 다시 만든 것이어야 합니다. 처음 응답에 들어가는 값이 나중에 바뀔 수 있으면(상태 등) 그 값을 고정값으로 쓰거나 처음 값을 다시 읽을 수 있게 둡니다.
+- 요청 종류를 늘리면 `IdempotentRequestType`과 마이그레이션의 `"requestType"` CHECK를 함께 바꿉니다.
+
 ## DB 스키마
 
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114)입니다.
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -129,6 +184,7 @@ Spring Security가 컨트롤러보다 먼저 역할을 거릅니다. 아직 구�
 | `Ownership.requireOwnedBy(account, resource.getCompanyId())` | 등록 건·수정본·상품·지표·인사이트·AI 작업 단건 | 403 `FORBIDDEN_COMPANY` |
 | `Ownership.requireConsumer(account)` → 소비자 ID | 주문 생성·목록, 이벤트 기록(소비자 ID는 서버가 채움) | 403 `FORBIDDEN` |
 | `Ownership.requireOrderOwner(account, order.getConsumerId())` | 가상 주문 상세 | 403 `FORBIDDEN_ORDER` |
+| `Ownership.requireOperator(account)` → 운영자 ID | 진열 심사(심사한 운영자 기록, 경로 규칙의 이중 확인) | 403 `FORBIDDEN` |
 
 ```java
 @GetMapping("/api/v1/company/products/{productId}/metrics")
@@ -173,7 +229,8 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 
 ```
 src/main/resources/db/migration/
-└── V1__init_schema.sql                      초기 스키마(표 15개)
+├── V1__init_schema.sql                      초기 스키마(표 15개)
+└── V2__idempotency_record.sql               멱등 요청 기록 "idempotencyRecord"(진열 요청·가상 주문 공용)
 
 src/main/java/com/naeilmarket/rocket/
 ├── RocketApplication.java
@@ -184,19 +241,23 @@ src/main/java/com/naeilmarket/rocket/
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(TokenRefreshService)
 ├── category/                                카테고리 엔티티(읽기 전용)
 ├── productimage/                            상품 이미지 엔티티(읽기 전용, 업로드는 ROC-121)
+├── product/                                 진열 상품 엔티티(Product, 승인 때 생성). 공개 상품 API는 ROC-111
 ├── productdraft/                            상품 등록 건 API(ProductDraftController)·서비스, 등록 건·수정본 엔티티,
-│                                            문구 검사·심사 엔티티(상세 조회용 읽기), 목록 커서(ProductDraftCursor, 임시)
+│                                            문구 검사 엔티티(읽기), 목록 커서(ProductDraftCursor, 임시),
+│                                            진열 요청·운영자 심사 목록·상세·승인(ProductReviewService,
+│                                            OperatorProductReviewController), 심사 엔티티(ProductReview)
 └── common/
     ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
     ├── error/BusinessException.java         업무 규칙 위반 예외
     ├── error/ErrorResponse.java             { "error": { ... } } 응답 형식
     ├── error/GlobalExceptionHandler.java    예외 → 공통 오류 형식
     ├── persistence/UniqueConstraints.java   UNIQUE 제약 위반 → 업무 오류 코드 변환용
+    ├── idempotency/IdempotencyService.java  Idempotency-Key 검사·요청 해시·같은 키 재생(IdempotentRequestType: product_submit·virtual_order)
     ├── security/PasswordHashConfig.java     scrypt PasswordEncoder
     ├── security/PasswordHasher.java         해시 계산·검증, 동시 계산 수 제한(rocket.password-hash.max-concurrent)·대기 상한(max-wait, 넘으면 429), 로그인용 더미 해시 비교
     ├── security/SecurityConfig.java         Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
     ├── security/RoleAccessRules.java        경로별 역할 규칙, 역할 불일치 403 코드(FORBIDDEN·CONSUMER_ONLY)
-    ├── security/Ownership.java              토큰 계정으로 소유 확인(FORBIDDEN_COMPANY·FORBIDDEN_ORDER)
+    ├── security/Ownership.java              토큰 계정으로 소유 확인(FORBIDDEN_COMPANY·FORBIDDEN_ORDER), 운영자 확인(requireOperator)
     ├── security/JwtTokenService.java        JWT 발급·검증(access·refresh·signup), JwtProperties(rocket.jwt.*)
     ├── security/AuthTokenIssuer.java        로그인·가입 응답의 accessToken과 refreshToken 쿠키
     ├── security/AuthenticatedAccount.java   인증된 계정(id, role). AccountRole: consumer·company·operator

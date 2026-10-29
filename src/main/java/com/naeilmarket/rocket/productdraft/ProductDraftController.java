@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -16,10 +18,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.naeilmarket.rocket.common.idempotency.IdempotencyService;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.productdraft.ProductDraftService.DraftDetail;
 import com.naeilmarket.rocket.productdraft.ProductDraftService.DraftPage;
 import com.naeilmarket.rocket.productdraft.ProductDraftService.RevisionInput;
+import com.naeilmarket.rocket.productdraft.ProductReviewService.Submitted;
 
 /**
  * 상품 등록 건 API(API 명세서 §6). 기업만 부른다(경로 규칙 {@code /product-drafts/**}). 자사 등록 건인지는 서비스가
@@ -31,8 +35,11 @@ public class ProductDraftController {
 
 	private final ProductDraftService service;
 
-	public ProductDraftController(ProductDraftService service) {
+	private final ProductReviewService reviewService;
+
+	public ProductDraftController(ProductDraftService service, ProductReviewService reviewService) {
 		this.service = service;
+		this.reviewService = reviewService;
 	}
 
 	// 본문이 없으면 entryPath가 없는 것으로 보고 INVALID_ENTRY_PATH로 응답한다.
@@ -65,7 +72,30 @@ public class ProductDraftController {
 		return ResponseEntity.status(HttpStatus.CREATED).body(RevisionSavedResponse.from(revision));
 	}
 
+	// Idempotency-Key 헤더는 여기서 읽지 않고 서비스가 소유 확인 뒤에 읽는다. @RequestHeader로 받으면 헤더 누락·거부된 값의
+	// 오류가 404·403보다 먼저 나간다. 같은 키의 재요청도 처음과 같은 201과 같은 본문이다
+	// (ADR 2026-10-29-product-review-submit-approve).
+	@PostMapping("/{productDraftId}/submit")
+	public ResponseEntity<SubmitResponse> submit(@PathVariable UUID productDraftId, HttpServletRequest request,
+			@AuthenticationPrincipal AuthenticatedAccount account) {
+		Submitted submitted = this.reviewService.submit(account, productDraftId, IdempotencyService.header(request));
+		return ResponseEntity.status(HttpStatus.CREATED).body(SubmitResponse.from(submitted));
+	}
+
 	public record CreateDraftRequest(String entryPath) {
+	}
+
+	/**
+	 * 진열 요청 응답(API 명세서 §6). 진열 요청이 만든 심사 대기의 결과라 {@code status}는 언제나 {@code pending}이다. 같은 키로
+	 * 다시 요청하면 그 사이 심사가 끝났어도 처음 응답을 그대로 준다. 현재 상태는 등록 건 상세로 확인한다.
+	 */
+	public record SubmitResponse(UUID productReviewId, UUID productDraftId, String status, String message) {
+
+		static SubmitResponse from(Submitted submitted) {
+			return new SubmitResponse(submitted.productReviewId(), submitted.productDraftId(),
+					ProductReview.STATUS_PENDING, ProductReviewService.SUBMIT_MESSAGE);
+		}
+
 	}
 
 	public record DraftCreatedResponse(UUID id, String entryPath, String status, UUID latestProductRevisionId,

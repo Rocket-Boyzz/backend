@@ -27,6 +27,12 @@ public class ProductDraft {
 
 	static final String STATUS_DRAFT = "draft";
 
+	static final String STATUS_PENDING = "pending";
+
+	static final String STATUS_APPROVED = "approved";
+
+	static final String STATUS_REJECTED = "rejected";
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
@@ -67,6 +73,19 @@ public class ProductDraft {
 	void revisionSaved(ProductRevision revision) {
 		this.latestProductRevisionId = revision.getId();
 		this.updatedAt = revision.getCreatedAt();
+	}
+
+	/** 진열 요청을 받아 승인 대기로 바꾼다. */
+	void submitted(Instant submittedAt) {
+		this.status = STATUS_PENDING;
+		this.updatedAt = submittedAt;
+	}
+
+	/** 운영자 승인으로 진열 상품이 생겼다. */
+	void approved(UUID productId, Instant approvedAt) {
+		this.status = STATUS_APPROVED;
+		this.productId = productId;
+		this.updatedAt = approvedAt;
 	}
 
 	public UUID getId() {

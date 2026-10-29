@@ -75,6 +75,14 @@ public final class Ownership {
 		return consumerId;
 	}
 
+	/**
+	 * 운영자 계정이면 그 운영자 ID를 돌려준다. 심사 결과에 심사한 운영자로 남긴다.
+	 * @throws BusinessException 로그인하지 않았으면 401 {@code UNAUTHORIZED}, 운영자 계정이 아니면 403 {@code FORBIDDEN}
+	 */
+	public static UUID requireOperator(AuthenticatedAccount account) {
+		return requireRole(account, AccountRole.OPERATOR);
+	}
+
 	private static UUID requireRole(AuthenticatedAccount account, AccountRole role) {
 		if (account == null) {
 			throw new BusinessException(ErrorCode.UNAUTHORIZED);

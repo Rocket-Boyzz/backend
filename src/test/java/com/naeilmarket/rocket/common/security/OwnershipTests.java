@@ -93,6 +93,17 @@ class OwnershipTests {
 		assertCode(() -> Ownership.requireOrderOwner(sameIdCompany, CONSUMER_A), ErrorCode.FORBIDDEN);
 	}
 
+	@Test
+	@DisplayName("운영자 계정이면 운영자 ID를 돌려주고, 다른 역할은 403 FORBIDDEN, 로그인하지 않았으면 401 UNAUTHORIZED다")
+	void requireOperator() {
+		UUID operatorId = UUID.randomUUID();
+		assertThat(Ownership.requireOperator(new AuthenticatedAccount(operatorId, AccountRole.OPERATOR)))
+			.isEqualTo(operatorId);
+		assertCode(() -> Ownership.requireOperator(company(COMPANY_A)), ErrorCode.FORBIDDEN);
+		assertCode(() -> Ownership.requireOperator(consumer(CONSUMER_A)), ErrorCode.FORBIDDEN);
+		assertCode(() -> Ownership.requireOperator(null), ErrorCode.UNAUTHORIZED);
+	}
+
 	private static AuthenticatedAccount company(UUID id) {
 		return new AuthenticatedAccount(id, AccountRole.COMPANY);
 	}
