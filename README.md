@@ -67,11 +67,11 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/product-drafts/{productDraftId}` | 자사 등록 건 상세(기업). 200 `{ id, entryPath, status, productId, latestRevision, latestProductCheck, reviews, updatedAt }` |
 | `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck, createdAt }`. `productCheck`는 문구 검사(ROC-129) 전까지 null |
-| `POST http://localhost:8080/api/v1/product-images` | 대표 이미지 업로드(기업, `multipart/form-data` 파트 `file` 1개). 201 `{ id, imageType: upload, mimeType, byteSize, url, createdAt }`. JPG·PNG·WebP(내용으로 판정), 최대 5MB |
+| `POST http://localhost:8080/api/v1/product-images` | 대표 이미지 업로드(기업, `multipart/form-data` 파트 `file` 1개). 201 `{ id, imageType: upload, mimeType, byteSize, url, createdAt }`. JPG·PNG·WebP(내용·최소 구조로 판정), 최대 5MB |
 
 상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에 있습니다.
 
-이미지 업로드의 형식 판정·크기 설정·저장소(local·s3)·storageKey·실패 처리는 `docs/adr/2026-10-29-product-image-upload.md`에 있습니다. 로컬 기본 저장소는 `build/local-storage` 폴더에 쓰고(`./gradlew clean`으로 지워짐), 저장한 이미지를 내려 주는 엔드포인트는 없습니다. 최대 크기(`rocket.product-image.max-bytes`)를 바꾸면 `spring.servlet.multipart.max-file-size`·`max-request-size`도 그보다 크게 함께 바꿉니다.
+이미지 업로드의 형식·구조 판정·크기 설정·저장소(local·s3)·storageKey(`product-images/{imageId}.{jpg|png|webp}`, 공개 URL에 기업 ID를 넣지 않음)·실패 처리는 `docs/adr/2026-10-29-product-image-upload.md`에 있습니다. 로컬 기본 저장소는 `build/local-storage` 폴더에 쓰고(`./gradlew clean`으로 지워짐, 기동 때 WARN 로그), 저장한 이미지를 내려 주는 엔드포인트는 없습니다. S3 호출 시간 상한·재시도는 `rocket.storage.s3.api-call-timeout`(30s)·`api-call-attempt-timeout`(10s)·`max-retries`(2)입니다. 최대 크기(`rocket.product-image.max-bytes`)를 바꾸면 `spring.servlet.multipart.max-file-size`·`max-request-size`도 그보다 크게 함께 바꿉니다.
 
 테스트:
 
@@ -191,7 +191,7 @@ src/main/java/com/naeilmarket/rocket/
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(TokenRefreshService)
 ├── category/                                카테고리 엔티티(읽기 전용)
 ├── productimage/                            대표 이미지 업로드 API(ProductImageController)·서비스, 이미지 엔티티,
-│   │                                        내용(매직 바이트)으로 형식 판정(ImageFormat), 최대 크기 설정(rocket.product-image.*)
+│   │                                        내용(매직 바이트·최소 구조)으로 형식 판정(ImageFormat), 최대 크기 설정(rocket.product-image.*)
 │   └── storage/                             저장소 추상화 ImageStorage, local(폴더)·s3(AWS SDK) 구현, rocket.storage.* 설정
 ├── productdraft/                            상품 등록 건 API(ProductDraftController)·서비스, 등록 건·수정본 엔티티,
 │                                            문구 검사·심사 엔티티(상세 조회용 읽기), 목록 커서(ProductDraftCursor, 임시)
