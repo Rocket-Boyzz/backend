@@ -44,6 +44,7 @@ import com.naeilmarket.rocket.common.web.RequestIdFilter;
 import com.naeilmarket.rocket.productdraft.ProductDraftService.RevisionInput;
 
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.IntNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -388,8 +389,8 @@ class ProductDraftApiTests {
 		Fixture f = fixture();
 		UUID draftId = createDraft(f.companyId());
 		AuthenticatedAccount account = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
-		RevisionInput input = new RevisionInput("동시 저장", f.leafCategoryId(), 1500, "100g", "설명", List.of(), null,
-				f.imageId().toString());
+		RevisionInput input = new RevisionInput("동시 저장", IntNode.valueOf(f.leafCategoryId()), IntNode.valueOf(1500),
+				"100g", "설명", List.of(), null, f.imageId().toString());
 
 		int threads = 8;
 		CountDownLatch start = new CountDownLatch(1);

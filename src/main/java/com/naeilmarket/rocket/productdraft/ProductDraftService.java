@@ -9,6 +9,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
+import tools.jackson.databind.JsonNode;
+
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -93,8 +95,9 @@ public class ProductDraftService {
 	 * 등록 건에 새 수정본을 저장하고 등록 건의 최신 수정본·updatedAt을 바꾼다.
 	 *
 	 * <p>
-	 * 검증 순서(앞에서 걸린 하나만 응답): 등록 건 없음(404) → 다른 기업(403) → 필수값 누락(빠진 항목 모두) → 테스트 가격 →
-	 * 키워드 개수 → 카테고리·대표 이미지(400 {@code INVALID_INPUT}, 둘 다 틀리면 둘 다 fields에).
+	 * 검증 순서(앞에서 걸린 하나만 응답): 등록 건 없음(404) → 다른 기업(403) → 필수값 누락(빠진 항목 모두) → 가격·카테고리가
+	 * 정수가 아님(400 {@code INVALID_INPUT}) → 테스트 가격 → 키워드 개수 → 카테고리·대표 이미지(400 {@code INVALID_INPUT},
+	 * 둘 다 틀리면 둘 다 fields에).
 	 */
 	@Transactional
 	public ProductRevision saveRevision(AuthenticatedAccount account, UUID productDraftId, RevisionInput input) {
@@ -180,10 +183,10 @@ public class ProductDraftService {
 		if (isBlank(input.name())) {
 			missing.add(field("name", "상품명을 입력해 주세요."));
 		}
-		if (input.categoryId() == null) {
+		if (isAbsent(input.categoryId())) {
 			missing.add(field("categoryId", "카테고리를 선택해 주세요."));
 		}
-		if (input.price() == null) {
+		if (isAbsent(input.price())) {
 			missing.add(field("price", "테스트 가격을 입력해 주세요."));
 		}
 		if (isBlank(input.unitLabel())) {
@@ -200,7 +203,21 @@ public class ProductDraftService {
 					Map.of("fields", missing));
 		}
 
-		if (input.price() < MIN_TEST_PRICE) {
+		// 소수(100.9, 1e2)·문자열("100")을 정수로 바꾸지 않는다. 잘라서 저장하면 기업이 입력한 가격과 달라진다.
+		List<Map<String, String>> notIntegers = new ArrayList<>();
+		if (!input.categoryId().isInt()) {
+			notIntegers.add(field("categoryId", "카테고리 ID는 정수로 입력해 주세요."));
+		}
+		if (!input.price().isInt()) {
+			notIntegers.add(field("price", "테스트 가격은 원 단위 정수로 입력해 주세요."));
+		}
+		if (!notIntegers.isEmpty()) {
+			throw invalidInput(notIntegers);
+		}
+		int categoryId = input.categoryId().intValue();
+		int price = input.price().intValue();
+
+		if (price < MIN_TEST_PRICE) {
 			throw new BusinessException(ErrorCode.INVALID_TEST_PRICE);
 		}
 
@@ -210,7 +227,7 @@ public class ProductDraftService {
 		}
 
 		List<Map<String, String>> invalid = new ArrayList<>();
-		Optional<Category> category = this.categories.findById(input.categoryId());
+		Optional<Category> category = this.categories.findById(categoryId);
 		if (category.isEmpty()) {
 			invalid.add(field("categoryId", "없는 카테고리입니다."));
 		}
@@ -225,7 +242,7 @@ public class ProductDraftService {
 			throw invalidInput(invalid);
 		}
 
-		return new RevisionContent(input.name().strip(), input.categoryId(), input.price(), input.unitLabel().strip(),
+		return new RevisionContent(input.name().strip(), categoryId, price, input.unitLabel().strip(),
 				input.companyDescription(), keywords, isBlank(input.description()) ? null : input.description(),
 				imageId.get());
 	}
@@ -291,10 +308,20 @@ public class ProductDraftService {
 		return value == null || value.isBlank();
 	}
 
+	// 키가 없거나 JSON null. 문자열("")·소수 등 다른 값은 누락이 아니라 형식 오류로 본다.
+	private static boolean isAbsent(JsonNode value) {
+		return value == null || value.isNull() || value.isMissingNode();
+	}
+
 	/**
-	 * 수정본 저장 요청 값. 검증 전이라 모두 비어 있을 수 있다. 대표 이미지 ID는 형식이 틀려도 "없는 이미지"로 안내하려고 문자열로 받는다.
+	 * 수정본 저장 요청 값. 검증 전이라 모두 비어 있을 수 있다.
+	 * <ul>
+	 * <li>{@code categoryId}·{@code price}는 JSON 값 그대로({@link JsonNode}) 받는다. 숫자 필드로 받으면 Jackson이 소수를 잘라
+	 * 정수로 바꾸거나(100.9 → 100) 형식 오류를 소유 확인보다 먼저 응답하기 때문이다.</li>
+	 * <li>대표 이미지 ID는 형식이 틀려도 "없는 이미지"로 안내하려고 문자열로 받는다.</li>
+	 * </ul>
 	 */
-	public record RevisionInput(String name, Integer categoryId, Integer price, String unitLabel,
+	public record RevisionInput(String name, JsonNode categoryId, JsonNode price, String unitLabel,
 			String companyDescription, List<String> keywords, String description, String mainProductImageId) {
 
 		static final RevisionInput EMPTY = new RevisionInput(null, null, null, null, null, null, null, null);
