@@ -91,33 +91,47 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 | 경우 | 응답 |
 |---|---|
-| 헤더 없음·공백뿐·255자 초과 | 400 `INVALID_INPUT`, `details.fields[0].field` = `Idempotency-Key` |
+| 헤더 없음·공백뿐·255바이트 초과·쓸 수 없는 문자(UTF-8 한글 등) | 400 `INVALID_INPUT`, `details.fields[0].field` = `Idempotency-Key` |
 | 같은 키, 같은 요청(요청 해시 같음) | 처음 결과를 그대로 재생 |
 | 같은 키, 다른 요청(다른 등록 건·다른 본문) | 409 `CONFLICT`(details 없음) |
 | 처음 요청이 업무 오류로 실패 | 기록이 남지 않아 같은 키로 다시 보내면 다시 실행 |
 
+키 값은 실제 Tomcat에서 이렇게 들어옵니다(`SubmitIdempotencyKeyHttpTests`로 확인).
+
+- 앞뒤 공백·탭은 서버 앞단(Tomcat)에서 잘립니다. `" abc "`와 `"abc"`는 같은 키입니다.
+- 헤더 바이트는 한 바이트당 한 글자(ISO-8859-1)로 읽힙니다. 그래서 255자 상한은 헤더 값 255바이트입니다.
+- UTF-8 한글은 Spring Security 방화벽이 거부해 400입니다. 통과하는 비ASCII(예: `é`)도 다른 글자(`Ã©`)로 읽힙니다. 키는 ASCII(예: `submit-{uuid}`)로 만듭니다.
+
 새 API에서 쓰는 방법(`common.idempotency.IdempotencyService`):
 
 ```java
+// 컨트롤러: @RequestHeader로 받지 않고 헤더 공급자를 넘긴다.
+service.create(account, targetId, IdempotencyService.header(request), body);
+
 @Transactional
-public Result create(AuthenticatedAccount account, UUID targetId, String rawKey, Request body) {
-	Target target = targets.findByIdForUpdate(targetId).orElseThrow(...); // 404
+public Result create(AuthenticatedAccount account, UUID targetId, Supplier<String> keyHeader, Request body) {
+	Target target = targets.findByIdForUpdate(targetId).orElseThrow(...); // 404. 업무 행 잠금은 execute 전에
 	Ownership.requireOwnedBy(account, target.getCompanyId());            // 403 — 헤더 검사보다 먼저
-	String key = IdempotencyService.requireKey(rawKey);                  // 400
+	String key = IdempotencyService.requireKey(keyHeader);               // 400
 	String hash = IdempotencyService.hash("POST", "/api/v1/...", targetId.toString(), canonical(body));
 	Outcome outcome = idempotency.execute(account, IdempotentRequestType.VIRTUAL_ORDER, key, hash,
-			() -> doCreate(target, body).getId());                       // 재생이면 실행하지 않음, 업무 조건은 여기서
-	return load(outcome.resourceId());
+			() -> doCreate(target, body).getId());  // 재생이면 실행하지 않음. 업무 조건·생성은 여기서, 기존 행을 새로 잠그지 않음
+	// 재생이어도 현재 상태로 만들지 않고 처음 응답과 같은 값으로 만든다.
+	// 예: 진열 요청은 그 사이 승인됐어도 status를 언제나 "pending"으로 준다(ProductDraftController.SubmitResponse).
+	return firstResponseOf(outcome.resourceId());
 }
 ```
 
-- 컨트롤러는 `@RequestHeader(name = IdempotencyService.HEADER, required = false)`로 받아 서비스에 넘깁니다. 필수로 받으면 헤더 누락 400이 404·403보다 먼저 나갑니다.
-- `execute`는 호출한 쪽 트랜잭션 안에서만 부릅니다(작업과 기록이 함께 커밋·롤백). 같은 키의 동시 요청은 advisory lock으로 줄을 서서 한 번만 실행됩니다.
+- 컨트롤러는 `@RequestHeader`로 받지 않고 `IdempotencyService.header(request)`를 넘깁니다. `@RequestHeader`로 받으면 헤더 누락 400이 404·403보다 먼저 나가고, 방화벽이 거부하는 값(UTF-8 한글 등)은 500이 됩니다.
+- `execute`는 호출한 쪽 트랜잭션 안에서만 부릅니다(작업과 기록이 함께 커밋·롤백). 같은 키의 동시 요청은 advisory lock으로 줄을 서서 한 번만 실행됩니다(`IdempotencyServiceTests`).
+- **잠금 순서: 업무 행 잠금은 `execute` 전에 잡고, action 안에서는 기존 행을 새로 잠그지 않습니다**(`SELECT … FOR UPDATE` 등). 새 행 INSERT와 이미 잠근 행의 UPDATE는 괜찮습니다. action 안에서 행을 잠그면 그 행을 먼저 잡고 같은 키를 기다리는 다른 요청과 교착이 됩니다.
+- 재생 응답은 현재 상태가 아니라 처음 응답을 다시 만든 것이어야 합니다. 처음 응답에 들어가는 값이 나중에 바뀔 수 있으면(상태 등) 그 값을 고정값으로 쓰거나 처음 값을 다시 읽을 수 있게 둡니다.
 - 요청 종류를 늘리면 `IdempotentRequestType`과 마이그레이션의 `"requestType"` CHECK를 함께 바꿉니다.
 
 ## DB 스키마
 
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114)입니다.
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.

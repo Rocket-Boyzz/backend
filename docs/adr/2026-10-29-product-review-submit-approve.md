@@ -26,7 +26,7 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
 - 헤더 `Idempotency-Key` 필수(아래 「멱등 요청 기록」). 요청 본문은 없다(보내도 쓰지 않는다).
 - 확인 순서(앞에서 걸린 하나만 응답)
   1. 등록 건 없음 404 `DRAFT_NOT_FOUND` → 다른 기업 403 `FORBIDDEN_COMPANY`(응답에 그 등록 건 데이터 없음). 헤더가 없어도 이 둘이 먼저다. 헤더 검사가 먼저면 다른 기업 등록 건이 있는지 400/404 차이로 드러난다.
-  2. 헤더 없음·공백뿐·255자 초과 400 `INVALID_INPUT`, `details.fields` = `[{ "field": "Idempotency-Key", "reason": ... }]`.
+  2. 헤더 없음·공백뿐·255자(= 헤더 값 255바이트) 초과·방화벽이 거부하는 문자(UTF-8 한글 등) 400 `INVALID_INPUT`, `details.fields` = `[{ "field": "Idempotency-Key", "reason": ... }]`.
   3. 같은 계정·종류·키의 기록이 있으면: 요청 해시가 같으면 처음 결과를 재생(아래), 다르면 409 `CONFLICT`(details 없음).
   4. 상태 조건: 등록 건이 `pending`이면 409 `REVIEW_ALREADY_PENDING`, `approved`이면 409 `CONFLICT`(진열 중이라 다시 요청할 수 없음, BR-018), `rejected`이면 409 `CONFLICT`(재요청은 ROC-130에서 연다).
   5. 저장된 수정본이 없으면 400 `NO_REVISION`.
@@ -53,10 +53,12 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
   - `resourceId`는 종류마다 다른 표를 가리켜(다형) 외래 키를 두지 않는다. 그래서 관계 수는 25개 그대로다.
   - 제안 컬럼에서 바꾼 것: `idempotencyKey`에 `char_length` 1~255 CHECK를 더했다. 서버 검사(255자 초과 400)와 같은 상한을 DB에도 둬 다른 경로(가상 주문 등)에서 검사를 빠뜨려도 긴 키가 쌓이지 않게 한다.
 - `common.idempotency.IdempotencyService`
-  - `requireKey(raw)`: 없음·공백뿐·255자(코드 포인트 기준, DB `char_length`와 같음) 초과면 400 `INVALID_INPUT`(fields `Idempotency-Key`). 앞뒤 공백도 키의 일부로 보고 바꾸지 않는다. 허용 문자는 문서에 없어 제한하지 않는다.
+  - `header(request)` + `requireKey(Supplier)`: 컨트롤러는 `@RequestHeader`로 받지 않고 헤더 공급자를 서비스에 넘겨, 소유 확인 뒤에 읽는다. 없음·공백뿐·255자 초과면 400 `INVALID_INPUT`(fields `Idempotency-Key`). Spring Security 방화벽(StrictHttpFirewall)이 값을 거부하면(제어 문자) 같은 400으로 바꾼다. `@RequestHeader`로 받으면 이 거부가 500으로 나가고 소유 확인보다 먼저였다(임의 포트 테스트로 발견, 이번에 고침).
+  - 실제 Tomcat에서 확인한 키 값(`SubmitIdempotencyKeyHttpTests`): **앞뒤 공백·탭은 서버 앞단(Tomcat)에서 잘린다**(`" abc "`와 `"abc"`는 같은 키). 헤더 바이트는 한 바이트당 한 글자(ISO-8859-1)로 읽혀서 **255자 상한은 헤더 값 255바이트**다. UTF-8 한글은 C1 제어 문자(U+0080~U+009F)가 섞여 방화벽이 거부하므로 400이고, 통과하는 비ASCII(UTF-8 `é` → `Ã©`)는 다른 글자로 저장된다. 서버는 값을 바꾸지 않고, 클라이언트는 ASCII 키(예: `submit-{uuid}`)를 쓴다. 허용 문자를 더 좁히는 규칙은 문서에 없어 두지 않았다.
   - `hash(parts...)`: 줄바꿈으로 이은 문자열의 SHA-256 hex. 진열 요청은 `POST`, 경로 템플릿, 등록 건 ID를 넣는다(본문 없음). 가상 주문은 정규화한 본문을 넣는다.
+  - **잠금 순서 규칙: 업무 행 잠금은 `execute` 전에 잡고, action 안에서는 기존 행을 새로 잠그지 않는다**(`SELECT … FOR UPDATE`, 다른 요청이 고칠 수 있는 행의 UPDATE). 새 행 INSERT와 이미 잠근 행의 UPDATE는 괜찮다. 진열 요청의 실제 순서(등록 건 행 잠금 → 소유 확인 → 헤더 → `execute` 안에서 상태 검사·심사 INSERT·등록 건 UPDATE)와 같다. action 안에서 행을 잠그면, 그 행을 먼저 잡은 채 같은 키의 advisory lock을 기다리는 요청과 서로 기다려 교착이 된다.
   - `execute(account, type, key, requestHash, action)`: **호출한 쪽의 트랜잭션 안에서만**(`Propagation.MANDATORY`) 부른다. 같은 키의 기록이 있으면 작업을 실행하지 않고 저장된 `resourceId`를 돌려준다(`replayed=true`). 해시가 다르면 409 `CONFLICT`. 없으면 작업을 실행하고 같은 트랜잭션에서 기록한다. 작업이 업무 오류로 실패하면 기록도 롤백되어, 같은 키로 다시 보내면 다시 실행한다(예: `NO_REVISION` 뒤 수정본을 저장하고 같은 키로 재요청하면 성공).
-  - 동시에 같은 키로 들어온 요청: 트랜잭션 단위 advisory lock(`pg_advisory_xact_lock(hashtextextended(accountId‖requestType‖key, 0))`)으로 줄 세운다. 뒤의 요청은 앞의 요청이 커밋한 뒤 기록을 읽어 재생하므로 작업이 두 번 실행되지 않는다. 자연스러운 잠금 대상이 없는 가상 주문에도 그대로 통한다. UNIQUE 제약은 마지막 방어선이고, 걸리면 409 `CONFLICT`로 거부한다.
+  - 동시에 같은 키로 들어온 요청: 트랜잭션 단위 advisory lock(`pg_advisory_xact_lock(hashtextextended(accountId‖requestType‖key, 0))`)으로 줄 세운다. 뒤의 요청은 앞의 요청이 커밋한 뒤 기록을 읽어 재생하므로 작업이 두 번 실행되지 않는다. 자연스러운 잠금 대상이 없는 가상 주문에도 그대로 통한다. UNIQUE 제약은 마지막 방어선이고, 걸리면 409 `CONFLICT`로 거부한다. 업무 행 잠금 없는 작업으로 같은 키를 동시에 8번 실행해도 작업이 한 번만 도는 것을 `IdempotencyServiceTests`로 확인했다(잠금을 빼면 실패한다).
   - 유효 기간: 문서에 없어 **만료·삭제하지 않는다**(아래 확인 필요).
 
 ### 운영자 심사 목록 `GET /api/v1/operator/product-reviews` (운영자)
@@ -80,11 +82,12 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
   - `revision`은 **심사 대상 수정본** 전체(등록 건 상세의 `latestRevision`과 같은 11개 필드).
   - `mainProductImage`에는 URL을 넣지 않았다. 저장소 URL 규칙은 이미지 업로드(ROC-121)가 정한다. 그때 `url`을 더한다. 이미지 엔티티는 ROC-121에서 바뀌는 중이라 메타데이터는 JDBC로 직접 읽는다.
   - `latestProductCheck`는 심사 대상 수정본의 가장 최근 검사(checkedAt 내림차순), 없으면 `null`.
-  - `history`는 이 등록 건의 **이 심사를 뺀** 다른 심사(submittedAt 내림차순, 같으면 id 내림차순), 없으면 `[]`.
+  - `history`는 이 등록 건의 **이전 심사**, 즉 이 심사보다 먼저 제출된 심사(`submittedAt`이 이르거나, 같으면 id가 작은 것)를 submittedAt 내림차순(같으면 id 내림차순)으로, 없으면 `[]`. 오래된 심사의 상세에서 그 뒤에 제출된 심사는 보이지 않는다.
 - 없는 심사는 404 `NOT_FOUND`(명세 오류 표에 코드가 없어 공통 코드).
 
 ### 승인 `POST /api/v1/operator/product-reviews/{productReviewId}/approve` (운영자)
-- 확인 순서: 없는 심사 404 `NOT_FOUND` → 대기 중(pending)이 아니면 409 `REVIEW_ALREADY_DECIDED` → 등록 건에 이미 진열 상품(`productId`)이 있으면 409 `CONFLICT`.
+- 확인 순서: 없는 심사 404 `NOT_FOUND` → 대기 중(pending)이 아니면 409 `REVIEW_ALREADY_DECIDED` → 등록 건이 `pending`이 아니거나 이미 진열 상품(`productId`)이 있으면 409 `CONFLICT`.
+  - 대기 중인 심사의 등록 건은 정상 흐름에서 언제나 `pending`이다. 직접 수정 등으로 어긋난 데이터로 진열하지 않게 막는 방어 검사다.
   - "첫 승인"만 다룬다. 이미 진열 상품이 있는 등록 건의 재승인은 지금 흐름(승인된 등록 건은 다시 진열 요청할 수 없음)에서는 생기지 않아 409로 막았다.
 - 진열 상품(`product`) 생성 — 심사 대상 수정본의 값을 옮긴다.
   - `productType` = `upcoming`, `status` = `listed`, `listedAt` = `createdAt` = `updatedAt` = 지금(반응 수집 시작일).
@@ -116,13 +119,14 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
 - 기록을 Redis에 두기: 작업(심사 생성)과 기록이 한 트랜잭션으로 묶이지 않아, 하나만 남는 경우가 생긴다. DB 표로 두었다.
 - 기록을 작업보다 먼저 넣기(선행 insert): `resourceId`가 그때는 없어 NULL을 허용해야 한다. advisory lock으로 줄 세우면 NOT NULL을 지킬 수 있어 고르지 않았다.
 - UNIQUE 위반 뒤 새 트랜잭션에서 기존 기록을 읽어 재생: 실패한 트랜잭션의 작업을 롤백하고 다시 읽는 흐름을 호출하는 쪽마다 만들어야 한다. 잠금으로 위반 자체가 생기지 않게 했다.
+- 헤더를 `@RequestHeader`로 받기: 방화벽이 거부한 값이 소유 확인보다 먼저 500으로 나가 고르지 않았다. 전역 예외 처리기에서 `RequestRejectedException`을 400으로 바꾸는 방법도 있지만 다른 API의 동작까지 바뀌고, 여전히 소유 확인보다 먼저라 헤더를 서비스에서 읽게 했다.
 - 같은 키 다른 요청에 새 코드(예: `IDEMPOTENCY_KEY_REUSED`)나 422: 문서에 없는 코드를 만들지 않기로 해 409 `CONFLICT`(details 없음)를 썼다(사용자 결정).
 - 운영자 목록 커서를 공통 클래스로 뽑기: ROC-113 코드를 고쳐야 하고 공통 형식은 ROC-14에서 정하기로 해, 기존 커서를 그대로 재사용했다.
-- 운영자 상세의 `history`에 이 심사도 포함: 상단에 이미 이 심사가 있어 중복이라 뺐다.
+- 운영자 상세의 `history`에 이 등록 건의 다른 심사 전부(뒤에 제출된 것 포함): 명세가 "이전 심사 이력"이라 이 심사보다 먼저 제출된 것만 준다. 이 심사 자신은 상단에 있어 넣지 않는다.
 
 ## 영향
-- 바뀌는 것: backend V2 마이그레이션(표 16개·컬럼 129개·관계 25개), `common.idempotency`(새 패키지), `common.security.Ownership`(`requireOperator`), `ErrorCode`(3개), `product`(새 패키지: `Product`·`ProductRepository`), `productdraft`(진열 요청 API, 운영자 심사 API `OperatorProductReviewController`, `ProductReviewService`, 목록 쿼리, `ProductDraft`·`ProductReview` 상태 전이), README(주소 표·구조·Idempotency-Key 사용법).
-- 가상 주문(팀원): `IdempotencyService`를 같은 방법으로 쓴다. `requestType` = `virtual_order`, `resourceId` = virtualOrder.id, 요청 해시에는 정규화한 주문 본문을 넣는다. 확인 순서는 권한(소비자) → 헤더 → `execute` 안에서 재생 → 업무 조건.
+- 바뀌는 것: backend V2 마이그레이션(표 16개·컬럼 129개·관계 25개), `common.idempotency`(새 패키지, 헤더는 `header(request)`로 소유 확인 뒤에 읽음), `common.security.Ownership`(`requireOperator`), `ErrorCode`(3개), `product`(새 패키지: `Product`·`ProductRepository`), `productdraft`(진열 요청 API, 운영자 심사 API `OperatorProductReviewController`, `ProductReviewService`, 목록 쿼리, `ProductDraft`·`ProductReview` 상태 전이), README(주소 표·구조·Idempotency-Key 사용법).
+- 가상 주문(팀원): `IdempotencyService`를 같은 방법으로 쓴다. `requestType` = `virtual_order`, `resourceId` = virtualOrder.id, 요청 해시에는 정규화한 주문 본문을 넣는다. 순서는 진열 요청과 같다: 트랜잭션 시작 → 필요한 업무 행 잠금(있다면 여기서만) → 권한(소비자) → 헤더(`requireKey(header(request))`) → `execute`(재생이면 실행하지 않음; action 안에서 업무 조건 검사·주문 INSERT, 기존 행을 새로 잠그지 않음) → 재생이어도 처음 응답과 같게 만든다.
 - frontend: 진열 요청마다 새 키를 만들고(예: `submit-{uuid}`), 응답을 못 받아 다시 보낼 때만 같은 키를 쓴다. 409 `CONFLICT`는 키 재사용 오류·이미 승인/반려된 등록 건이다. `error.code`로 안내를 나눈다.
 - 수정해야 할 문서
   - Confluence 데이터 스키마: `idempotencyRecord` 표 추가(머리말 "표 15개 · 관계 25개 · 컬럼 121개" → 표 16개·컬럼 129개).
@@ -130,10 +134,12 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
 - 후속 작업: ROC-129(진열 요청에 문구 검사 pass 조건과 `CONTENT_CHECK_FAILED`), ROC-130(반려 API, 반려된 등록 건 재요청), ROC-132(심사 대기·진열 중 수정 차단), ROC-111(공개 상품 API — 위 규칙), ROC-121(상세 `mainProductImage.url`), ROC-14(공통 페이지네이션·오류 코드).
 
 ## 확인 필요
+- **아직 갱신하지 않은 문서**: Confluence 데이터 스키마(`idempotencyRecord` 추가, 머리말 표 15→16개·컬럼 121→129개·관계 25개 그대로)와 백엔드 API 명세서 §3(Idempotency-Key 저장·길이 255바이트·같은 키 다른 요청 409·재생 응답)·§6(진열 요청 확인 순서·409 `CONFLICT`)·§7(목록 페이지네이션, 상세 응답 모양, 404 `NOT_FOUND`, 승인 409 `CONFLICT`). 이 Task에서는 저장소 ADR·README만 고쳤다.
+- Flyway 버전 조율: 가상 주문 등 다른 브랜치가 V2를 쓰면 병합 때 충돌한다. 먼저 병합되는 쪽이 V2를 갖고, 나머지는 번호를 올린다.
 - Idempotency-Key 유효 기간: 문서에 없어 기록을 만료·삭제하지 않는다. 기간(예: 24시간)을 정하면 만료 뒤 같은 키를 새 요청으로 볼지, 오래된 기록을 지울지 함께 정한다.
 - 같은 키로 다른 요청을 보냈을 때의 응답 코드: 지금은 409 `CONFLICT`(details 없음). 422나 전용 코드로 바꿀지 ROC-14에서 정한다.
 - 운영자 상세 응답 모양(위)은 명세에 예시가 없어 정했다. 운영자 화면 설계와 맞춰 확인한다.
-- 데이터 스키마 문서에 `idempotencyRecord`를 넣는 일(Confluence)과 공통 ADR로 올릴지(가상 주문 담당과 공유).
+- 공통 ADR로 올릴지(가상 주문 담당과 공유).
 - 승인된 등록 건의 재요청(지금 409 `CONFLICT`)과 이미 진열 상품이 있는 등록 건의 재승인 정책: 진열 중 수정(BR-018)·내린 상품 재진열이 정해지면 다시 본다.
 - 운영자 계정이 DB에서 사라진 토큰으로 승인하면 `operatorId` 외래 키 위반(500)이다. 운영자 삭제 정책이 없어 따로 막지 않았다.
 - 오류 코드 이름과 메시지는 제안이다. ROC-14에서 확정한다.
