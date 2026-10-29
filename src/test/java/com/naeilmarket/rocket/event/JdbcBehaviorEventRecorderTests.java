@@ -7,11 +7,16 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.consumer.AgeGroup;
 import com.naeilmarket.rocket.consumer.Gender;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +24,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 행동 이벤트 저장과 이벤트 id 중복 판정을 PostgreSQL 17(Testcontainers)에 실제로 저장하며 확인한다.
@@ -139,6 +145,94 @@ class JdbcBehaviorEventRecorderTests {
 			.containsEntry("categoryId", this.categoryId);
 	}
 
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("contentChanges")
+	@DisplayName("같은 id인데 비교 대상 값이 다르면 EVENT_ID_CONFLICT로 거부하고 묶음 전체를 저장하지 않는다")
+	void rejectsSameIdWithDifferentContent(String changedField, ContentChange change) {
+		NewBehaviorEvent original = purchase(2, insertVirtualOrder(this.consumerId)).build();
+		this.recorder.record(List.of(original));
+		Map<String, Object> before = row(original.id());
+		EventBuilder resent = purchase(2, original.virtualOrderId()).withId(original.id());
+		change.apply(this, resent);
+		NewBehaviorEvent newView = event(BehaviorEventType.PRODUCT_VIEW).build();
+
+		assertThatThrownBy(() -> this.recorder.record(List.of(newView, resent.build())))
+			.isInstanceOfSatisfying(BusinessException.class, (ex) -> {
+				assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.EVENT_ID_CONFLICT);
+				assertThat(ex.getDetails()).containsExactly(
+						Map.entry(BehaviorEventRecorder.EVENT_IDS_DETAIL, List.of(original.id().toString())));
+			});
+		assertThat(row(original.id())).isEqualTo(before);
+		assertThat(countRows(newView.id())).isZero();
+	}
+
+	static List<Arguments> contentChanges() {
+		return List.of(
+				change("eventType", (t, b) -> {
+					b.eventType = BehaviorEventType.PRODUCT_VIEW;
+					b.quantity = null;
+					b.virtualOrderId = null;
+				}), change("productId", (t, b) -> b.productId = t.insertProduct(t.categoryId)),
+				change("presentedPrice", (t, b) -> b.presentedPrice = 16900),
+				change("occurredAt", (t, b) -> b.occurredAt = OCCURRED_AT.plusMillis(1)),
+				change("quantity", (t, b) -> b.quantity = 3),
+				change("virtualOrderId", (t, b) -> b.virtualOrderId = t.insertVirtualOrder(t.consumerId)),
+				change("consumerId", (t, b) -> b.consumerId = t.insertConsumer()));
+	}
+
+	private static Arguments change(String field, ContentChange change) {
+		return Arguments.of(field, change);
+	}
+
+	@Test
+	@DisplayName("충돌한 id가 여럿이면 모두 요청 순서대로 details에 담는다")
+	void reportsEveryConflictingId() {
+		NewBehaviorEvent first = event(BehaviorEventType.IMPRESSION).build();
+		NewBehaviorEvent second = event(BehaviorEventType.IMPRESSION).build();
+		NewBehaviorEvent same = event(BehaviorEventType.IMPRESSION).build();
+		this.recorder.record(List.of(first, second, same));
+		EventBuilder changedSecond = event(BehaviorEventType.IMPRESSION).withId(second.id());
+		changedSecond.presentedPrice = 100;
+		EventBuilder changedFirst = event(BehaviorEventType.IMPRESSION).withId(first.id());
+		changedFirst.presentedPrice = 200;
+
+		assertThatThrownBy(() -> this.recorder.record(List.of(changedSecond.build(), same, changedFirst.build())))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getDetails()).containsEntry(BehaviorEventRecorder.EVENT_IDS_DETAIL,
+							List.of(second.id().toString(), first.id().toString())));
+	}
+
+	@Test
+	@DisplayName("occurredAt은 DB 정밀도인 마이크로초까지만 저장하고, 그보다 작은 차이는 같은 이벤트로 본다")
+	void comparesOccurredAtInMicroseconds() {
+		EventBuilder original = event(BehaviorEventType.PRODUCT_VIEW);
+		original.occurredAt = Instant.parse("2026-11-02T01:23:45.123456789Z");
+		NewBehaviorEvent saved = original.build();
+		this.recorder.record(List.of(saved));
+		EventBuilder resent = event(BehaviorEventType.PRODUCT_VIEW).withId(saved.id());
+		resent.occurredAt = Instant.parse("2026-11-02T01:23:45.123456001Z");
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(resent.build()));
+
+		assertThat(occurredAt(saved.id())).isEqualTo(Instant.parse("2026-11-02T01:23:45.123456Z"));
+		assertThat(result.duplicates()).containsExactly(saved.id());
+	}
+
+	@Test
+	@DisplayName("occurredAt이 1마이크로초라도 다르면 EVENT_ID_CONFLICT로 거부한다")
+	void rejectsOccurredAtDifferentByOneMicrosecond() {
+		EventBuilder original = event(BehaviorEventType.PRODUCT_VIEW);
+		original.occurredAt = Instant.parse("2026-11-02T01:23:45.123456Z");
+		NewBehaviorEvent saved = original.build();
+		this.recorder.record(List.of(saved));
+		EventBuilder resent = event(BehaviorEventType.PRODUCT_VIEW).withId(saved.id());
+		resent.occurredAt = Instant.parse("2026-11-02T01:23:45.123457Z");
+
+		assertThatThrownBy(() -> this.recorder.record(List.of(resent.build())))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.EVENT_ID_CONFLICT));
+	}
+
 	@Test
 	@DisplayName("빈 묶음은 아무것도 저장하지 않고 빈 결과를 돌려준다")
 	void returnsEmptyResultForEmptyBatch() {
@@ -200,6 +294,16 @@ class JdbcBehaviorEventRecorderTests {
 				insert into "virtualOrder" ("orderNo", "consumerId", "purchasePath", "totalAmount")
 				values (?, ?, 'direct', 47700) returning id
 				""", UUID.class, "VO-" + UUID.randomUUID(), consumerId);
+	}
+
+	/**
+	 * 재전송 이벤트에서 값 하나를 바꾼다. 다른 consumer·product·virtualOrder가 필요하면 테스트 인스턴스로 만든다.
+	 */
+	@FunctionalInterface
+	interface ContentChange {
+
+		void apply(JdbcBehaviorEventRecorderTests test, EventBuilder builder);
+
 	}
 
 	/**
