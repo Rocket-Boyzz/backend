@@ -8,12 +8,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +58,10 @@ class BehaviorEventApiTests {
 	private static final String OCCURRED_AT = "2026-10-20T05:58:10Z";
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	private static final BehaviorEventType VIEW = BehaviorEventType.PRODUCT_VIEW;
+
+	private static final BehaviorEventType PURCHASE = BehaviorEventType.VIRTUAL_PURCHASE;
 
 	@Autowired
 	private MockMvc mvc;
@@ -257,6 +264,136 @@ class BehaviorEventApiTests {
 		assertError(result, 400, ErrorCode.INVALID_INPUT);
 	}
 
+	// ===== 이벤트 필수값 =====
+
+	static Stream<Arguments> invalidFields() {
+		return Stream.of(
+				// 공통 필드
+				invalid("eventType 없음", VIEW, (e) -> e.remove("eventType")),
+				invalid("eventType null", VIEW, (e) -> e.put("eventType", null)),
+				invalid("eventType 4종 밖", VIEW, (e) -> e.put("eventType", "page_view")),
+				invalid("eventType 대문자", VIEW, (e) -> e.put("eventType", "PRODUCT_VIEW")),
+				invalid("eventType 숫자", VIEW, (e) -> e.put("eventType", 1)),
+				invalid("productId 없음", VIEW, (e) -> e.remove("productId")),
+				invalid("productId UUID 아님", VIEW, (e) -> e.put("productId", "product-1")),
+				invalid("productId 숫자", VIEW, (e) -> e.put("productId", 123)),
+				invalid("presentedPrice 없음", VIEW, (e) -> e.remove("presentedPrice")),
+				invalid("presentedPrice null", VIEW, (e) -> e.put("presentedPrice", null)),
+				invalid("presentedPrice 0", VIEW, (e) -> e.put("presentedPrice", 0)),
+				invalid("presentedPrice 음수", VIEW, (e) -> e.put("presentedPrice", -4500)),
+				invalid("presentedPrice 소수", VIEW, (e) -> e.put("presentedPrice", 4500.5)),
+				invalid("presentedPrice 소수점 0", VIEW, (e) -> e.put("presentedPrice", 4500.0)),
+				invalid("presentedPrice 문자열", VIEW, (e) -> e.put("presentedPrice", "4500")),
+				invalid("presentedPrice 정수 범위 초과", VIEW, (e) -> e.put("presentedPrice", 2_147_483_648L)),
+				invalid("occurredAt 없음", VIEW, (e) -> e.remove("occurredAt")),
+				invalid("occurredAt 날짜만", VIEW, (e) -> e.put("occurredAt", "2026-10-20")),
+				invalid("occurredAt 시간대 없음", VIEW, (e) -> e.put("occurredAt", "2026-10-20T05:58:10")),
+				invalid("occurredAt 형식 아님", VIEW, (e) -> e.put("occurredAt", "어제 오후")),
+				invalid("occurredAt 숫자(epoch)", VIEW, (e) -> e.put("occurredAt", 1_760_939_890)),
+				// 가상 구매가 아닌 이벤트의 quantity·virtualOrderId
+				invalid("product_view에 quantity", VIEW, (e) -> e.put("quantity", 1)),
+				invalid("impression에 virtualOrderId", BehaviorEventType.IMPRESSION,
+						(e) -> e.put("virtualOrderId", UUID.randomUUID().toString())),
+				invalid("cart_add에 quantity", BehaviorEventType.CART_ADD, (e) -> e.put("quantity", 2)),
+				// 가상 구매의 quantity·virtualOrderId
+				invalid("virtual_purchase quantity 없음", PURCHASE, (e) -> e.remove("quantity")),
+				invalid("virtual_purchase quantity null", PURCHASE, (e) -> e.put("quantity", null)),
+				invalid("virtual_purchase quantity 0", PURCHASE, (e) -> e.put("quantity", 0)),
+				invalid("virtual_purchase quantity 100", PURCHASE, (e) -> e.put("quantity", 100)),
+				invalid("virtual_purchase quantity 소수", PURCHASE, (e) -> e.put("quantity", 1.5)),
+				invalid("virtual_purchase quantity 문자열", PURCHASE, (e) -> e.put("quantity", "1")),
+				invalid("virtual_purchase virtualOrderId 없음", PURCHASE, (e) -> e.remove("virtualOrderId")),
+				invalid("virtual_purchase virtualOrderId UUID 아님", PURCHASE, (e) -> e.put("virtualOrderId", "VO-1")));
+	}
+
+	private static Arguments invalid(String name, BehaviorEventType type, EventChange change) {
+		return Arguments.of(name, type, change);
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("invalidFields")
+	@DisplayName("필수값이 없거나 형식이 틀린 이벤트가 있으면 400 INVALID_EVENT(details.eventIds = 그 id)이고 묶음 전체를 저장하지 않는다")
+	void rejectsInvalidEvent(String name, BehaviorEventType type, EventChange change) throws Exception {
+		Map<String, Object> valid = view();
+		Map<String, Object> bad = (type == PURCHASE) ? purchase(1) : event(type);
+		change.apply(bad);
+
+		MvcResult result = send(this.consumerId, valid, bad).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(detailKeys(result)).containsExactly(BehaviorEventRecorder.EVENT_IDS_DETAIL);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(bad));
+		assertThat(countRows(idOf(valid))).isZero();
+		assertThat(countRows(idOf(bad))).isZero();
+	}
+
+	@Test
+	@DisplayName("id를 읽을 수 없는 이벤트는 details.eventIndexes(0부터)에, 나머지 틀린 이벤트는 eventIds에 요청 순서대로 모두 담는다")
+	void reportsEveryInvalidEventInRequestOrder() throws Exception {
+		Map<String, Object> valid = view();
+		Map<String, Object> badPrice = view();
+		badPrice.put("presentedPrice", 0);
+		Map<String, Object> noId = view();
+		noId.remove("id");
+		Map<String, Object> badType = view();
+		badType.put("eventType", "click");
+		Map<String, Object> notUuidId = view();
+		notUuidId.put("id", "event-1");
+		Map<String, Object> numericId = view();
+		numericId.put("id", 7);
+		Map<String, Object> nullId = view();
+		nullId.put("id", null);
+
+		MvcResult result = this.mvc
+			.perform(as(request(Arrays.asList(valid, badPrice, noId, badType, notUuidId, null, "event", numericId,
+					nullId)), this.consumerId, AccountRole.CONSUMER))
+			.andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(badPrice), idOf(badType));
+		List<Integer> indexes = JsonPath.read(body(result), "$.error.details.eventIndexes");
+		assertThat(indexes).containsExactly(2, 4, 5, 6, 7, 8);
+		assertThat(countRows(idOf(valid))).isZero();
+	}
+
+	@Test
+	@DisplayName("경계값(가격 1, 수량 1·99)과 소수 초·시간대 오프셋이 있는 시각은 받는다")
+	void acceptsBoundaryValues() throws Exception {
+		Map<String, Object> cheapest = view();
+		cheapest.put("presentedPrice", 1);
+		Map<String, Object> one = purchase(1);
+		Map<String, Object> max = purchase(99);
+		Map<String, Object> fraction = view();
+		fraction.put("occurredAt", "2026-10-20T05:58:10.123456Z");
+		Map<String, Object> offset = view();
+		offset.put("occurredAt", "2026-10-20T14:58:10+09:00");
+
+		MvcResult result = send(this.consumerId, cheapest, one, max, fraction, offset)
+			.andExpect(status().isAccepted())
+			.andReturn();
+
+		assertThat(ids(result, "$.saved")).containsExactly(idOf(cheapest), idOf(one), idOf(max), idOf(fraction),
+				idOf(offset));
+		assertThat(row(idOf(cheapest))).containsEntry("presentedPrice", 1);
+		assertThat(row(idOf(max))).containsEntry("quantity", 99);
+		assertThat(timestamp(idOf(fraction), "occurredAt")).isEqualTo(Instant.parse("2026-10-20T05:58:10.123456Z"));
+		assertThat(timestamp(idOf(offset), "occurredAt")).isEqualTo(Instant.parse(OCCURRED_AT));
+	}
+
+	@Test
+	@DisplayName("가상 구매가 아닌 이벤트의 quantity·virtualOrderId가 null이면 값이 없는 것으로 보고 받는다")
+	void acceptsNullPurchaseFieldsOnOtherEvents() throws Exception {
+		Map<String, Object> event = view();
+		event.put("quantity", null);
+		event.put("virtualOrderId", null);
+
+		send(this.consumerId, event).andExpect(status().isAccepted());
+
+		assertThat(row(idOf(event))).containsEntry("quantity", null).containsEntry("virtualOrderId", null);
+	}
+
 	// ===== 도우미 =====
 
 	private Map<String, Object> event(BehaviorEventType type) {
@@ -291,7 +428,11 @@ class BehaviorEventApiTests {
 
 	@SafeVarargs
 	private static MockHttpServletRequestBuilder request(Map<String, Object>... events) {
-		return requestWithBody(JSON.writeValueAsString(Map.of("events", Arrays.asList(events))));
+		return request(Arrays.asList(events));
+	}
+
+	private static MockHttpServletRequestBuilder request(List<?> events) {
+		return requestWithBody(JSON.writeValueAsString(Map.of("events", events)));
 	}
 
 	private static MockHttpServletRequestBuilder requestWithBody(String body) {
@@ -354,6 +495,16 @@ class BehaviorEventApiTests {
 
 	private static List<String> ids(MvcResult result, String path) throws Exception {
 		return JsonPath.read(body(result), path);
+	}
+
+	/**
+	 * 정상 이벤트 하나를 틀리게 바꾼다.
+	 */
+	@FunctionalInterface
+	interface EventChange {
+
+		void apply(Map<String, Object> event);
+
 	}
 
 	private static Set<String> detailKeys(MvcResult result) throws Exception {
