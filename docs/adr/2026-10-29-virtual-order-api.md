@@ -13,7 +13,7 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
 
 ## 결정
 - 범위: ROC-112는 주문 저장만 한다. `virtualOrder` 1행과 항목마다 `virtualOrderItem` 1행(주문 당시 `productName`·`presentedPrice`)을 한 트랜잭션에 넣는다. 가격·합계는 진열 중인 `product.price`로 서버가 계산하고, 주문자는 토큰의 계정이다. 실제 결제·외부 호출은 없다(BR-001).
-- 구매 이벤트: 명세 §9대로 브라우저가 응답의 `id`를 `virtualOrderId`로 담아 `POST /events`로 따로 보낸다. 이 API는 `behaviorEvent`를 쓰지 않는다.
+- 구매 이벤트: ROC-112는 `behaviorEvent`를 쓰지 않는다. 공통 ADR-028(제안)에 따라 ROC-117에서 이 API가 주문을 저장하는 같은 트랜잭션에서 품목마다 `virtual_purchase` 이벤트를 1건씩 기록한다. 브라우저는 `virtual_purchase`를 `POST /events`로 보내지 않는다.
 - Idempotency-Key: ROC-126에서 `IdempotencyService`(`VIRTUAL_ORDER`)로 연결한다. 그 전까지 헤더를 읽지 않는다.
 - `orderNo`: `yyyyMMdd-NNNNNN`. 날짜는 한국 시간(Asia/Seoul), 순번은 그날 000001부터.
   - 시퀀스·카운터 표 없이, 트랜잭션 안에서 `pg_advisory_xact_lock(hashtext('virtualOrder.orderNo'), yyyyMMdd)`로 줄 세운 뒤 그날 `max("orderNo") + 1`을 쓴다(`"orderNo" between 'yyyyMMdd-000000' and 'yyyyMMdd-999999'`, UNIQUE 인덱스 사용).
@@ -38,7 +38,7 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
 - 구현: 새 패키지 `virtualorder`. 열린 PR과 겹치지 않도록 `product.Product` 엔티티 대신 JDBC로 `product`의 `id, name, price`만 읽고, 마이그레이션은 추가하지 않는다(표는 V1).
 
 ## 고려한 대안
-- 주문 API가 `behaviorEvent`도 기록: 명세 §9·ADR-015 현재안(브라우저 전송)과 다르고, 이벤트 `id` 생성 주체·브라우저 이벤트와의 중복 처리를 함께 정해야 해서 제외. 일관성은 ROC-117에서 다룬다.
+- ROC-112에서 바로 `behaviorEvent`도 기록: 공통 ADR-028이 주문 API 기록으로 정했지만, 구현은 ROC-112·ROC-115 병합 뒤 ROC-117에서 하기로 해서 이번 범위에서 제외.
 - orderNo를 DB 시퀀스·날짜별 카운터 표로: 마이그레이션이 필요하고, 당시 V2 번호를 다른 브랜치가 쓰고 있어 제외.
 - orderNo를 KST 날짜 + 무작위 6자리: 잠금은 없지만 번호 순서가 없어 제외.
 - 날짜를 UTC로: 한국 시간 오전 9시 전 주문이 전날 날짜가 되어 제외.
@@ -48,11 +48,11 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
 
 ## 영향
 - 바뀌는 것: `POST /api/v1/virtual-orders` 추가, `ErrorCode`에 `PRODUCT_NOT_LISTED`·`INVALID_QUANTITY` 추가
-- 수정해야 할 문서: Confluence 백엔드 API 명세서 §8(orderNo 규칙, `INVALID_INPUT`·`ACCOUNT_WITHDRAWN` 오류 행, 검사 순서), §14(구매 이벤트는 브라우저가 보냄으로 확정할지). `2026-10-29-confluence-spec-gaps.md` 목록에 §8 항목 추가(이 브랜치 병합 뒤)
+- 수정해야 할 문서: Confluence 백엔드 API 명세서 §8(orderNo 규칙, `INVALID_INPUT`·`ACCOUNT_WITHDRAWN` 오류 행, 검사 순서), §9·§14(구매 이벤트는 주문 API가 기록, 공통 ADR-028). `2026-10-29-confluence-spec-gaps.md` 목록에 §8 항목 추가(이 브랜치 병합 뒤)
 - 후속 작업
   - ROC-126: Idempotency-Key 연결. `product-review-submit-approve`의 순서대로 본문·상품 검사를 `execute` action 안으로 옮겨, 상품을 내린 뒤에도 같은 키 재요청이 처음 응답을 재생하게 한다. 상품 행 잠금이 필요하면 `execute` 전에 잡는다.
   - ROC-128: 주문 조회. 응답 항목은 이 API의 성공 응답과 같다.
-  - ROC-115·ROC-117: 구매 이벤트 저장과 주문 기록의 일관성
+  - ROC-117: 공통 ADR-028에 따라 주문 저장과 같은 트랜잭션에서 품목마다 `virtual_purchase` 이벤트 기록
 
 ## 확인 필요
 - `PRODUCT_NOT_LISTED`·`INVALID_QUANTITY`에서 어느 항목이 문제인지 `details`로 알려 줄지(프론트 장바구니 화면)

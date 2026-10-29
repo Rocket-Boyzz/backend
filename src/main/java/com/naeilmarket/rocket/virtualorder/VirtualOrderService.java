@@ -27,8 +27,8 @@ import com.naeilmarket.rocket.virtualorder.VirtualOrderStore.ListedProduct;
  * <ul>
  * <li>가격·합계는 지금 진열 중인 상품 가격으로 서버가 계산한다. 클라이언트가 보낸 가격은 받지 않는다.</li>
  * <li>주문 1행과 항목마다 1행(주문 당시 상품명·가격 스냅샷)을 한 트랜잭션에서 넣는다.</li>
- * <li>구매 행동 이벤트(virtual_purchase)는 여기서 만들지 않는다. 브라우저가 응답의 {@code id}를 담아
- * POST /events로 따로 보낸다.</li>
+ * <li>구매 행동 이벤트(virtual_purchase)는 아직 만들지 않는다. 공통 ADR-028에 따라 ROC-117에서 주문을 저장하는
+ * 같은 트랜잭션에서 품목마다 기록한다.</li>
  * </ul>
  */
 @Service

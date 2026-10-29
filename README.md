@@ -308,7 +308,7 @@ src/main/java/com/naeilmarket/rocket/
 │                                            진열 요청·운영자 심사 목록·상세·승인(ProductReviewService,
 │                                            OperatorProductReviewController), 심사 엔티티(ProductReview)
 ├── virtualorder/                            가상 주문 저장 API(VirtualOrderController)·서비스, orderNo 일별 순번(VirtualOrderNumberGenerator),
-│                                            엔티티 없이 JDBC로 저장(VirtualOrderStore). 실제 결제·구매 이벤트 기록 없음
+│                                            엔티티 없이 JDBC로 저장(VirtualOrderStore). 실제 결제 없음. 구매 이벤트 기록은 ROC-117(공통 ADR-028)
 └── common/
     ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
     ├── error/BusinessException.java         업무 규칙 위반 예외
