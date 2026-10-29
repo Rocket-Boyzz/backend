@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.event;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -531,6 +532,25 @@ class BehaviorEventApiTests {
 		assertThat(detailKeys(result)).containsExactly(BehaviorEventRecorder.EVENT_IDS_DETAIL);
 		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
 			.containsExactly(idOf(badPrice));
+	}
+
+	@Test
+	@DisplayName("서로 다른 상품 id가 바인드 변수 한도(65,535개)보다 많아도 한 번에 확인해 400 INVALID_EVENT로 응답한다")
+	void checksProductsBeyondBindParameterLimit() throws Exception {
+		int count = 70_000;
+		List<Map<String, Object>> events = new ArrayList<>(count);
+		for (int i = 0; i < count; i++) {
+			Map<String, Object> event = view();
+			event.put("productId", UUID.randomUUID().toString());
+			events.add(event);
+		}
+
+		MvcResult result = this.mvc.perform(as(request(events), this.consumerId, AccountRole.CONSUMER)).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL)).hasSize(count)
+			.startsWith(idOf(events.get(0)))
+			.endsWith(idOf(events.get(count - 1)));
 	}
 
 	@Test

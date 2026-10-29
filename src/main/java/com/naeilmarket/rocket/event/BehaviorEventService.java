@@ -1,12 +1,15 @@
 package com.naeilmarket.rocket.event;
 
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import tools.jackson.databind.JsonNode;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,8 +19,6 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.consumer.Consumer;
 import com.naeilmarket.rocket.consumer.ConsumerRepository;
-import com.naeilmarket.rocket.product.Product;
-import com.naeilmarket.rocket.product.ProductRepository;
 
 /**
  * 행동 이벤트 수집(API 명세서 §9, FR-030, ADR-015). 받은 묶음을 검사하고 서버 값을 채워 {@link BehaviorEventRecorder}로
@@ -39,17 +40,20 @@ import com.naeilmarket.rocket.product.ProductRepository;
 @Service
 public class BehaviorEventService {
 
+	private static final String PRODUCT_CATEGORIES_SQL = """
+			select id, "categoryId" from product where id = any(?)
+			""";
+
 	private final BehaviorEventRecorder recorder;
 
 	private final ConsumerRepository consumers;
 
-	private final ProductRepository products;
+	private final JdbcTemplate jdbc;
 
-	public BehaviorEventService(BehaviorEventRecorder recorder, ConsumerRepository consumers,
-			ProductRepository products) {
+	public BehaviorEventService(BehaviorEventRecorder recorder, ConsumerRepository consumers, JdbcTemplate jdbc) {
 		this.recorder = recorder;
 		this.consumers = consumers;
-		this.products = products;
+		this.jdbc = jdbc;
 	}
 
 	/**
@@ -70,12 +74,20 @@ public class BehaviorEventService {
 
 	/**
 	 * 묶음이 가리키는 상품의 현재 세부 카테고리. 상품마다 따로 읽지 않고 한 번에 읽는다. 없는 상품은 담기지 않는다.
+	 * 묶음 건수에 상한이 없으므로 id 목록을 배열 바인드 변수 하나({@code = any(?)})로 넘긴다. {@code in (?, ?, …)}
+	 * ({@code findAllById})은 서로 다른 상품이 PostgreSQL 바인드 변수 한도(65,535개)를 넘으면 실패한다.
 	 */
 	private Map<UUID, Integer> categoriesOf(List<ReceivedEvent> received) {
-		List<UUID> productIds = received.stream().map(ReceivedEvent::productId).distinct().toList();
-		return this.products.findAllById(productIds)
-			.stream()
-			.collect(Collectors.toMap(Product::getId, Product::getCategoryId));
+		Object[] productIds = received.stream().map(ReceivedEvent::productId).distinct().toArray();
+		Map<UUID, Integer> categoryByProduct = new HashMap<>();
+		this.jdbc.query((connection) -> {
+			PreparedStatement ps = connection.prepareStatement(PRODUCT_CATEGORIES_SQL);
+			ps.setArray(1, connection.createArrayOf("uuid", productIds));
+			return ps;
+		}, (ResultSet rs) -> {
+			categoryByProduct.put(rs.getObject("id", UUID.class), rs.getInt("categoryId"));
+		});
+		return categoryByProduct;
 	}
 
 	/**
