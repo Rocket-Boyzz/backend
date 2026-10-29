@@ -448,6 +448,27 @@ class JdbcBehaviorEventRecorderTests {
 	}
 
 	@Test
+	@DisplayName("한 insert 문 한도(1000행)를 넘는 묶음도 모두 저장하고, 다시 보내면 모두 duplicates다")
+	void savesBatchLargerThanOneInsertChunk() {
+		List<NewBehaviorEvent> events = new ArrayList<>();
+		for (int i = 0; i < 1001; i++) {
+			events.add(event(BehaviorEventType.IMPRESSION).build());
+		}
+		List<UUID> requestOrder = events.stream().map(NewBehaviorEvent::id).toList();
+
+		BehaviorEventRecordResult first = this.recorder.record(events);
+		BehaviorEventRecordResult resent = this.recorder.record(events);
+
+		assertThat(first.saved()).containsExactlyElementsOf(requestOrder);
+		assertThat(first.duplicates()).isEmpty();
+		assertThat(resent.saved()).isEmpty();
+		assertThat(resent.duplicates()).containsExactlyElementsOf(requestOrder);
+		Integer stored = this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"productId\" = ?",
+				Integer.class, this.productId);
+		assertThat(stored).isEqualTo(1001);
+	}
+
+	@Test
 	@DisplayName("빈 묶음은 아무것도 저장하지 않고 빈 결과를 돌려준다")
 	void returnsEmptyResultForEmptyBatch() {
 		BehaviorEventRecordResult result = this.recorder.record(List.of());
