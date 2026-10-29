@@ -24,7 +24,16 @@ public enum ErrorCode {
 	PROFILE_REQUIRED(HttpStatus.BAD_REQUEST, "연령대와 성별을 선택해 주세요. 기업 분석에 집계 단위로만 사용합니다."),
 	INVALID_PROFILE_VALUE(HttpStatus.BAD_REQUEST, "연령대 또는 성별 값이 올바르지 않습니다."),
 	NICKNAME_TAKEN(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
-	UNSUPPORTED_PROVIDER(HttpStatus.BAD_REQUEST, "지원하지 않는 로그인 제공자입니다.");
+	UNSUPPORTED_PROVIDER(HttpStatus.BAD_REQUEST, "지원하지 않는 로그인 제공자입니다."),
+
+	// 기업 가입 (API 명세서 §4). 메시지·details에 비밀번호·사업자등록번호 원문을 넣지 않는다(§13).
+	COMPANY_NAME_REQUIRED(HttpStatus.BAD_REQUEST, "회사명을 입력해 주세요."),
+	INVALID_BIZ_REG_NO(HttpStatus.BAD_REQUEST, "사업자등록번호는 숫자 10자리로 입력해 주세요."),
+	INVALID_LOGIN_ID(HttpStatus.BAD_REQUEST, "아이디는 영문 소문자·숫자·밑줄 4~20자로 입력해 주세요."),
+	PASSWORD_TOO_SHORT(HttpStatus.BAD_REQUEST, "비밀번호는 8자 이상이어야 합니다."),
+	PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "비밀번호 확인이 일치하지 않습니다."),
+	LOGIN_ID_TAKEN(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다."),
+	BIZ_REG_NO_TAKEN(HttpStatus.CONFLICT, "이미 가입된 사업자등록번호입니다.");
 
 	private final HttpStatus status;
 
