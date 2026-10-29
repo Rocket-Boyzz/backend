@@ -1,15 +1,16 @@
 # Confluence 명세와 다르게·새로 정한 구현 결정 모음 (명세 갱신 대상)
 
-- 상태: 확정
+- 상태: 확정(계속 갱신)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·121·129, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·109·110·113·114·121·129·132, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
-ROC-102~ROC-129를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
+ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
 팀 규칙상 스키마·API를 바꾸면 관련 명세도 함께 고쳐야 하지만, 이번에는 Confluence 원문을 직접 고치지 않고 이 저장소에 기록하기로 했다(사용자 결정, 2026-10-29).
 각 결정의 자세한 내용은 Task별 ADR에 있고, 이 문서는 명세 담당자가 Confluence에 옮길 때 쓸 목록이다.
+이 목록은 Confluence 명세를 갱신하기 전까지 Task마다 항목을 더해 계속 갱신한다.
 
 ## 결정
 Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준으로 삼는다. 구현이 기준이며, Confluence에 옮길 때 이 표의 ADR을 근거로 쓴다.
@@ -39,7 +40,8 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §6 수정본 저장 | 명세 밖 입력 오류 코드 없음 | 없는·세부 아닌 카테고리, 없는·다른 기업 이미지 → 400 `INVALID_INPUT` + fields | product-draft-api · #47 |
 | §6 문구 검사 | 규칙 미정 | 대상 필드·대소문자·공백 무시 매칭, `hits[{text, field, start, end}]`, 저장은 201·차단은 진열 요청 | content-check |
 | §6 이미지 업로드 | 파트 이름·판정 방식 없음 | 파트 `file`, 파일 내용으로 형식 판정, `details.allowedTypes`·`maxBytes`, 비 multipart 415 | product-image-upload · #48 |
-| §6 진열 요청 | 확인 순서·재요청 규칙 없음 | 404→403→헤더→재생→상태 409→`NO_REVISION`→`REQUIRED_FIELD_MISSING`→`CONTENT_CHECK_FAILED`, 승인·반려된 등록 건 409 `CONFLICT` | product-review-submit-approve · content-check |
+| §6 진열 요청 | 확인 순서·재요청 규칙 없음 | 404→403→헤더→재생→상태 409→`NO_REVISION`→`REQUIRED_FIELD_MISSING`→`CONTENT_CHECK_FAILED`, 반려된 등록 건 409 `CONFLICT`(승인된 등록 건은 아래 `PRODUCT_LISTED`) | product-review-submit-approve · content-check |
+| §6 수정본 저장·진열 요청 `PRODUCT_LISTED` | 수정본 저장 409 `PRODUCT_LISTED`(범위·순서 없음), `REVIEW_PENDING`은 확인 필요, 진열 요청 오류 표에 없음 | 승인된 등록 건(상품을 내린 것 포함)은 수정본 저장 409 `PRODUCT_LISTED`(404→403→409→입력 검증), 진열 요청도 409 `PRODUCT_LISTED`(같은 키 재생이 먼저), `REVIEW_PENDING`은 넣지 않음(대기 중 저장 허용) | listed-product-edit-lock · (ROC-132 PR) |
 | §7 운영자 심사 | 상세 응답 예시 없음 | 상세 모양 정함, 없는 심사 404 `NOT_FOUND`, 재승인 409 `CONFLICT` | product-review-submit-approve · #49 |
 | §14 결정 필요 | JWT·소셜 로그인 흐름·페이지네이션 등 | 위 항목으로 정함(페이지네이션은 임시) | 위 ADR들 |
 

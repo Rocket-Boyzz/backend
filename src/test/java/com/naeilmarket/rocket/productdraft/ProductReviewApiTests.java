@@ -531,15 +531,15 @@ class ProductReviewApiTests {
 	}
 
 	@Test
-	@DisplayName("승인된 등록 건에 다시 진열 요청하면 409 CONFLICT이고 심사가 늘지 않는다")
-	void submitApprovedDraftConflicts() throws Exception {
+	@DisplayName("승인된 등록 건에 다시 진열 요청하면 409 PRODUCT_LISTED(진열 중 재심사 없음, ROC-132)이고 심사가 늘지 않는다")
+	void submitApprovedDraftIsListed() throws Exception {
 		Fixture f = fixture();
 		Draft draft = draftWithRevision(f, "그래놀라바", null);
 		UUID reviewId = submittedReviewId(f, draft);
 		approve(insertOperator(), reviewId).andExpect(status().isOk());
 
 		assertError(submit(f.companyId(), draft.id(), "submit-" + UUID.randomUUID()).andReturn(), 409,
-				ErrorCode.CONFLICT);
+				ErrorCode.PRODUCT_LISTED);
 		assertThat(reviewsOf(draft.id())).isEqualTo(1);
 	}
 

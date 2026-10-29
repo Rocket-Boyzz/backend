@@ -88,6 +88,15 @@ public class ProductDraft {
 		this.updatedAt = approvedAt;
 	}
 
+	/**
+	 * 승인돼 진열 상품이 생긴 등록 건인지. 상품을 내려도(product.status hidden) 등록 건은 approved로 남으므로 계속 {@code true}다.
+	 * 진열 중 수정·재심사는 MVP에서 하지 않는다(BR-018, D-14). approved는 DB CHECK로 productId가 있어야 하므로, productId가 있는데
+	 * approved가 아닌 어긋난 데이터(직접 수정 등)도 진열된 것으로 본다.
+	 */
+	boolean isListed() {
+		return STATUS_APPROVED.equals(this.status) || this.productId != null;
+	}
+
 	public UUID getId() {
 		return this.id;
 	}

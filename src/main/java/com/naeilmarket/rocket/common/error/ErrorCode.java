@@ -52,6 +52,8 @@ public enum ErrorCode {
 	REQUIRED_FIELD_MISSING(HttpStatus.BAD_REQUEST, "필수 항목을 모두 입력해 주세요."),
 	INVALID_TEST_PRICE(HttpStatus.BAD_REQUEST, "테스트 가격은 100원 이상이어야 합니다."),
 	TOO_MANY_KEYWORDS(HttpStatus.BAD_REQUEST, "키워드는 최대 10개까지 입력할 수 있습니다."),
+	// 승인돼 진열된 등록 건은 수정본 저장·진열 재요청을 받지 않는다(BR-018, ADR-006). 상품을 내려도(hidden) 같다.
+	PRODUCT_LISTED(HttpStatus.CONFLICT, "승인된 상품은 내용을 바꾸거나 다시 진열 요청할 수 없습니다."),
 
 	// 진열 요청·심사 (API 명세서 §6·§7). 심사가 없으면 공통 NOT_FOUND, 명세 오류 표에 없는 상태 충돌은 공통 CONFLICT.
 	NO_REVISION(HttpStatus.BAD_REQUEST, "저장된 수정본이 없습니다. 상품 정보를 먼저 저장해 주세요."),
