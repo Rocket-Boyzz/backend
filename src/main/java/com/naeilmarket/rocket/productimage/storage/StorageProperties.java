@@ -1,6 +1,7 @@
 package com.naeilmarket.rocket.productimage.storage;
 
 import java.nio.file.Path;
+import java.time.Duration;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -49,10 +50,30 @@ public record StorageProperties(StorageType type, String publicBaseUrl, @Default
 	}
 
 	/**
+	 * S3 설정. 저장소가 느리거나 응답하지 않을 때 요청 스레드가 오래 묶이지 않도록 호출 시간·재시도에 상한을 둔다.
 	 * @param bucket 버킷 이름
 	 * @param region 리전(예: ap-northeast-2)
+	 * @param apiCallTimeout 재시도를 포함한 put·delete 한 번의 전체 시간 상한
+	 * @param apiCallAttemptTimeout 시도 한 번의 시간 상한
+	 * @param maxRetries 처음 시도 뒤 재시도 횟수(0이면 재시도 없음)
 	 */
-	public record S3(String bucket, String region) {
+	public record S3(String bucket, String region, @DefaultValue("30s") Duration apiCallTimeout,
+			@DefaultValue("10s") Duration apiCallAttemptTimeout, @DefaultValue("2") int maxRetries) {
+
+		public S3 {
+			requirePositive(apiCallTimeout, "rocket.storage.s3.api-call-timeout");
+			requirePositive(apiCallAttemptTimeout, "rocket.storage.s3.api-call-attempt-timeout");
+			if (maxRetries < 0) {
+				throw new IllegalStateException("rocket.storage.s3.max-retries must not be negative");
+			}
+		}
+
+		private static void requirePositive(Duration value, String name) {
+			if (value == null || value.isZero() || value.isNegative()) {
+				throw new IllegalStateException(name + " must be a positive duration");
+			}
+		}
+
 	}
 
 }

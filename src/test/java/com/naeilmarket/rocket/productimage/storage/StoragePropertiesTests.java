@@ -38,6 +38,9 @@ class StoragePropertiesTests {
 		assertThat(properties.publicBaseUrl()).isEmpty();
 		assertThat(properties.s3().bucket()).isEqualTo("rocket-images");
 		assertThat(properties.s3().region()).isEqualTo("ap-northeast-2");
+		assertThat(properties.s3().apiCallTimeout()).isEqualTo(java.time.Duration.ofSeconds(30));
+		assertThat(properties.s3().apiCallAttemptTimeout()).isEqualTo(java.time.Duration.ofSeconds(10));
+		assertThat(properties.s3().maxRetries()).isEqualTo(2);
 	}
 
 	private static StorageProperties bind(Map<String, String> values) {
