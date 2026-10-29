@@ -8,7 +8,8 @@ import io.cucumber.java.ParameterType;
 public class ParameterTypes {
 
 	/**
-	 * "3,000"처럼 천 단위 쉼표가 있는 원 단위 금액. 쉼표 없는 "300"도 받는다. {@code {int}}는 쉼표에서 끊긴다.
+	 * "3,000"처럼 천 단위 쉼표가 있는 원 단위 금액. 세 자리 이하("300")는 쉼표 없이도 받는다. 네 자리 이상은 쉼표가 있어야
+	 * 한다. {@code {int}}는 쉼표에서 끊긴다.
 	 */
 	@ParameterType("\\d{1,3}(?:,\\d{3})*")
 	public int amount(String value) {
