@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.bdd;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,22 +21,28 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.support.OutboundSocketWrites;
 import com.naeilmarket.rocket.support.OutboundSocketWrites.SocketWrite;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * 가상 구매와 주문 내역(features/shopping.feature)의 연결 코드.
+ * 장보기(상품 목록·상세)와 가상 구매·주문 내역(features/shopping.feature) 문장의 연결 코드.
  *
- * <p>
- * 문장의 상품 이름(A)·소비자 이름(C1)은 시나리오 안에서만 쓰는 별칭이다. 실제 행은 시나리오마다 새로 넣고, 확인은 그
- * 시나리오의 소비자 ID로 좁힌다.
+ * <ul>
+ * <li>장보기 상품: D1은 {@link ProductRegisterSteps}가 준비한 등록 건이다.</li>
+ * <li>가상 구매: 문장의 상품 이름(A)·소비자 이름(C1)은 시나리오 안에서만 쓰는 별칭이다. 실제 행은 시나리오마다 새로 넣고,
+ * 확인은 그 시나리오의 소비자 ID로 좁힌다.</li>
+ * </ul>
  */
 public class ShoppingSteps {
+
+	private static final String PRODUCTS = "/api/v1/products";
 
 	private static final String VIRTUAL_ORDERS = "/api/v1/virtual-orders";
 
@@ -51,6 +58,13 @@ public class ShoppingSteps {
 	@Autowired
 	private PostgreSQLContainer postgres;
 
+	@Autowired
+	private ProductRegisterSteps productRegister;
+
+	private List<Map<String, Object>> listedItems;
+
+	private MvcResult result;
+
 	private final Map<String, UUID> products = new HashMap<>();
 
 	private final Map<String, UUID> consumers = new HashMap<>();
@@ -62,6 +76,64 @@ public class ShoppingSteps {
 
 	/** 주문 요청을 처리하는 동안 서버가 DB 말고 바깥으로 보낸 소켓 송신. */
 	private List<SocketWrite> outboundWrites;
+
+	/** 다른 시나리오·테스트의 상품도 함께 있으므로 nextCursor를 따라 마지막 페이지까지 읽는다. */
+	@When("소비자가 장보기 목록을 조회하면")
+	public void consumerListsProducts() throws Exception {
+		List<Map<String, Object>> items = new ArrayList<>();
+		String cursor = null;
+		do {
+			MockHttpServletRequestBuilder request = asConsumer(get(PRODUCTS).param("size", "100"));
+			if (cursor != null) {
+				request.param("cursor", cursor);
+			}
+			MvcResult page = this.mvc.perform(request).andReturn();
+			assertThat(page.getResponse().getStatus()).as("장보기 목록 조회").isEqualTo(200);
+			String body = page.getResponse().getContentAsString(StandardCharsets.UTF_8);
+			items.addAll(JsonPath.read(body, "$.items"));
+			cursor = JsonPath.read(body, "$.nextCursor");
+		}
+		while (cursor != null);
+		this.listedItems = items;
+	}
+
+	/**
+	 * D1의 상품: 승인됐으면 D1의 진열 상품 ID, 승인 전이면 D1에 저장한 상품명으로 찾는다(승인 전에는 {@code product} 행이 없다).
+	 */
+	@Then("D1의 상품은 목록에 {word}")
+	public void d1ProductInList(String presence) {
+		UUID productId = this.productRegister.d1ProductId();
+		String name = this.productRegister.d1ProductName();
+		List<Map<String, Object>> d1Items = this.listedItems.stream()
+			.filter((item) -> name.equals(item.get("name"))
+					|| (productId != null && productId.toString().equals(item.get("id")))
+					|| this.productRegister.d1DraftId().toString().equals(item.get("id")))
+			.toList();
+		switch (presence) {
+			case "있다" -> {
+				assertThat(productId).as("승인된 D1의 진열 상품 ID").isNotNull();
+				assertThat(d1Items).hasSize(1);
+				assertThat(d1Items.get(0)).containsEntry("id", productId.toString()).containsEntry("name", name);
+			}
+			case "없다" -> assertThat(d1Items).isEmpty();
+			default -> throw new IllegalArgumentException("지원하지 않는 노출 값: " + presence);
+		}
+	}
+
+	/**
+	 * D1의 상세 주소. 승인 전 D1에는 진열 상품 ID가 없어 등록 건 ID로 상세 주소를 만든다.
+	 */
+	@When("소비자가 D1 상품의 상세 주소로 직접 들어가면")
+	public void consumerOpensD1Detail() throws Exception {
+		UUID productId = this.productRegister.d1ProductId();
+		UUID id = (productId != null) ? productId : this.productRegister.d1DraftId();
+		this.result = this.mvc.perform(asConsumer(get(PRODUCTS + "/" + id))).andReturn();
+	}
+
+	@Then("응답 상태 코드는 {int}다")
+	public void statusCodeIs(int expected) {
+		assertThat(this.result.getResponse().getStatus()).isEqualTo(expected);
+	}
 
 	@Given("진열 중인 상품 {word}의 가격은 {amount}원이다")
 	public void listedProductWithPrice(String product, int price) {
@@ -110,6 +182,11 @@ public class ShoppingSteps {
 	@Then("외부 결제 요청은 0건이다")
 	public void noOutboundRequest() {
 		assertThat(this.outboundWrites).as("주문 처리 중 DB 말고 바깥으로 보낸 소켓 송신").isEmpty();
+	}
+
+	private MockHttpServletRequestBuilder asConsumer(MockHttpServletRequestBuilder request) {
+		return request.header(HttpHeaders.AUTHORIZATION,
+				"Bearer " + this.tokens.issueAccessToken(UUID.randomUUID(), AccountRole.CONSUMER));
 	}
 
 	private InetSocketAddress dbEndpoint() {

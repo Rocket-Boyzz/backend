@@ -1,0 +1,675 @@
+<title>내일의 장 DB 스키마</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: 왼쪽 고정 목차(도메인 → 표) + 오른쪽 본문(관계도 → 도메인별 표 카드). 폭이 좁으면 목차가 위로 올라간다. */
+:root {
+  --bg: #f4f6f4;
+  --surface: #ffffff;
+  --sunken: #eef2ef;
+  --fg: #18211d;
+  --muted: #5a6962;
+  --line: #dbe2dd;
+  --accent: #1d6b57;
+  --accent-soft: #e1efe9;
+  --pk: #9a5b12;
+  --pk-soft: #f8ecd9;
+  --fk: #2c5ea6;
+  --fk-soft: #e3ebf7;
+  --chk: #6b4fa0;
+  --chk-soft: #eee8f7;
+  --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111614; --surface: #182019; --sunken: #141b17; --fg: #e3eae6; --muted: #93a39b; --line: #2a3530;
+    --accent: #5fc3a4; --accent-soft: #1b3a30; --pk: #e3a65a; --pk-soft: #3a2c19; --fk: #86aeea; --fk-soft: #1e2b40;
+    --chk: #b9a1e6; --chk-soft: #2c2440; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111614; --surface: #182019; --sunken: #141b17; --fg: #e3eae6; --muted: #93a39b; --line: #2a3530;
+  --accent: #5fc3a4; --accent-soft: #1b3a30; --pk: #e3a65a; --pk-soft: #3a2c19; --fk: #86aeea; --fk-soft: #1e2b40;
+  --chk: #b9a1e6; --chk-soft: #2c2440; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6;
+}
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.shell {
+  display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 40px;
+  max-width: 1280px; margin: 0 auto;
+  padding-block: 32px 80px;
+  padding-left: max(24px, env(safe-area-inset-left, 0px));
+  padding-right: max(24px, env(safe-area-inset-right, 0px));
+}
+nav.toc {
+  position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px); align-self: start;
+  max-height: calc(100vh - 48px); overflow-y: auto; padding-right: 4px;
+}
+.toc-search {
+  width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--fg); font: inherit; font-size: 14px;
+}
+.toc-search::placeholder { color: var(--muted); }
+.toc-group { margin-top: 20px; }
+.toc-group h3 {
+  margin: 0 0 6px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted);
+}
+.toc-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.toc-group a {
+  display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; border-radius: 6px;
+  color: var(--fg); text-decoration: none; font-family: var(--font-mono); font-size: 13px;
+}
+.toc-group a:hover { background: var(--accent-soft); color: var(--accent); }
+.toc-group a span { color: var(--muted); font-size: 11.5px; }
+.toc-empty { margin-top: 16px; color: var(--muted); font-size: 13px; }
+
+main { min-width: 0; }
+header.intro { display: grid; gap: 14px; margin-bottom: 36px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12.5px; color: var(--accent); letter-spacing: 0.02em; }
+h1 { margin: 0; font-size: clamp(28px, 4vw, 38px); line-height: 1.2; font-weight: 700; text-wrap: balance; letter-spacing: -0.01em; }
+.lede { margin: 0; max-width: 68ch; color: var(--muted); }
+.stats { display: flex; flex-wrap: wrap; gap: 10px 28px; margin-top: 4px; }
+.stat { display: grid; }
+.stat b { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 12.5px; color: var(--muted); }
+
+.rules {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 0 0 40px; padding: 0; list-style: none;
+}
+.rules li { background: var(--sunken); border-radius: 8px; padding: 10px 14px; font-size: 13.5px; }
+.rules b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
+
+section.block { margin-bottom: 48px; }
+h2 { font-size: 20px; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+.block > p { margin: 0 0 16px; color: var(--muted); max-width: 70ch; font-size: 14px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; overflow-x: auto; }
+.diagram pre.mermaid { margin: 0; min-width: 1100px; background: transparent; }
+.diagram-note { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 20px; font-size: 13px; color: var(--muted); align-items: center; }
+
+.domain { margin-bottom: 44px; }
+.domain-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid var(--fg); padding-bottom: 8px; margin-bottom: 18px; }
+.domain-head h2 { margin: 0; }
+.domain-head span { color: var(--muted); font-size: 13px; }
+
+article.tbl {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  margin-bottom: 18px; scroll-margin-top: 20px; overflow: hidden;
+}
+article.tbl:target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.tbl-head { padding: 16px 18px 12px; display: grid; gap: 6px; }
+.tbl-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tbl-title h3 { margin: 0; font-family: var(--font-mono); font-size: 18px; font-weight: 600; }
+.tbl-title .ko { font-size: 14px; font-weight: 600; }
+.tag { font-family: var(--font-mono); font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.tag.must { color: var(--accent); border-color: var(--accent); }
+.tbl-desc { margin: 0; color: var(--muted); font-size: 13.5px; max-width: 80ch; }
+
+.cols { overflow-x: auto; border-top: 1px solid var(--line); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 8px 12px; vertical-align: top; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+th { font-size: 11.5px; font-weight: 600; color: var(--muted); background: var(--sunken); letter-spacing: 0.04em; white-space: nowrap; }
+td.cname { font-family: var(--font-mono); font-weight: 500; white-space: nowrap; }
+td.ctype { font-family: var(--font-mono); color: var(--muted); white-space: nowrap; font-size: 12.5px; }
+td.cattr { min-width: 190px; }
+td.cdesc { min-width: 220px; color: var(--fg); }
+.null { color: var(--muted); font-size: 11.5px; }
+
+.chip { display: inline-block; font-family: var(--font-mono); font-size: 11px; line-height: 1.5; padding: 0 6px; border-radius: 4px; margin: 1px 4px 1px 0; white-space: nowrap; }
+.chip.pk { background: var(--pk-soft); color: var(--pk); font-weight: 600; }
+.chip.fk { background: var(--fk-soft); color: var(--fk); }
+.chip.fk a { color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor; }
+.chip.uq { background: var(--accent-soft); color: var(--accent); }
+.chip.nn { background: var(--sunken); color: var(--fg); }
+.chip.df { background: var(--sunken); color: var(--muted); }
+.chip.ck { background: var(--chk-soft); color: var(--chk); }
+.vals { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.val { font-family: var(--font-mono); font-size: 11px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--fg); }
+
+.tbl-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 24px; padding: 12px 18px 16px; background: var(--sunken); border-top: 1px solid var(--line); font-size: 12.5px; }
+.tbl-foot h4 { margin: 0 0 4px; font-size: 11.5px; color: var(--muted); font-weight: 600; letter-spacing: 0.04em; }
+.tbl-foot ul { margin: 0; padding-left: 16px; }
+.tbl-foot li { margin: 2px 0; }
+.tbl-foot code { font-size: 11.5px; overflow-wrap: anywhere; }
+.rel a { font-family: var(--font-mono); }
+
+footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 16px; }
+
+@media (max-width: 900px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-block: 20px 60px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  nav.toc { position: static; max-height: none; }
+  .toc-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 16px; }
+}
+</style>
+
+<div class="shell">
+  <nav class="toc" aria-label="표 목록">
+    <label for="q" class="eyebrow">표·컬럼 찾기</label>
+    <input id="q" class="toc-search" type="search" placeholder="예: consumerId, 연령대" autocomplete="off">
+    <div class="toc-groups" id="toc"></div>
+    <p class="toc-empty" id="toc-empty" hidden>찾는 표나 컬럼이 없습니다.</p>
+  </nav>
+
+  <main>
+    <header class="intro">
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V2</div>
+      <h1>내일의 장 DB 스키마</h1>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-29 develop(<code>e19fb9d</code>) 기준입니다.</p>
+      <div class="stats" id="stats"></div>
+    </header>
+
+    <ul class="rules">
+      <li><b>이름</b>표·컬럼은 camelCase, 표는 단수형. SQL에서는 <code>"ageGroup"</code>처럼 큰따옴표로 감쌉니다 (ADR-004)</li>
+      <li><b>키·시각</b>기본 키는 <code>uuid gen_random_uuid()</code>(카테고리만 정수), 시각은 <code>timestamptz</code> UTC 저장·KST 표시 (ADR-005)</li>
+      <li><b>상태 값</b><code>text</code> + <code>CHECK</code>, 값은 snake_case. 행을 지우지 않고 상태로 표현합니다 (ADR-006)</li>
+      <li><b>금액</b>원 단위 <code>integer</code>. 개인정보는 연령대·성별만 받고 이메일은 받지 않습니다</li>
+    </ul>
+
+    <section class="block" id="erd">
+      <h2>ERD</h2>
+      <p>표 16개의 컬럼과 키, 외래 키 25개를 까마귀발 표기로 그렸습니다. <code>PK</code> 기본 키, <code>FK</code> 외래 키, <code>UK</code> 중복 불가. 선 끝의 <code>||</code>는 정확히 하나, <code>o|</code>는 없거나 하나, <code>o{</code>는 0개 이상, <code>|{</code>는 1개 이상입니다. 그림이 크면 옆으로 밀어서 보세요.</p>
+      <div class="diagram">
+<pre class="mermaid">
+erDiagram
+  consumer {
+    uuid id PK
+    text nickname UK
+    text ageGroup
+    text gender
+    text status
+    timestamptz createdAt
+    timestamptz lastLoginAt
+  }
+  consumerIdentity {
+    uuid id PK
+    uuid consumerId FK
+    text provider
+    text providerUid
+    timestamptz createdAt
+  }
+  company {
+    uuid id PK
+    text name
+    text bizRegNo UK
+    text loginId UK
+    text passwordHash
+    text status
+    timestamptz createdAt
+    timestamptz lastLoginAt
+  }
+  operator {
+    uuid id PK
+    text loginId UK
+    text passwordHash
+    timestamptz createdAt
+    timestamptz lastLoginAt
+  }
+  category {
+    integer id PK
+    integer parentCategoryId FK
+    smallint depth
+    text name
+    text naverCategoryCode
+    boolean isOpen
+    smallint sortOrder
+  }
+  product {
+    uuid id PK
+    text productType
+    integer categoryId FK
+    uuid companyId FK
+    text name
+    integer price
+    text unitLabel
+    text description
+    text[] keywords
+    uuid mainProductImageId FK
+    uuid publishedProductRevisionId FK
+    text status
+    timestamptz listedAt
+    timestamptz createdAt
+    timestamptz updatedAt
+  }
+  categoryPriceStat {
+    uuid id PK
+    integer categoryId FK
+    integer sampleCount
+    integer avgPrice
+    integer refLowPrice
+    integer refHighPrice
+    uuid[] sampleProductIds
+    text methodVersion
+    text status
+    timestamptz computedAt
+  }
+  productImage {
+    uuid id PK
+    uuid companyId FK
+    text imageType
+    text storageKey UK
+    text mimeType
+    integer byteSize
+    timestamptz createdAt
+  }
+  productDraft {
+    uuid id PK
+    uuid companyId FK
+    text entryPath
+    text status
+    uuid latestProductRevisionId FK
+    uuid productId FK, UK
+    timestamptz createdAt
+    timestamptz updatedAt
+  }
+  productRevision {
+    uuid id PK
+    uuid productDraftId FK
+    integer revisionNo
+    text name
+    integer categoryId FK
+    integer price
+    text unitLabel
+    text companyDescription
+    text[] keywords
+    text description
+    uuid mainProductImageId FK
+    timestamptz createdAt
+  }
+  productCheck {
+    uuid id PK
+    uuid productRevisionId FK
+    text result
+    jsonb hits
+    timestamptz checkedAt
+  }
+  productReview {
+    uuid id PK
+    uuid productDraftId FK
+    uuid productRevisionId FK
+    timestamptz submittedAt
+    text status
+    text reason
+    uuid operatorId FK
+    timestamptz reviewedAt
+  }
+  virtualOrder {
+    uuid id PK
+    text orderNo UK
+    uuid consumerId FK
+    text purchasePath
+    integer totalAmount
+    text payLabel
+    timestamptz createdAt
+  }
+  virtualOrderItem {
+    uuid virtualOrderId PK, FK
+    uuid productId PK, FK
+    integer quantity
+    integer presentedPrice
+    text productName
+  }
+  behaviorEvent {
+    uuid id PK
+    text eventType
+    uuid consumerId FK
+    uuid productId FK
+    integer categoryId FK
+    text ageGroup
+    text gender
+    integer presentedPrice
+    integer quantity
+    uuid virtualOrderId FK
+    timestamptz occurredAt
+    timestamptz receivedAt
+  }
+  idempotencyRecord {
+    uuid id PK
+    uuid accountId
+    text accountRole
+    text requestType
+    text idempotencyKey
+    text requestHash
+    uuid resourceId
+    timestamptz createdAt
+  }
+  consumer ||--o{ consumerIdentity : "로그인 수단"
+  consumer ||--o{ virtualOrder : "주문"
+  consumer ||--o{ behaviorEvent : "행동"
+  company |o--o{ product : "테스트 상품 소유"
+  company |o--o{ productImage : "업로드"
+  company ||--o{ productDraft : "등록 건"
+  operator |o--o{ productReview : "심사"
+  category |o--o{ category : "상위"
+  category ||--o{ product : "세부 카테고리"
+  category ||--o{ categoryPriceStat : "가격 통계"
+  category ||--o{ productRevision : "세부 카테고리"
+  category ||--o{ behaviorEvent : "발생 시점 카테고리"
+  productImage ||--o{ product : "대표 이미지"
+  productImage ||--o{ productRevision : "대표 이미지"
+  productRevision |o--o{ product : "승인된 수정본"
+  productRevision |o--o{ productDraft : "최신 수정본"
+  product |o--o| productDraft : "승인 때 생성"
+  productDraft ||--o{ productRevision : "수정본"
+  productDraft ||--o{ productReview : "진열 요청"
+  productRevision ||--o{ productCheck : "문구 검사"
+  productRevision ||--o{ productReview : "제출한 수정본"
+  virtualOrder ||--|{ virtualOrderItem : "주문 상품"
+  product ||--o{ virtualOrderItem : "상품"
+  product ||--o{ behaviorEvent : "상품"
+  virtualOrder |o--o{ behaviorEvent : "구매 주문"
+</pre>
+      </div>
+      <p class="diagram-note"><code>idempotencyRecord</code>는 <code>resourceId</code>가 요청 종류마다 다른 표(<code>productReview</code>·<code>virtualOrder</code>)를 가리켜 외래 키가 없으므로 선 없이 따로 있습니다. 허용 값·CHECK·인덱스는 아래 표 카드에 있습니다.</p>
+    </section>
+
+    <div class="legend" aria-label="표시 설명">
+      <span><span class="chip pk">PK</span>기본 키</span>
+      <span><span class="chip fk">FK →</span>외래 키</span>
+      <span><span class="chip uq">UNIQUE</span>중복 불가</span>
+      <span><span class="chip nn">NOT NULL</span>필수</span>
+      <span><span class="chip df">= 기본값</span></span>
+      <span><span class="chip ck">CHECK</span>허용 값·범위</span>
+      <span class="null">표시 없음 = NULL 허용</span>
+    </div>
+
+    <div id="domains"></div>
+
+    <footer class="src">
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114).
+      스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
+    </footer>
+  </main>
+</div>
+
+<script>
+const AGE = ["10대","20대","30대","40대","50대","60세 이상"];
+const ID = (d) => ({ n: "id", t: "uuid", pk: 1, df: "gen_random_uuid()", d });
+const CREATED = (d) => ({ n: "createdAt", t: "timestamptz", nn: 1, df: "now()", d });
+
+const DOMAINS = [
+  { key: "account", name: "계정·권한", note: "소비자·기업·운영자 세 역할. 역할마다 표가 따로 있습니다.", tables: [
+    { n: "consumer", ko: "소비자 계정", d: "장보기·가상 구매 화면만 쓰는 계정. 고객군 분석에 쓰는 연령대·성별을 필수로 받고 그 밖의 개인 정보는 받지 않는다.", cols: [
+      ID("소비자 ID"),
+      { n: "nickname", t: "text", nn: 1, uq: 1, d: "화면 표시 이름" },
+      { n: "ageGroup", t: "text", nn: 1, vals: AGE, d: "연령대" },
+      { n: "gender", t: "text", nn: 1, vals: ["여","남"], d: "성별" },
+      { n: "status", t: "text", nn: 1, df: "'active'", vals: ["active","withdrawn"], d: "탈퇴해도 행은 지우지 않는다(이벤트 보존)" },
+      CREATED("가입 시각"),
+      { n: "lastLoginAt", t: "timestamptz", d: "마지막 로그인. 가입 후 아직 로그인 전이면 NULL" },
+    ]},
+    { n: "consumerIdentity", ko: "소비자 로그인 수단", d: "카카오·네이버·Google OAuth 연결. 이메일은 받지 않는다. 같은 provider + providerUid만 같은 계정이다.", cols: [
+      ID("로그인 수단 ID"),
+      { n: "consumerId", t: "uuid", nn: 1, fk: "consumer", del: "cascade", d: "소비자" },
+      { n: "provider", t: "text", nn: 1, vals: ["kakao","naver","google"], d: "OAuth 제공자" },
+      { n: "providerUid", t: "text", nn: 1, d: "제공자가 준 고유 ID(카카오 id, 네이버 response.id, Google sub)" },
+      CREATED("연결 시각"),
+    ], uniques: ["(provider, providerUid)"], indexes: ["consumerId"] },
+    { n: "company", ko: "기업 계정", d: "기업 하나 = 로그인 계정 하나. 가입 때 회사명과 사업자등록번호를 받고 로그인은 아이디·비밀번호로 한다. 기업 관리 화면(상품 관리·대시보드·AI 인사이트)과 상품 등록 도우미만 쓴다.", cols: [
+      ID("기업 ID"),
+      { n: "name", t: "text", nn: 1, d: "회사명. 운영자 화면에서 거래 기업 확인용, 소비자에게는 노출하지 않음" },
+      { n: "bizRegNo", t: "text", nn: 1, uq: 1, ck: "숫자 10자리 ^[0-9]{10}$", d: "사업자등록번호 10자리(가입 때 1회 입력). 운영자가 거래 기업 확인에 쓰고 로그인에는 쓰지 않는다. 응답에서는 마스킹" },
+      { n: "loginId", t: "text", nn: 1, uq: 1, d: "로그인 아이디" },
+      { n: "passwordHash", t: "text", nn: 1, d: "비밀번호 해시(scrypt)" },
+      { n: "status", t: "text", nn: 1, df: "'active'", vals: ["active","suspended"], d: "사용 / 정지" },
+      CREATED("가입 시각"),
+      { n: "lastLoginAt", t: "timestamptz", d: "마지막 로그인. 가입 후 아직 로그인 전이면 NULL" },
+    ]},
+    { n: "operator", ko: "운영자 계정", d: "서비스 운영자. 진열 요청 심사와 기존 상품 적재를 한다.", cols: [
+      ID("운영자 ID"),
+      { n: "loginId", t: "text", nn: 1, uq: 1, d: "로그인 아이디" },
+      { n: "passwordHash", t: "text", nn: 1, d: "scrypt 해시" },
+      CREATED("등록 시각"),
+      { n: "lastLoginAt", t: "timestamptz", d: "마지막 로그인. 계정 생성 후 아직 로그인 전이면 NULL" },
+    ]},
+  ]},
+  { key: "catalog", name: "카탈로그·가격", note: "소비자에게 보이는 진열 상품과 그 분류·이미지·가격 통계.", tables: [
+    { n: "category", ko: "카테고리", d: "대분류(식품) → 카테고리(5개) → 세부 카테고리 3단 트리. 가격 통계와 상품 간 비교는 세부 카테고리 기준이다.", cols: [
+      { n: "id", t: "integer", pk: 1, df: "identity", d: "카테고리 ID (이 표만 정수)" },
+      { n: "parentCategoryId", t: "integer", fk: "category", d: "상위 카테고리. 대분류는 NULL" },
+      { n: "depth", t: "smallint", nn: 1, ck: "1~3", d: "1 대분류 · 2 중분류 · 3 소분류(세부 카테고리)" },
+      { n: "name", t: "text", nn: 1, d: "이름" },
+      { n: "naverCategoryCode", t: "text", d: "네이버 쇼핑인사이트 분야 코드. 1차 분석 때 트렌드 API를 부를 때 쓴다. NULL이면 외부 분석 불가로 표시" },
+      { n: "isOpen", t: "boolean", nn: 1, df: "true", d: "false면 메뉴에 \"준비 중\"" },
+      { n: "sortOrder", t: "smallint", nn: 1, df: "0", d: "표시 순서" },
+    ], uniques: ["(parentCategoryId, name)"], checks: ["(depth = 1) = (parentCategoryId is null) — 대분류만 상위가 없다"] },
+    { n: "product", ko: "진열 상품", d: "소비자 목록에 나오는 상품. 기존 상품은 운영자가 바로 적재하고(기업과 연결하지 않음), 테스트 상품은 운영자 승인 때 행이 생긴다. 기업은 자기 상품을 언제든 내릴 수 있다(status = hidden). 진열된 상품의 내용은 수정하지 않는다.", cols: [
+      ID("상품 ID"),
+      { n: "productType", t: "text", nn: 1, vals: ["existing","upcoming"], d: "기존 상품 / 테스트 상품" },
+      { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "세부 카테고리" },
+      { n: "companyId", t: "uuid", fk: "company", d: "테스트 상품만. 소유 기업(기존 상품은 서비스에 가입하지 않은 기업 것이라 NULL)" },
+      { n: "name", t: "text", nn: 1, d: "상품명" },
+      { n: "price", t: "integer", nn: 1, ck: "> 0", d: "정가(원). 테스트 상품은 기업이 확정한 테스트 가격" },
+      { n: "unitLabel", t: "text", nn: 1, d: "용량/구성 표기. 예: 120g" },
+      { n: "description", t: "text", nn: 1, d: "소개문(운영 제작 또는 승인된 수정본)" },
+      { n: "keywords", t: "text[]", nn: 1, df: "'{}'", ck: "10개 이하", d: "검색·분류용 키워드 목록. 테스트 상품은 승인 때 productRevision.keywords를 옮기고, 기존 상품은 운영자가 넣는다" },
+      { n: "mainProductImageId", t: "uuid", nn: 1, fk: "productImage", d: "대표 이미지" },
+      { n: "publishedProductRevisionId", t: "uuid", fk: "productRevision", d: "진열에 쓰인(승인된) 수정본. 테스트 상품만, 기존 상품은 NULL" },
+      { n: "status", t: "text", nn: 1, df: "'listed'", vals: ["listed","hidden"], d: "진열 / 내림. 기업은 자기 상품을 승인 없이 내릴 수 있다" },
+      { n: "listedAt", t: "timestamptz", nn: 1, df: "now()", d: "처음 진열된 시각 = 반응 수집 시작일" },
+      CREATED("생성 시각"),
+      { n: "updatedAt", t: "timestamptz", nn: 1, df: "now()", d: "수정 시각" },
+    ], checks: ["테스트 상품(upcoming)만 companyId가 있다", "테스트 상품은 publishedProductRevisionId가 있어야 한다"],
+       indexes: ["(categoryId, status)", "companyId", "keywords (GIN)", "mainProductImageId", "publishedProductRevisionId"] },
+    { n: "categoryPriceStat", ko: "세부 카테고리 가격 통계", d: "서버가 계산한 낱개 가격 기준 평균가·참고 범위 스냅샷. 1차 분석 화면에서 카테고리로 찾아 보여 준다. 표본 상품 목록을 함께 저장해 같은 표본으로 재계산·대조한다.", cols: [
+      ID("통계 ID"),
+      { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "세부 카테고리" },
+      { n: "sampleCount", t: "integer", nn: 1, ck: ">= 0", d: "산출 상품 수" },
+      { n: "avgPrice", t: "integer", d: "평균가. 표본 부족(insufficient)이면 NULL" },
+      { n: "refLowPrice", t: "integer", d: "참고 범위 하한. 표본 부족이면 NULL" },
+      { n: "refHighPrice", t: "integer", d: "참고 범위 상한. 표본 부족이면 NULL" },
+      { n: "sampleProductIds", t: "uuid[]", nn: 1, d: "계산에 쓴 상품 ID 목록" },
+      { n: "methodVersion", t: "text", nn: 1, d: "산식 버전(범위 산식 확정 전 잠정)" },
+      { n: "status", t: "text", nn: 1, vals: ["ok","insufficient"], d: "정상 / 표본 부족" },
+      { n: "computedAt", t: "timestamptz", nn: 1, df: "now()", d: "갱신 시점(화면 표시)" },
+    ], checks: ["status = ok 일 때만 avgPrice가 있다"], indexes: ["(categoryId, computedAt)"] },
+    { n: "productImage", ko: "상품 이미지", d: "상품 이미지 파일. 파일은 오브젝트 저장소에 두고 DB에는 경로와 메타데이터만 둔다. 기업은 정해진 크기(px)로 올리므로 가로·세로는 저장하지 않는다.", cols: [
+      ID("파일 ID"),
+      { n: "companyId", t: "uuid", fk: "company", d: "올린 기업. 운영자 제작 이미지는 NULL" },
+      { n: "imageType", t: "text", nn: 1, vals: ["upload","internal"], d: "기업 업로드 / 운영 제작. AI 생성 이미지는 Should 구현 시 추가" },
+      { n: "storageKey", t: "text", nn: 1, uq: 1, d: "오브젝트 저장소 경로. 구현: product-images/{imageId}.{jpg|png|webp} (기업 ID 미포함)" },
+      { n: "mimeType", t: "text", nn: 1, vals: ["image/jpeg","image/png","image/webp"], d: "허용 형식(파일 내용으로 판정)" },
+      { n: "byteSize", t: "integer", nn: 1, ck: "> 0", d: "크기. 최대값은 설정으로 검사(기본 5MB)" },
+      CREATED("저장 시각"),
+    ], indexes: ["companyId"] },
+  ]},
+  { key: "draft", name: "상품 등록 도우미", note: "기업이 테스트 상품을 작성하고 운영자 승인을 받기까지. 수정본은 고치지 않고 새 행을 쌓습니다.", tables: [
+    { n: "productDraft", ko: "상품 등록 건", d: "상품 페이지 작성부터 승인까지의 등록 건. 화면의 진열 요청 상태(요청 전·승인 대기·승인·반려)를 그대로 쓴다. 1차 분석 결과는 저장하지 않으므로 어떤 경로로 들어왔는지만 남긴다.", cols: [
+      ID("등록 건 ID"),
+      { n: "companyId", t: "uuid", nn: 1, fk: "company", d: "기업" },
+      { n: "entryPath", t: "text", nn: 1, vals: ["analysis","direct"], d: "아이디어 분석을 거쳐 왔는지 / 바로 만들기인지 (화면 진입 경로)" },
+      { n: "status", t: "text", nn: 1, df: "'draft'", vals: ["draft","pending","approved","rejected"], d: "요청 전 / 승인 대기 / 승인 / 반려" },
+      { n: "latestProductRevisionId", t: "uuid", fk: "productRevision", d: "최신 수정본. 등록 건을 만든 직후 첫 수정본 저장 전에만 NULL" },
+      { n: "productId", t: "uuid", uq: 1, fk: "product", d: "승인 때 만든 진열 상품. 첫 승인 전이면 NULL" },
+      CREATED("생성 시각"),
+      { n: "updatedAt", t: "timestamptz", nn: 1, df: "now()", d: "상태 변경 시각" },
+    ], checks: ["approved면 productId가 있어야 한다"], indexes: ["(companyId, status)", "latestProductRevisionId"] },
+    { n: "productRevision", ko: "상품 페이지 수정본", d: "저장할 때마다 새 행을 추가하는 불변 기록. 승인되면 price·description·keywords가 product의 같은 이름 컬럼이 된다. 승인된 등록 건에는 수정본을 더 저장하지 않는다(409 PRODUCT_LISTED).", cols: [
+      ID("수정본 ID"),
+      { n: "productDraftId", t: "uuid", nn: 1, fk: "productDraft", del: "cascade", d: "등록 건" },
+      { n: "revisionNo", t: "integer", nn: 1, ck: ">= 1", d: "수정 순번" },
+      { n: "name", t: "text", nn: 1, d: "상품명" },
+      { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "세부 카테고리. 1차 분석 결과를 채워 넣거나 직접 선택" },
+      { n: "price", t: "integer", nn: 1, ck: ">= 100", d: "기업이 확정한 테스트 가격(원). 승인되면 product.price가 된다" },
+      { n: "unitLabel", t: "text", nn: 1, d: "용량/구성 표기. 예: 120g" },
+      { n: "companyDescription", t: "text", nn: 1, d: "기업이 직접 쓴 상품 설명. description이 비어 있으면 승인 때 이 값을 product.description에 넣는다" },
+      { n: "keywords", t: "text[]", nn: 1, df: "'{}'", ck: "10개 이하", d: "상품 키워드. 1차 분석 결과를 채워 넣고 기업이 고칠 수 있다. 승인되면 product.keywords로 옮긴다" },
+      { n: "description", t: "text", d: "소비자용 소개문(AI 초안을 기업이 고친 최종본). 비어 있으면 companyDescription을 쓴다" },
+      { n: "mainProductImageId", t: "uuid", nn: 1, fk: "productImage", d: "대표 이미지" },
+      CREATED("저장 시각"),
+    ], uniques: ["(productDraftId, revisionNo)"], indexes: ["categoryId", "mainProductImageId"] },
+    { n: "productCheck", ko: "문구 검사 결과", d: "수정본 하나에 대한 금지어(실제 브랜드·상표) 검사 결과. 진열 요청은 최신 수정본의 최신 검사가 pass일 때만 허용한다.", cols: [
+      ID("검사 ID"),
+      { n: "productRevisionId", t: "uuid", nn: 1, fk: "productRevision", del: "cascade", d: "검사한 수정본" },
+      { n: "result", t: "text", nn: 1, vals: ["pass","fail"], d: "통과 / 미통과" },
+      { n: "hits", t: "jsonb", nn: 1, df: "'[]'", d: "걸린 표현과 위치. [{ text, field, start, end }]" },
+      { n: "checkedAt", t: "timestamptz", nn: 1, df: "now()", d: "검사 시각" },
+    ], indexes: ["(productRevisionId, checkedAt)"] },
+    { n: "productReview", ko: "운영자 심사", d: "진열 요청 1건과 그 결과. 반려 사유는 기업 관리 화면에 그대로 보인다. 승인 대기는 등록 건마다 하나만 허용한다.", cols: [
+      ID("심사 ID"),
+      { n: "productDraftId", t: "uuid", nn: 1, fk: "productDraft", del: "cascade", d: "등록 건" },
+      { n: "productRevisionId", t: "uuid", nn: 1, fk: "productRevision", d: "제출한 수정본" },
+      { n: "submittedAt", t: "timestamptz", nn: 1, df: "now()", d: "진열 요청 시각" },
+      { n: "status", t: "text", nn: 1, df: "'pending'", vals: ["pending","approved","rejected"], d: "대기 / 승인 / 반려 (productDraft.status와 같은 값)" },
+      { n: "reason", t: "text", d: "반려 사유(반려일 때만 필요). 대기·승인이면 비움" },
+      { n: "operatorId", t: "uuid", fk: "operator", d: "심사한 운영자. 심사 대기 중이면 NULL" },
+      { n: "reviewedAt", t: "timestamptz", d: "심사 시각. 심사 대기 중이면 NULL" },
+    ], checks: ["rejected면 reason이 있어야 한다", "pending일 때만 reviewedAt이 NULL"],
+       uniques: ["productReviewOnePending: (productDraftId) where status = 'pending'"],
+       indexes: ["(status, submittedAt)", "productRevisionId", "operatorId"] },
+  ]},
+  { key: "order", name: "가상 주문", note: "실결제·배송 없는 주문. 주문 당시 상품명과 가격을 그대로 남깁니다.", tables: [
+    { n: "virtualOrder", ko: "가상 주문", d: "실결제·배송 없이 완료한 주문. 결제 수단·승인 번호는 화면 연출용 가상 값이다.", cols: [
+      ID("주문 ID"),
+      { n: "orderNo", t: "text", nn: 1, uq: 1, d: "화면 표시 주문번호" },
+      { n: "consumerId", t: "uuid", nn: 1, fk: "consumer", d: "주문한 소비자" },
+      { n: "purchasePath", t: "text", nn: 1, vals: ["cart","direct"], d: "장바구니 결제 / 바로 구매" },
+      { n: "totalAmount", t: "integer", nn: 1, ck: ">= 0", d: "합계(원)" },
+      { n: "payLabel", t: "text", d: "화면에 보여 준 가상 결제 수단 이름. 수단을 고르지 않고 결제하면 NULL" },
+      CREATED("주문 완료 시각"),
+    ], indexes: ["(consumerId, createdAt)"] },
+    { n: "virtualOrderItem", ko: "가상 주문 상품", d: "주문 당시 상품명·제시 가격을 스냅샷으로 둔다. 기본 키는 (주문, 상품) 쌍이다.", cols: [
+      { n: "virtualOrderId", t: "uuid", pk: 1, nn: 1, fk: "virtualOrder", del: "cascade", d: "주문" },
+      { n: "productId", t: "uuid", pk: 1, nn: 1, fk: "product", d: "상품" },
+      { n: "quantity", t: "integer", nn: 1, ck: "1~99", d: "수량" },
+      { n: "presentedPrice", t: "integer", nn: 1, ck: "> 0", d: "주문 때 보여 준 가격(behaviorEvent.presentedPrice와 같은 뜻)" },
+      { n: "productName", t: "text", nn: 1, d: "주문 당시 상품명" },
+    ], indexes: ["productId"] },
+  ]},
+  { key: "event", name: "행동 이벤트", note: "대시보드 지표의 유일한 원천. 추가만 하고 고치지 않습니다.", tables: [
+    { n: "behaviorEvent", ko: "행동 이벤트", d: "목록에 보인 상품은 상품마다 impression 한 행, 상세를 열면 product_view, 장바구니에 담으면 cart_add(지표에는 쓰지 않음), 가상 결제하면 virtual_purchase. id는 브라우저가 만들고 같은 ID는 한 번만 저장한다. 기업·운영자 행동은 기록하지 않는다.", cols: [
+      { n: "id", t: "uuid", pk: 1, d: "이벤트 고유 ID. 클라이언트가 만들고, 같은 ID로 다시 보내면 무시한다 (기본값 없음)" },
+      { n: "eventType", t: "text", nn: 1, vals: ["impression","product_view","cart_add","virtual_purchase"], d: "노출 / 상세 조회 / 장바구니 담기 / 가상 구매" },
+      { n: "consumerId", t: "uuid", nn: 1, fk: "consumer", d: "행동한 소비자(로그인 필수)" },
+      { n: "productId", t: "uuid", nn: 1, fk: "product", d: "상품" },
+      { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "발생 시점 세부 카테고리(비교 집계용)" },
+      { n: "ageGroup", t: "text", nn: 1, vals: AGE, d: "서버가 프로필에서 채운 연령대" },
+      { n: "gender", t: "text", nn: 1, vals: ["여","남"], d: "서버가 프로필에서 채운 성별" },
+      { n: "presentedPrice", t: "integer", nn: 1, ck: "> 0", d: "화면에 보여 준 가격" },
+      { n: "quantity", t: "integer", ck: "1~99", d: "가상 구매 수량(구매일 때만)" },
+      { n: "virtualOrderId", t: "uuid", fk: "virtualOrder", d: "가상 구매의 주문(구매일 때만)" },
+      { n: "occurredAt", t: "timestamptz", nn: 1, d: "발생 시각(브라우저)" },
+      { n: "receivedAt", t: "timestamptz", nn: 1, df: "now()", d: "서버 수신 시각" },
+    ], checks: ["virtual_purchase일 때만 quantity가 있다", "virtual_purchase일 때만 virtualOrderId가 있다"],
+       indexes: ["(productId, eventType, occurredAt)", "(categoryId, eventType, occurredAt)", "(consumerId, occurredAt)", "virtualOrderId"] },
+  ]},
+  { key: "common", name: "공통", note: "여러 기능이 함께 쓰는 표.", tables: [
+    { n: "idempotencyRecord", ko: "멱등 요청 기록", v: "V2", d: "Idempotency-Key 헤더를 받는 쓰기 요청(진열 요청·가상 주문)의 처리 결과. 같은 계정·종류·키의 재요청은 새로 실행하지 않고 resourceId로 처음 결과를 돌려준다. resourceId는 요청 종류마다 다른 표를 가리켜 외래 키가 없다.", cols: [
+      ID("기록 ID"),
+      { n: "accountId", t: "uuid", nn: 1, d: "요청한 계정(토큰의 계정 ID). 역할마다 다른 표라 외래 키 없음" },
+      { n: "accountRole", t: "text", nn: 1, vals: ["consumer","company","operator"], d: "요청한 계정의 역할" },
+      { n: "requestType", t: "text", nn: 1, vals: ["product_submit","virtual_order"], d: "요청 종류: 진열 요청 / 가상 주문" },
+      { n: "idempotencyKey", t: "text", nn: 1, ck: "1~255자", d: "클라이언트가 보낸 Idempotency-Key 헤더 값" },
+      { n: "requestHash", t: "text", nn: 1, d: "요청 대상·본문의 SHA-256(hex). 같은 키로 다른 요청을 보내면 409" },
+      { n: "resourceId", t: "uuid", nn: 1, d: "처음 요청이 만든 자원. 진열 요청은 productReview.id, 가상 주문은 virtualOrder.id" },
+      CREATED("처음 처리한 시각"),
+    ], uniques: ["(accountId, requestType, idempotencyKey)"] },
+  ]},
+];
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const all = DOMAINS.flatMap((dm) => dm.tables.map((t) => ({ ...t, domain: dm })));
+
+// 참조되는 쪽 목록은 외래 키에서 계산한다.
+const referencedBy = {};
+for (const t of all) for (const c of t.cols) if (c.fk) (referencedBy[c.fk] ||= []).push(`${t.n}.${c.n}`);
+
+const fkCount = all.reduce((n, t) => n + t.cols.filter((c) => c.fk).length, 0);
+const colCount = all.reduce((n, t) => n + t.cols.length, 0);
+document.getElementById("stats").innerHTML = [
+  [all.length, "표"], [colCount, "컬럼"], [fkCount, "외래 키"], [DOMAINS.length, "영역"],
+].map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+
+function attrs(c) {
+  const out = [];
+  if (c.pk) out.push(`<span class="chip pk">PK</span>`);
+  if (c.fk) out.push(`<span class="chip fk">FK → <a href="#${c.fk}">${c.fk}</a>${c.del ? " · 삭제 시 함께" : ""}</span>`);
+  if (c.uq) out.push(`<span class="chip uq">UNIQUE</span>`);
+  if (c.nn && !c.pk) out.push(`<span class="chip nn">NOT NULL</span>`);
+  if (c.df) out.push(`<span class="chip df">= ${esc(c.df)}</span>`);
+  if (c.ck) out.push(`<span class="chip ck">${esc(c.ck)}</span>`);
+  let html = out.join("") || `<span class="null">NULL 허용</span>`;
+  if (c.vals) html += `<div class="vals">${c.vals.map((v) => `<span class="val">${esc(v)}</span>`).join("")}</div>`;
+  return html;
+}
+
+function list(title, items, cls = "") {
+  if (!items || !items.length) return "";
+  return `<div class="${cls}"><h4>${title}</h4><ul>${items.join("")}</ul></div>`;
+}
+
+function card(t) {
+  const rows = t.cols.map((c) => `<tr data-col="${esc(c.n)}">
+      <td class="cname">${esc(c.n)}</td><td class="ctype">${esc(c.t)}</td>
+      <td class="cattr">${attrs(c)}</td><td class="cdesc">${esc(c.d)}</td></tr>`).join("");
+  const refs = [...new Set(t.cols.filter((c) => c.fk).map((c) => c.fk))].map((r) => `<li><a href="#${r}">${r}</a></li>`);
+  const by = (referencedBy[t.n] || []).map((r) => `<li><a href="#${r.split(".")[0]}">${r}</a></li>`);
+  const foot = [
+    list("참조하는 표", refs, "rel"),
+    list("이 표를 참조하는 컬럼", by, "rel"),
+    list("UNIQUE", (t.uniques || []).map((u) => `<li><code>${esc(u)}</code></li>`)),
+    list("표 단위 CHECK", (t.checks || []).map((u) => `<li>${esc(u)}</li>`)),
+    list("인덱스", (t.indexes || []).map((u) => `<li><code>${esc(u)}</code></li>`)),
+  ].join("");
+  return `<article class="tbl" id="${t.n}" data-search="${esc((t.n + " " + t.ko + " " + t.d + " " + t.cols.map((c) => c.n + " " + c.d).join(" ")).toLowerCase())}">
+    <div class="tbl-head">
+      <div class="tbl-title"><h3>${t.n}</h3><span class="ko">${esc(t.ko)}</span>
+        <span class="tag must">Must</span><span class="tag">${t.v || "V1"}</span><span class="tag">${t.cols.length}개 컬럼</span></div>
+      <p class="tbl-desc">${esc(t.d)}</p>
+    </div>
+    <div class="cols"><table>
+      <thead><tr><th scope="col">컬럼</th><th scope="col">타입</th><th scope="col">제약</th><th scope="col">설명</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    ${foot ? `<div class="tbl-foot">${foot}</div>` : ""}
+  </article>`;
+}
+
+document.getElementById("domains").innerHTML = DOMAINS.map((dm) => `
+  <section class="domain" id="domain-${dm.key}" data-domain="${dm.key}">
+    <div class="domain-head"><h2>${dm.name}</h2><span>${esc(dm.note)}</span></div>
+    ${dm.tables.map(card).join("")}
+  </section>`).join("");
+
+document.getElementById("toc").innerHTML = DOMAINS.map((dm) => `
+  <div class="toc-group" data-domain="${dm.key}"><h3>${dm.name}</h3><ul>
+    ${dm.tables.map((t) => `<li data-table="${t.n}"><a href="#${t.n}">${t.n}<span>${t.cols.length}</span></a></li>`).join("")}
+  </ul></div>`).join("");
+
+const q = document.getElementById("q");
+q.addEventListener("input", () => {
+  const term = q.value.trim().toLowerCase();
+  let shown = 0;
+  for (const t of all) {
+    const el = document.getElementById(t.n);
+    const hit = !term || el.dataset.search.includes(term);
+    el.hidden = !hit;
+    document.querySelector(`li[data-table="${t.n}"]`).hidden = !hit;
+    if (hit) shown++;
+  }
+  for (const dm of DOMAINS) {
+    const any = dm.tables.some((t) => !document.getElementById(t.n).hidden);
+    document.getElementById(`domain-${dm.key}`).hidden = !any;
+    document.querySelector(`.toc-group[data-domain="${dm.key}"]`).hidden = !any;
+  }
+  document.getElementById("toc-empty").hidden = shown > 0;
+});
+
+// 표 이름 링크(#consumer 등)로 열면 그 표로 바로 이동한다.
+if (location.hash && document.getElementById(location.hash.slice(1))) {
+  requestAnimationFrame(() => document.getElementById(location.hash.slice(1)).scrollIntoView());
+}
+</script>
