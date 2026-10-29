@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
@@ -386,7 +387,37 @@ class ShoppingProductApiTests {
 			.andExpect(jsonPath("$.imageUrl").isEmpty());
 	}
 
+	@Test
+	@DisplayName("없는 상품이면 404 PRODUCT_NOT_FOUND다")
+	void detailNotFound() throws Exception {
+		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS + "/" + UUID.randomUUID()))).andReturn();
+
+		assertProductNotFound(result);
+	}
+
+	@Test
+	@DisplayName("hidden 상품이면 404 PRODUCT_NOT_FOUND이고 상품 정보를 주지 않는다")
+	void detailHiddenIsNotFound() throws Exception {
+		int categoryId = insertCategory();
+		String name = "내린 상품-" + UUID.randomUUID();
+		UUID hidden = product(categoryId).name(name).status("hidden").insert();
+
+		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS + "/" + hidden))).andReturn();
+
+		assertProductNotFound(result);
+		assertThat(body(result)).doesNotContain(name).doesNotContain(hidden.toString());
+	}
+
 	// ===== 도우미 =====
+
+	private static void assertProductNotFound(MvcResult result) throws Exception {
+		assertThat(result.getResponse().getStatus()).isEqualTo(404);
+		String body = body(result);
+		assertThat((String) JsonPath.read(body, "$.error.code")).isEqualTo("PRODUCT_NOT_FOUND");
+		assertThat((String) JsonPath.read(body, "$.error.message")).isNotBlank();
+		assertThat((String) JsonPath.read(body, "$.error.requestId")).startsWith("req_");
+		assertThat((Map<?, ?>) JsonPath.read(body, "$.error.details")).isEmpty();
+	}
 
 	private static void assertInvalidFields(MvcResult result, String... fields) throws Exception {
 		assertThat(result.getResponse().getStatus()).isEqualTo(400);

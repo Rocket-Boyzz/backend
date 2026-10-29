@@ -65,11 +65,14 @@ class ShoppingProductQuery {
 						rs.getObject("listedAt", OffsetDateTime.class).toInstant()));
 	}
 
-	Optional<ShoppingProductDetail> findDetail(UUID productId) {
+	/**
+	 * 진열 중인 상품 하나. 없거나 진열 중이 아니면 빈 값.
+	 */
+	Optional<ShoppingProductDetail> findListedDetail(UUID productId) {
 		String sql = """
 				select id, "productType", "categoryId", name, price, "unitLabel", description
 				from product
-				where id = :id""";
+				where id = :id and status = 'listed'""";
 		return this.jdbc
 			.query(sql, new MapSqlParameterSource("id", productId),
 					(rs, rowNum) -> new ShoppingProductDetail(rs.getObject("id", UUID.class),

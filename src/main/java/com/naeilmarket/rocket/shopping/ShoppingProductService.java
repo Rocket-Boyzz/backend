@@ -83,9 +83,14 @@ public class ShoppingProductService {
 				page.get(page.size() - 1).cursor().encode());
 	}
 
+	/**
+	 * 진열 중인 상품 상세.
+	 * @throws BusinessException 없거나 진열 중이 아니면 404 {@code PRODUCT_NOT_FOUND}
+	 */
 	@Transactional(readOnly = true)
 	public ShoppingProductDetail detail(UUID productId) {
-		return this.query.findDetail(productId).orElseThrow();
+		return this.query.findListedDetail(productId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.PRODUCT_NOT_FOUND));
 	}
 
 	/** int 범위의 10진 정수가 아니면 {@code null}. */

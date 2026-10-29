@@ -39,7 +39,10 @@ public enum ErrorCode {
 	// 로그인·토큰 갱신 (API 명세서 §4). 로그인 실패는 아이디와 비밀번호 중 어느 쪽이 틀렸는지 알려 주지 않는다.
 	INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 올바르지 않습니다."),
 	ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다."),
-	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다.");
+	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다."),
+
+	// 장보기 상품 (API 명세서 §8). 없는 상품과 진열되지 않은(hidden) 상품을 구분하지 않는다.
+	PRODUCT_NOT_FOUND(HttpStatus.NOT_FOUND, "상품을 찾을 수 없습니다.");
 
 	private final HttpStatus status;
 
