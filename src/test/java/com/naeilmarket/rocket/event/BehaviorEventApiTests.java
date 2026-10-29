@@ -48,8 +48,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * ROC-115 행동 이벤트 수집 API(API 명세서 §9, ADR-015·ADR-028)를 PostgreSQL 17(Testcontainers)까지 거쳐 확인한다.
  * 호출자·소비자 상태·서버 값 채우기·필수값 검사·상품 참조 확인·virtual_purchase 거절과 묶음 전체 거부를 본다.
- * TC 시나리오는 features/event.feature의 TC-EVT-001 "클라이언트가 보낸 연령대·성별은 무시하고 프로필 값을 저장한다"만 있고
- * (연결 코드 bdd/EventSteps), 나머지 동작은 시나리오가 없어 이 테스트로 확인한다.
+ * <p>
+ * TC 시나리오로 확인하는 동작(연결 코드 bdd/EventSteps)은 다음과 같다.
+ * <ul>
+ * <li>TC-EVT-001 "클라이언트가 보낸 연령대·성별은 무시하고 프로필 값을 저장한다"(features/event.feature)</li>
+ * <li>TC-EVT-003 같은 이벤트 id 재전송·묶음 안 같은 id·재전송이 처음 값을 바꾸지 않음(features/event.feature)</li>
+ * <li>TC-REG-007 "승인 전 상품에 대한 행동 이벤트는 저장하지 않는다"(features/product-register.feature)</li>
+ * </ul>
+ * 이 테스트는 시나리오가 없는 동작을 덮는다. 위 시나리오와 겹치는 사례(클라이언트 값 무시, 재전송 duplicates, 없는 상품)도
+ * 응답 형식·저장 컬럼까지 보려고 남겨 둔다.
  * 소비자·카테고리·상품·가상 주문은 테스트마다 새로 넣고, 이벤트 id도 매번 새로 만들어 다른 테스트 데이터와 섞이지 않게 한다.
  */
 @SpringBootTest
@@ -313,6 +320,8 @@ class BehaviorEventApiTests {
 				invalid("occurredAt 연도 10000", VIEW, (e) -> e.put("occurredAt", "+10000-01-01T00:00:00Z")),
 				invalid("occurredAt 연도 0000", VIEW, (e) -> e.put("occurredAt", "0000-12-31T23:59:59Z")),
 				invalid("occurredAt 음수 연도", VIEW, (e) -> e.put("occurredAt", "-0001-01-01T00:00:00Z")),
+				invalid("occurredAt UTC로 10000년", VIEW, (e) -> e.put("occurredAt", "9999-12-31T23:00:00-05:00")),
+				invalid("occurredAt UTC로 0000년", VIEW, (e) -> e.put("occurredAt", "0001-01-01T08:00:00+09:00")),
 				// quantity·virtualOrderId는 어떤 이벤트에도 받지 않는다(ADR-028)
 				invalid("product_view에 quantity", VIEW, (e) -> e.put("quantity", 1)),
 				invalid("product_view에 virtualOrderId", VIEW,
