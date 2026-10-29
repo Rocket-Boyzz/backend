@@ -2,9 +2,17 @@ package com.naeilmarket.rocket.event;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.common.error.BusinessException;
@@ -22,6 +30,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,6 +52,9 @@ class JdbcBehaviorEventRecorderTests {
 
 	@Autowired
 	private JdbcTemplate jdbc;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
 
 	private UUID consumerId;
 
@@ -261,6 +274,177 @@ class JdbcBehaviorEventRecorderTests {
 			.isInstanceOfSatisfying(BusinessException.class,
 					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_EVENT));
 		assertThat(countRows(view.id())).isZero();
+	}
+
+	@Test
+	@DisplayName("같은 id가 커밋 전 다른 트랜잭션에 있으면 기다렸다가, 커밋되면 duplicates로 분류한다")
+	void waitsForConcurrentInsertAndReportsDuplicate() throws Exception {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+
+		BehaviorEventRecordResult second = raceAgainstOpenTransaction(view, view, true);
+
+		assertThat(second.saved()).isEmpty();
+		assertThat(second.duplicates()).containsExactly(view.id());
+		assertThat(countRows(view.id())).isOne();
+	}
+
+	@Test
+	@DisplayName("같은 id가 커밋 전 다른 트랜잭션에 있다가 롤백되면 기다린 쪽이 저장한다")
+	void savesWhenConcurrentInsertRollsBack() throws Exception {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+
+		BehaviorEventRecordResult second = raceAgainstOpenTransaction(view, view, false);
+
+		assertThat(second.saved()).containsExactly(view.id());
+		assertThat(countRows(view.id())).isOne();
+	}
+
+	@Test
+	@DisplayName("동시에 들어온 같은 id가 내용이 다르면 나중 쪽을 EVENT_ID_CONFLICT로 거부한다")
+	void rejectsConcurrentInsertWithDifferentContent() {
+		NewBehaviorEvent first = event(BehaviorEventType.PRODUCT_VIEW).build();
+		EventBuilder changed = event(BehaviorEventType.PRODUCT_VIEW).withId(first.id());
+		changed.presentedPrice = 9900;
+
+		assertThatThrownBy(() -> raceAgainstOpenTransaction(first, changed.build(), true))
+			.isInstanceOfSatisfying(ExecutionException.class,
+					(ex) -> assertThat(ex.getCause()).isInstanceOfSatisfying(BusinessException.class,
+							(cause) -> assertThat(cause.getErrorCode()).isEqualTo(ErrorCode.EVENT_ID_CONFLICT)));
+		assertThat(row(first.id())).containsEntry("presentedPrice", 15900);
+	}
+
+	@Test
+	@DisplayName("여러 요청이 같은 이벤트를 동시에 보내도 한 번만 저장되고 나머지는 duplicates다")
+	void savesOnceUnderConcurrentResends() throws Exception {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+		int requests = 8;
+		ExecutorService executor = Executors.newFixedThreadPool(requests);
+		try {
+			CountDownLatch start = new CountDownLatch(1);
+			List<Future<BehaviorEventRecordResult>> futures = new ArrayList<>();
+			for (int i = 0; i < requests; i++) {
+				futures.add(executor.submit(() -> {
+					start.await();
+					return this.recorder.record(List.of(view));
+				}));
+			}
+			start.countDown();
+
+			int saved = 0;
+			int duplicates = 0;
+			for (Future<BehaviorEventRecordResult> future : futures) {
+				BehaviorEventRecordResult result = future.get(30, TimeUnit.SECONDS);
+				saved += result.saved().size();
+				duplicates += result.duplicates().size();
+			}
+			assertThat(saved).isOne();
+			assertThat(duplicates).isEqualTo(requests - 1);
+			assertThat(countRows(view.id())).isOne();
+		}
+		finally {
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
+	@DisplayName("같은 id들을 서로 다른 순서로 담은 묶음이 동시에 들어와도 교착 없이 id마다 한 번만 저장한다")
+	void savesOnceWithoutDeadlockForReversedBatches() throws Exception {
+		// 교착은 두 묶음이 겹쳐 실행될 때만 생기므로 여러 번 겨룬다.
+		for (int round = 0; round < 5; round++) {
+			raceReversedBatches();
+		}
+	}
+
+	private void raceReversedBatches() throws Exception {
+		List<NewBehaviorEvent> events = new ArrayList<>();
+		for (int i = 0; i < 50; i++) {
+			events.add(event(BehaviorEventType.IMPRESSION).build());
+		}
+		List<NewBehaviorEvent> reversed = new ArrayList<>(events);
+		Collections.reverse(reversed);
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			CountDownLatch start = new CountDownLatch(1);
+			Future<BehaviorEventRecordResult> forward = executor.submit(() -> {
+				start.await();
+				return this.recorder.record(events);
+			});
+			Future<BehaviorEventRecordResult> backward = executor.submit(() -> {
+				start.await();
+				return this.recorder.record(reversed);
+			});
+			start.countDown();
+
+			BehaviorEventRecordResult a = forward.get(30, TimeUnit.SECONDS);
+			BehaviorEventRecordResult b = backward.get(30, TimeUnit.SECONDS);
+			assertThat(a.saved().size() + b.saved().size()).isEqualTo(events.size());
+			assertThat(a.duplicates().size() + b.duplicates().size()).isEqualTo(events.size());
+			for (NewBehaviorEvent event : events) {
+				assertThat(countRows(event.id())).isOne();
+			}
+		}
+		finally {
+			executor.shutdownNow();
+		}
+	}
+
+	/**
+	 * 첫 이벤트를 넣은 트랜잭션을 열어 둔 채 다른 스레드에서 두 번째 이벤트를 보낸다. 두 번째 요청이 행 잠금을 기다리는 것을
+	 * 확인한 뒤 첫 트랜잭션을 커밋하거나 롤백하고, 두 번째 요청의 결과를 돌려준다.
+	 */
+	private BehaviorEventRecordResult raceAgainstOpenTransaction(NewBehaviorEvent first, NewBehaviorEvent second,
+			boolean commitFirst) throws Exception {
+		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		CountDownLatch inserted = new CountDownLatch(1);
+		CountDownLatch finish = new CountDownLatch(1);
+		try {
+			Future<?> holder = executor.submit(() -> transaction.executeWithoutResult((status) -> {
+				this.recorder.record(List.of(first));
+				inserted.countDown();
+				await(finish);
+				if (!commitFirst) {
+					status.setRollbackOnly();
+				}
+			}));
+			assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue();
+			Future<BehaviorEventRecordResult> waiter = executor.submit(() -> this.recorder.record(List.of(second)));
+			awaitBlockedInsert();
+			finish.countDown();
+			holder.get(10, TimeUnit.SECONDS);
+			return waiter.get(10, TimeUnit.SECONDS);
+		}
+		finally {
+			finish.countDown();
+			executor.shutdownNow();
+		}
+	}
+
+	private void awaitBlockedInsert() throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (System.nanoTime() < deadline) {
+			Integer waiting = this.jdbc.queryForObject("""
+					select count(*) from pg_stat_activity
+					where wait_event_type = 'Lock' and query like 'insert into "behaviorEvent"%'
+					""", Integer.class);
+			if (waiting != null && waiting > 0) {
+				return;
+			}
+			Thread.sleep(20);
+		}
+		throw new AssertionError("second insert did not wait for the open transaction");
+	}
+
+	private static void await(CountDownLatch latch) {
+		try {
+			if (!latch.await(10, TimeUnit.SECONDS)) {
+				throw new AssertionError("timed out waiting for test step");
+			}
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError(ex);
+		}
 	}
 
 	@Test
