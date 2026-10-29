@@ -279,8 +279,8 @@ class VirtualOrderApiTests {
 
 	@ParameterizedTest
 	@EnumSource(value = AccountRole.class, names = { "COMPANY", "OPERATOR" })
-	@DisplayName("기업·운영자 토큰이면 403 FORBIDDEN이고 아무것도 저장하지 않는다")
-	void companyAndOperatorAreForbidden(AccountRole role) throws Exception {
+	@DisplayName("기업·운영자 토큰이면 경로 규칙(ROC-110)이 403 CONSUMER_ONLY로 막고 아무것도 저장하지 않는다")
+	void companyAndOperatorAreConsumerOnly(AccountRole role) throws Exception {
 		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
 		UUID accountId = UUID.randomUUID();
 
@@ -289,7 +289,7 @@ class VirtualOrderApiTests {
 				.content(directOrder(productId, 1)))
 			.andReturn();
 
-		assertError(result, 403, "FORBIDDEN");
+		assertError(result, 403, "CONSUMER_ONLY");
 		assertThat(countOrders(accountId)).isZero();
 	}
 
