@@ -15,6 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -229,6 +230,33 @@ class ProductReviewApiTests {
 		assertThat(submitted.stream().map(Submitted::productReviewId).distinct()).hasSize(1);
 		assertThat(submitted.stream().filter((s) -> !s.replayed())).hasSize(1);
 		assertThat(reviewsOf(draft.id())).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("같은 계정·같은 키로 다른 등록 건 두 곳에 동시에 진열 요청하면 1건만 201이고 나머지는 409 CONFLICT, 심사·기록은 1건이다")
+	void concurrentSameKeyOnTwoDraftsCreatesOneReview() throws Exception {
+		Fixture f = fixture();
+		AuthenticatedAccount account = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
+		// 등록 건 행 잠금이 서로 달라 두 요청이 모두 Idempotency-Key 단계(advisory lock)까지 간다. 경합이 나도록 여러 번 돈다.
+		for (int round = 0; round < 5; round++) {
+			Draft first = draftWithRevision(f, "첫 상품", null);
+			Draft second = draftWithRevision(f, "둘째 상품", null);
+			String key = "submit-" + UUID.randomUUID();
+			List<Draft> targets = List.of(first, second);
+			AtomicInteger next = new AtomicInteger();
+
+			List<Object> results = runConcurrently(2,
+					() -> this.service.submit(account, targets.get(next.getAndIncrement()).id(), () -> key));
+
+			assertThat(results.stream().filter(Submitted.class::isInstance)).hasSize(1);
+			assertThat(results.stream().filter((r) -> !(r instanceof Submitted))).singleElement()
+				.isInstanceOfSatisfying(BusinessException.class,
+						(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
+			assertThat(reviewsOf(first.id()) + reviewsOf(second.id())).isEqualTo(1);
+			assertThat(this.jdbc.queryForObject("""
+					select count(*) from "idempotencyRecord" where "accountId" = ? and "idempotencyKey" = ?
+					""", Integer.class, f.companyId(), key)).isEqualTo(1);
+		}
 	}
 
 	@Test
