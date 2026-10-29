@@ -23,10 +23,13 @@ ROC-113(직접 입력 초안 저장·조회)을 구현하려면 이 부분을 �
 - 등록 건 생성: `entryPath`가 없거나(본문 없음 포함) `analysis`·`direct`가 아니면 400 `INVALID_ENTRY_PATH`. 대소문자를 바꾼 값도 거부한다.
 - 수정본 저장 검증 순서(앞에서 걸린 하나만 응답)
   1. 등록 건 없음 404 `DRAFT_NOT_FOUND` → 다른 기업 403 `FORBIDDEN_COMPANY`
-  2. 필수값 누락 400 `REQUIRED_FIELD_MISSING`: `name`·`categoryId`·`price`·`unitLabel`·`companyDescription`·`mainProductImageId` 중 빠진 것(null·공백 문자열)을 **모두** `details.fields`(`field`, `reason`)로 준다. 본문이 없으면 여섯 항목 모두.
-  3. 테스트 가격 100원 미만 400 `INVALID_TEST_PRICE`
-  4. 키워드 11개 이상 400 `TOO_MANY_KEYWORDS`
-  5. 카테고리·대표 이미지 400 `INVALID_INPUT`. 둘 다 틀리면 두 항목을 함께 `details.fields`에 담는다.
+  2. 필수값 누락 400 `REQUIRED_FIELD_MISSING`: `name`·`categoryId`·`price`·`unitLabel`·`companyDescription`·`mainProductImageId` 중 빠진 것을 **모두** `details.fields`(`field`, `reason`)로 준다. 문자열 필드는 키 없음·null·공백 문자열, `categoryId`·`price`는 키 없음·null이 누락이다. 본문이 없으면 여섯 항목 모두.
+  3. `price`·`categoryId`가 int 범위의 정수가 아니면 400 `INVALID_INPUT`(둘 다면 두 항목 모두 `details.fields`). 소수(`100.9`, `100.0`), 지수 표기(`1e2`), 문자열(`"100"`, `""`), 불리언·배열·객체, int 범위를 넘는 정수가 여기에 걸린다. 잘라서(100.9 → 100) 저장하지 않는다.
+     - 두 필드는 JSON 값 그대로(`JsonNode`) 받아 서비스에서 검사한다. 숫자 필드로 받으면 Spring Boot 기본 매퍼가 소수를 잘라 정수로 바꾸고(`ACCEPT_FLOAT_AS_INT`), 문자열은 본문 해석 단계에서 소유 확인보다 먼저 `details` 없는 400이 된다. 전역 Jackson 설정은 바꾸지 않았다.
+  4. 테스트 가격 100원 미만 400 `INVALID_TEST_PRICE`
+  5. 키워드 11개 이상 400 `TOO_MANY_KEYWORDS`
+  6. 카테고리·대표 이미지 400 `INVALID_INPUT`. 둘 다 틀리면 두 항목을 함께 `details.fields`에 담는다.
+- 예외: 본문 자체를 해석할 수 없는 요청(깨진 JSON, 위 두 필드 밖의 필드에 Jackson이 변환하지 못하는 타입. 예: `keywords`에 객체)은 지금처럼 컨트롤러에 닿기 전 400 `INVALID_INPUT`(`details` 없음)으로 응답한다. 등록 건을 읽기 전이라 소유 확인보다 먼저지만, 등록 건 데이터를 읽지도 응답하지도 않아 다른 기업 데이터가 새지 않는다. 대신 프론트는 어느 입력란이 틀렸는지 표시할 수 없다.
 - 명세 오류 표에 없는 입력 오류는 새 코드 없이 400 `INVALID_INPUT` + `details.fields`로 응답한다.
   - `categoryId`: 없는 카테고리 "없는 카테고리입니다.", 세부 카테고리(depth 3)가 아니면 "세부 카테고리를 선택해 주세요."
   - `mainProductImageId`: 형식이 틀린 ID, 없는 이미지, 다른 기업 이미지, 운영 제작 이미지(`companyId` NULL)를 모두 같은 "없는 이미지입니다."로 응답한다. 다른 기업 이미지가 있는지 응답으로 드러내지 않는다. 형식 오류도 같은 안내를 하려고 이 필드만 문자열로 받는다.
@@ -49,6 +52,7 @@ ROC-113(직접 입력 초안 저장·조회)을 구현하려면 이 부분을 �
   - `status`: `draft`·`pending`·`approved`·`rejected` 중 하나. 생략하면 전체.
   - 빈 문자열(`?status=`, `?cursor=`, `?size=`)은 생략과 같게 본다.
   - 해석할 수 없는 `cursor`, 범위 밖·정수가 아닌 `size`, 허용되지 않은 `status`는 400 `INVALID_INPUT`. 틀린 항목을 모두 `details.fields`에 담는다.
+  - 커서의 시각이 연도 1~9999 밖이거나 마이크로초보다 정밀하면(서버가 만들 수 없는 값) 해석할 수 없는 커서와 같이 400 `INVALID_INPUT`(`cursor`)이다. 조작한 커서가 PostgreSQL 범위 오류(500)로 가지 않게 한다.
 - 상세: 수정본이 없으면 `latestRevision: null`. `reviews`는 이 등록 건의 `productReview`를 `submittedAt` 내림차순(같으면 id 내림차순)으로, 없으면 `[]`. 반려 사유(`reason`)는 그대로 준다(08). 응답 모양은 명세 예시와 같은 8개 필드다.
 - 시각은 모두 ISO 8601 UTC(`...Z`)로 응답한다.
 - 엔티티: 연관(`@ManyToOne`) 대신 외래 키 값(`companyId`, `productDraftId`, `categoryId`, `mainProductImageId` 등)을 필드로 둔다. 소유 확인에 `companyId` 값만 필요하고, 지연 로딩 없이 읽기 위해서다. `text[]`는 `@JdbcTypeCode(SqlTypes.ARRAY) List<String>`, `jsonb`는 `@JdbcTypeCode(SqlTypes.JSON)`으로 매핑해 `ddl-auto=validate`를 통과한다. `Category`·`ProductImage`·`ProductCheck`는 이번에는 읽기 전용(`@Immutable`)이다.
@@ -73,5 +77,6 @@ ROC-113(직접 입력 초안 저장·조회)을 구현하려면 이 부분을 �
 - 운영 제작 이미지(`imageType` internal, `companyId` NULL)를 기업 수정본의 대표 이미지로 쓸 수 있는지. 지금은 쓸 수 없게(없는 이미지로) 처리했다.
 - 심사 대기(pending) 중 수정본 저장 정책(`REVIEW_PENDING`)은 API 명세에서 "확인 필요"다. ROC-132에서 정한다. 그 전까지는 pending·approved 등록 건에도 저장된다(스키마 설명의 "승인된 등록 건에는 수정본을 더 저장하지 않는다"도 ROC-132에서 막는다).
 - 닫힌 카테고리(`isOpen` false)의 세부 카테고리를 수정본에 쓸 수 있는지. 지금은 막지 않는다.
+- 목록이 `updatedAt` 정렬이라, 페이지를 넘기는 동안 어떤 등록 건에 수정본이 저장되면 그 건이 맨 위로 올라가 이번 탐색에서 빠질 수 있다(이미 본 건이 다시 나오지는 않는다). 탐색 중 변경을 어떻게 다룰지(생성 시각 정렬, 스냅숏 등) ROC-14에서 다시 검토한다.
 - 키워드 중복 제거·길이 상한, 문자열 필드 길이 상한은 문서에 없다.
 - 오류 코드 이름과 메시지는 제안이다. ROC-14에서 확정한다.
