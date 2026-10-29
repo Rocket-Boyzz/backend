@@ -120,8 +120,8 @@ public class ProductReviewService {
 	}
 
 	/**
-	 * 자사 등록 건의 최신 수정본에 문구 검사 행이 없으면 검사해 남긴다. 없는 등록 건·다른 기업의 등록 건이면 아무것도 하지 않는다(그 오류는
-	 * 이어지는 진열 요청 단계가 404·403으로 응답한다).
+	 * 자사 등록 건의 최신 수정본에 문구 검사 행이 없으면 검사해 남긴다. 없는 등록 건·다른 기업의 등록 건·진열된 등록 건이면 아무것도 하지
+	 * 않는다(그 오류는 이어지는 진열 요청 단계가 404·403·409로 응답한다).
 	 */
 	private void checkLatestRevisionIfUnchecked(AuthenticatedAccount account, UUID productDraftId) {
 		// 같은 등록 건의 진열 요청과 줄을 세워 검사 행이 겹쳐 생기지 않게 한다.
@@ -129,6 +129,10 @@ public class ProductReviewService {
 		// 소유 판정은 다음 단계의 Ownership.requireOwnedBy와 같은 규칙(isOwnedBy)이다. 여기서는 오류를 내지 않고 건너뛴다.
 		if (draft == null || !Ownership.isOwnedBy(account, draft.getCompanyId())
 				|| draft.getLatestProductRevisionId() == null) {
+			return;
+		}
+		// 진열된 등록 건은 다음 단계가 409 PRODUCT_LISTED로 막으므로 검사 행을 남기지 않는다(진열 중 재심사 없음, BR-018).
+		if (draft.isListed()) {
 			return;
 		}
 		UUID revisionId = draft.getLatestProductRevisionId();
