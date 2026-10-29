@@ -511,6 +511,27 @@ class ShoppingProductApiTests {
 		assertProductNotFound(this.mvc.perform(as(get(PRODUCTS + "/" + hidden), AccountRole.OPERATOR)).andReturn());
 	}
 
+	@Test
+	@DisplayName("ROC-111: 기업 토큰으로 목록·상세를 부르면 403 FORBIDDEN이고 상품 정보를 주지 않는다")
+	void companyIsForbidden() throws Exception {
+		int categoryId = insertCategory();
+		String name = "기업에게 안 보이는 상품-" + UUID.randomUUID();
+		UUID productId = product(categoryId).name(name).insert();
+
+		MvcResult list = this.mvc
+			.perform(as(get(PRODUCTS).param("categoryId", String.valueOf(categoryId)), AccountRole.COMPANY))
+			.andReturn();
+		MvcResult detail = this.mvc.perform(as(get(PRODUCTS + "/" + productId), AccountRole.COMPANY)).andReturn();
+
+		for (MvcResult result : List.of(list, detail)) {
+			assertThat(result.getResponse().getStatus()).isEqualTo(403);
+			String body = body(result);
+			assertThat((String) JsonPath.read(body, "$.error.code")).isEqualTo("FORBIDDEN");
+			assertThat((String) JsonPath.read(body, "$.error.requestId")).startsWith("req_");
+			assertThat(body).doesNotContain("\"items\"").doesNotContain(productId.toString()).doesNotContain(name);
+		}
+	}
+
 	// ===== 응답 필드: 기업 정보 없음 =====
 
 	@Test
