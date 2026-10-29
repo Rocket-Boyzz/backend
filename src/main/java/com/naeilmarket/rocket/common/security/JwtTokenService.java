@@ -28,6 +28,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtTypeValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
@@ -177,7 +178,10 @@ public class JwtTokenService {
 		JwtTimestampValidator timestamps = new JwtTimestampValidator(Duration.ZERO);
 		timestamps.setAllowEmptyExpiryClaim(false);
 		timestamps.setClock(this.clock);
-		decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(timestamps, typeValidator(type), claimsValidator));
+		// setJwtValidator는 기본 검증기(JwtValidators.createDefault)를 대신하므로, 기본에 들어 있던
+		// JOSE 헤더 typ 검증(JwtTypeValidator.jwt())을 직접 넣는다. 용도 구분은 헤더가 아니라 typ 클레임으로 한다.
+		decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtTypeValidator.jwt(), timestamps,
+				typeValidator(type), claimsValidator));
 		return decoder;
 	}
 

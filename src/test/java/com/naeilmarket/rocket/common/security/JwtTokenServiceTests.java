@@ -1,10 +1,20 @@
 package com.naeilmarket.rocket.common.security;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Date;
 import java.util.UUID;
+
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,8 +30,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class JwtTokenServiceTests {
 
-	private static final JwtProperties PROPERTIES = new JwtProperties("0123456789abcdef0123456789abcdef",
-			Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(10));
+	private static final String SECRET = "0123456789abcdef0123456789abcdef";
+
+	private static final JwtProperties PROPERTIES = new JwtProperties(SECRET, Duration.ofMinutes(30),
+			Duration.ofDays(14), Duration.ofMinutes(10));
 
 	private final JwtTokenService service = new JwtTokenService(PROPERTIES);
 
@@ -114,6 +126,58 @@ class JwtTokenServiceTests {
 			.decode(other.issueAccessToken(this.accountId, AccountRole.COMPANY))).isInstanceOf(JwtException.class);
 		assertThat(this.service.verifyRefreshToken(other.issueRefreshToken(this.accountId, AccountRole.COMPANY)))
 			.isEmpty();
+	}
+
+	@Test
+	@DisplayName("발급한 토큰의 JOSE 헤더 typ은 JWT이고, 헤더 typ이 JWT인 토큰은 통과한다")
+	void headerTypeJwtIsAccepted() throws Exception {
+		Jwt jwt = this.service.accessTokenDecoder()
+			.decode(this.service.issueAccessToken(this.accountId, AccountRole.COMPANY));
+		assertThat(jwt.getHeaders()).containsEntry("typ", "JWT");
+
+		assertThat(this.service.accessTokenDecoder().decode(signHs256(validAccessClaims().build(), JOSEObjectType.JWT)))
+			.isNotNull();
+	}
+
+	@Test
+	@DisplayName("JOSE 헤더 typ이 at+jwt인 토큰은 거부한다")
+	void rejectsAtJwtHeaderType() throws Exception {
+		String token = signHs256(validAccessClaims().build(), new JOSEObjectType("at+jwt"));
+
+		assertThatThrownBy(() -> this.service.accessTokenDecoder().decode(token)).isInstanceOf(JwtException.class);
+	}
+
+	// JwtTypeValidator.jwt()는 헤더 typ이 없는 토큰을 허용한다(Spring Security 7.1 기본 동작, RFC 7515에서 typ은 선택).
+	// 서명·exp·typ 클레임 검증은 그대로 거치므로 받아들인다.
+	@Test
+	@DisplayName("JOSE 헤더 typ이 없는 토큰은 Spring 기본 동작대로 통과한다")
+	void acceptsMissingHeaderType() throws Exception {
+		String token = signHs256(validAccessClaims().build(), null);
+
+		assertThat(this.service.accessTokenDecoder().decode(token).getHeaders()).doesNotContainKey("typ");
+	}
+
+	/**
+	 * 서버 키(HS256)로 직접 서명한다. 발급 코드를 거치지 않는 토큰을 만들 때 쓴다.
+	 * @param type JOSE 헤더 typ. {@code null}이면 넣지 않는다
+	 */
+	private static String signHs256(JWTClaimsSet claims, JOSEObjectType type) throws JOSEException {
+		JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.HS256).type(type).build();
+		SignedJWT jwt = new SignedJWT(header, claims);
+		jwt.sign(new MACSigner(SECRET.getBytes(StandardCharsets.UTF_8)));
+		return jwt.serialize();
+	}
+
+	/**
+	 * 정상 accessToken과 같은 클레임. 테스트마다 하나씩 빼거나 바꾼다.
+	 */
+	private JWTClaimsSet.Builder validAccessClaims() {
+		Instant now = Instant.now();
+		return new JWTClaimsSet.Builder().subject(this.accountId.toString())
+			.claim("role", "company")
+			.claim("typ", "access")
+			.issueTime(Date.from(now))
+			.expirationTime(Date.from(now.plus(Duration.ofMinutes(5))));
 	}
 
 }
