@@ -42,6 +42,7 @@ public enum ErrorCode {
 	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다."),
 
 	// 가상 주문 (API 명세서 §8)
+	PRODUCT_NOT_LISTED(HttpStatus.BAD_REQUEST, "진열 중이 아닌 상품입니다."),
 	INVALID_QUANTITY(HttpStatus.BAD_REQUEST, "수량은 1개부터 99개까지 주문할 수 있습니다.");
 
 	private final HttpStatus status;

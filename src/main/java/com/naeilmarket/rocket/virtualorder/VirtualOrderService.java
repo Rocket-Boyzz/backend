@@ -52,7 +52,8 @@ public class VirtualOrderService {
 	 * @param account 토큰의 계정. 주문자는 항상 이 계정이다
 	 * @param request 요청 본문
 	 * @throws BusinessException 소비자가 아니면 {@code FORBIDDEN}, 소비자 계정이 없으면 {@code UNAUTHORIZED},
-	 * 탈퇴한 소비자면 {@code ACCOUNT_WITHDRAWN}, 본문 형식 오류면 {@code INVALID_INPUT}
+	 * 탈퇴한 소비자면 {@code ACCOUNT_WITHDRAWN}, 본문 형식 오류면 {@code INVALID_INPUT}, 수량이 1~99 밖이면
+	 * {@code INVALID_QUANTITY}, 없거나 진열 중이 아닌 상품이 있으면 {@code PRODUCT_NOT_LISTED}
 	 */
 	@Transactional
 	public VirtualOrderResponse place(AuthenticatedAccount account, VirtualOrderRequest request) {
@@ -68,6 +69,10 @@ public class VirtualOrderService {
 		int totalAmount = 0;
 		for (OrderLine line : lines) {
 			ListedProduct product = products.get(line.productId());
+			// 없는 상품과 내린 상품을 구분하지 않는다. 하나라도 있으면 주문 전체를 거부한다.
+			if (product == null) {
+				throw new BusinessException(ErrorCode.PRODUCT_NOT_LISTED);
+			}
 			items.add(new VirtualOrderResponse.Item(product.id(), product.name(), product.price(), line.quantity()));
 			totalAmount = Math.addExact(totalAmount, Math.multiplyExact(product.price(), line.quantity()));
 		}

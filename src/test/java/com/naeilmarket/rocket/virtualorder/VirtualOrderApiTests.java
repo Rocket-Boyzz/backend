@@ -317,6 +317,53 @@ class VirtualOrderApiTests {
 		assertThat(countOrders(consumerId)).isZero();
 	}
 
+	// ===== 상품 상태: PRODUCT_NOT_LISTED =====
+
+	@Test
+	@DisplayName("없는 상품이 하나라도 있으면 400 PRODUCT_NOT_LISTED이고 아무것도 저장하지 않는다")
+	void rejectsUnknownProduct() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID listed = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		MvcResult result = order(consumerId, """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}]}"""
+			.formatted(listed, UUID.randomUUID()))
+			.andReturn();
+
+		assertError(result, 400, "PRODUCT_NOT_LISTED");
+		assertThat(countOrders(consumerId)).isZero();
+	}
+
+	@Test
+	@DisplayName("내린(hidden) 상품이 하나라도 있으면 400 PRODUCT_NOT_LISTED이고 아무것도 저장하지 않는다")
+	void rejectsHiddenProduct() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		int categoryId = insertCategory();
+		UUID listed = insertProduct(categoryId, "보리차", 1_200, "listed");
+		UUID hidden = insertProduct(categoryId, "옥수수차", 1_500, "hidden");
+
+		MvcResult result = order(consumerId, """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}]}"""
+			.formatted(listed, hidden))
+			.andReturn();
+
+		assertError(result, 400, "PRODUCT_NOT_LISTED");
+		assertThat(countOrders(consumerId)).isZero();
+	}
+
+	@Test
+	@DisplayName("productId를 대문자로 보내도 같은 상품으로 찾는다")
+	void acceptsUpperCaseProductId() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		order(consumerId, """
+				{"purchasePath":"direct","items":[{"productId":"%s","quantity":1}]}"""
+			.formatted(productId.toString().toUpperCase()))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.items[0].productId").value(productId.toString()));
+	}
+
 	// ===== 입력 검증: INVALID_INPUT =====
 
 	/**
