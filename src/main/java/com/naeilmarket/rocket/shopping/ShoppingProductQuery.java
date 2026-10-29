@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -62,6 +63,20 @@ class ShoppingProductQuery {
 								rs.getInt("categoryId"), rs.getString("name"), rs.getInt("price"),
 								rs.getString("unitLabel"), null),
 						rs.getObject("listedAt", OffsetDateTime.class).toInstant()));
+	}
+
+	Optional<ShoppingProductDetail> findDetail(UUID productId) {
+		String sql = """
+				select id, "productType", "categoryId", name, price, "unitLabel", description
+				from product
+				where id = :id""";
+		return this.jdbc
+			.query(sql, new MapSqlParameterSource("id", productId),
+					(rs, rowNum) -> new ShoppingProductDetail(rs.getObject("id", UUID.class),
+							rs.getString("productType"), rs.getInt("categoryId"), rs.getString("name"),
+							rs.getInt("price"), rs.getString("unitLabel"), rs.getString("description"), null))
+			.stream()
+			.findFirst();
 	}
 
 	private static String escapeLike(String value) {

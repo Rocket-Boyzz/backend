@@ -3,6 +3,7 @@ package com.naeilmarket.rocket.shopping;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,6 +81,11 @@ public class ShoppingProductService {
 		List<ListedRow> page = rows.subList(0, pageSize);
 		return new ShoppingProductPage(page.stream().map(ListedRow::item).toList(),
 				page.get(page.size() - 1).cursor().encode());
+	}
+
+	@Transactional(readOnly = true)
+	public ShoppingProductDetail detail(UUID productId) {
+		return this.query.findDetail(productId).orElseThrow();
 	}
 
 	/** int 범위의 10진 정수가 아니면 {@code null}. */

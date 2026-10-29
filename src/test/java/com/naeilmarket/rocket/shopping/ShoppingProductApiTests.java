@@ -365,6 +365,27 @@ class ShoppingProductApiTests {
 			.andExpect(jsonPath("$.items.length()").value(lessThanOrEqualTo(20)));
 	}
 
+	// ===== 상세 =====
+
+	@Test
+	@DisplayName("상세는 목록 항목 필드에 description을 더해 돌려준다")
+	void detailReturnsListFieldsWithDescription() throws Exception {
+		int categoryId = insertCategory();
+		UUID productId = product(categoryId).name("유기농 사과").insert();
+
+		this.mvc.perform(asConsumer(get(PRODUCTS + "/" + productId)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.length()").value(8))
+			.andExpect(jsonPath("$.id").value(productId.toString()))
+			.andExpect(jsonPath("$.productType").value("existing"))
+			.andExpect(jsonPath("$.categoryId").value(categoryId))
+			.andExpect(jsonPath("$.name").value("유기농 사과"))
+			.andExpect(jsonPath("$.price").value(3_500))
+			.andExpect(jsonPath("$.unitLabel").value("500g"))
+			.andExpect(jsonPath("$.description").value("상품 설명"))
+			.andExpect(jsonPath("$.imageUrl").isEmpty());
+	}
+
 	// ===== 도우미 =====
 
 	private static void assertInvalidFields(MvcResult result, String... fields) throws Exception {
