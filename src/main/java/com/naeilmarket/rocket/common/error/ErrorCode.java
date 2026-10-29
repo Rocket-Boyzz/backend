@@ -67,7 +67,11 @@ public enum ErrorCode {
 	UNSUPPORTED_IMAGE_TYPE(HttpStatus.BAD_REQUEST, "JPG·PNG·WebP 형식의 이미지만 올릴 수 있습니다."),
 	IMAGE_TOO_LARGE(HttpStatus.BAD_REQUEST, "이미지 파일이 최대 크기를 넘었습니다."),
 	// 공통 502 코드가 없어 fromStatus(502)도 이 코드를 돌려준다. 502를 직접 내는 Spring MVC 예외는 지금 없다.
-	UPLOAD_FAILED(HttpStatus.BAD_GATEWAY, "이미지를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+	UPLOAD_FAILED(HttpStatus.BAD_GATEWAY, "이미지를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+
+	// 행동 이벤트 (API 명세서 §9). details.eventIds에 문제가 된 이벤트 id 목록(문자열 배열)을 담는다.
+	INVALID_EVENT(HttpStatus.BAD_REQUEST, "행동 이벤트에 빠진 필수 값이나 허용되지 않은 값이 있습니다."),
+	EVENT_ID_CONFLICT(HttpStatus.CONFLICT, "같은 이벤트 id로 내용이 다른 이벤트가 이미 저장되어 있습니다.");
 
 	private final HttpStatus status;
 
