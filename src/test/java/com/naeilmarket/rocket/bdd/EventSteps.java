@@ -71,9 +71,6 @@ public class EventSteps {
 	/** 문장에서 이름(E1 등)으로 가리킨 이벤트의 처음 보낸 값. */
 	private final Map<String, Map<String, Object>> namedEvents = new HashMap<>();
 
-	/** D1 상품으로 보낸 이벤트의 productId. 승인 전이라 등록 건 id다. */
-	private UUID d1EventProductId;
-
 	public EventSteps(ProductRegisterSteps productRegister) {
 		this.productRegister = productRegister;
 	}
@@ -155,20 +152,29 @@ public class EventSteps {
 		this.consumerId = this.jdbc.queryForObject("""
 				insert into consumer (nickname, "ageGroup", gender) values (?, '20대', '여') returning id
 				""", UUID.class, "소비자-" + UUID.randomUUID().toString().substring(0, 8));
-		this.d1EventProductId = this.productRegister.d1DraftId();
 		Map<String, Object> event = new LinkedHashMap<>();
 		event.put("id", UUID.randomUUID().toString());
 		event.put("eventType", "product_view");
-		event.put("productId", this.d1EventProductId.toString());
+		event.put("productId", this.productRegister.d1DraftId().toString());
 		event.put("presentedPrice", D1_PRESENTED_PRICE);
 		event.put("occurredAt", OCCURRED_AT);
 		send(List.of(event));
 	}
 
+	/**
+	 * 승인 전 상품에는 product 행이 없어 "없는 상품" 규칙으로 400 {@code INVALID_EVENT}가 되고, 보낸 이벤트 id가
+	 * {@code details.eventIds}에 담긴다(ROC-115). 요청이 인증 실패 등 다른 이유로 거부돼도 0건이 되므로 응답을 함께 확인한다.
+	 * 저장 건수는 보낸 이벤트 id로 센다.
+	 */
 	@Then("D1 상품으로 저장된 이벤트는 {int}건이다")
-	public void savedEventsOfD1(int expected) {
-		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"productId\" = ?",
-				Integer.class, this.d1EventProductId))
+	public void savedEventsOfD1(int expected) throws Exception {
+		MvcResult response = lastResponse();
+		assertThat(response.getResponse().getStatus()).isEqualTo(400);
+		assertThat((String) JsonPath.read(response.getResponse().getContentAsString(), "$.error.code"))
+			.isEqualTo("INVALID_EVENT");
+		assertThat(idsIn(response, "$.error.details.eventIds")).containsExactly(this.lastEventId.toString());
+		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where id = ?", Integer.class,
+				this.lastEventId))
 			.isEqualTo(expected);
 	}
 
