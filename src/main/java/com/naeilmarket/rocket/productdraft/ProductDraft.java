@@ -27,6 +27,12 @@ public class ProductDraft {
 
 	static final String STATUS_DRAFT = "draft";
 
+	static final String STATUS_PENDING = "pending";
+
+	static final String STATUS_APPROVED = "approved";
+
+	static final String STATUS_REJECTED = "rejected";
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
@@ -67,6 +73,28 @@ public class ProductDraft {
 	void revisionSaved(ProductRevision revision) {
 		this.latestProductRevisionId = revision.getId();
 		this.updatedAt = revision.getCreatedAt();
+	}
+
+	/** 진열 요청을 받아 승인 대기로 바꾼다. */
+	void submitted(Instant submittedAt) {
+		this.status = STATUS_PENDING;
+		this.updatedAt = submittedAt;
+	}
+
+	/** 운영자 승인으로 진열 상품이 생겼다. */
+	void approved(UUID productId, Instant approvedAt) {
+		this.status = STATUS_APPROVED;
+		this.productId = productId;
+		this.updatedAt = approvedAt;
+	}
+
+	/**
+	 * 승인돼 진열 상품이 생긴 등록 건인지. 상품을 내려도(product.status hidden) 등록 건은 approved로 남으므로 계속 {@code true}다.
+	 * 진열 중 수정·재심사는 MVP에서 하지 않는다(BR-018, D-14). approved는 DB CHECK로 productId가 있어야 하므로, productId가 있는데
+	 * approved가 아닌 어긋난 데이터(직접 수정 등)도 진열된 것으로 본다.
+	 */
+	boolean isListed() {
+		return STATUS_APPROVED.equals(this.status) || this.productId != null;
 	}
 
 	public UUID getId() {

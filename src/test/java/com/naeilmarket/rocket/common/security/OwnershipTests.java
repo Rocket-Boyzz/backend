@@ -72,6 +72,17 @@ class OwnershipTests {
 	}
 
 	@Test
+	@DisplayName("isOwnedBy는 requireOwnedBy가 통과시키는 경우에만 true다")
+	void isOwnedByMatchesRequireOwnedBy() {
+		assertThat(Ownership.isOwnedBy(company(COMPANY_A), COMPANY_A)).isTrue();
+		assertThat(Ownership.isOwnedBy(company(COMPANY_A), COMPANY_B)).isFalse();
+		assertThat(Ownership.isOwnedBy(company(COMPANY_A), null)).isFalse();
+		assertThat(Ownership.isOwnedBy(new AuthenticatedAccount(COMPANY_A, AccountRole.OPERATOR), COMPANY_A)).isFalse();
+		assertThat(Ownership.isOwnedBy(new AuthenticatedAccount(COMPANY_A, AccountRole.CONSUMER), COMPANY_A)).isFalse();
+		assertThat(Ownership.isOwnedBy(null, COMPANY_A)).isFalse();
+	}
+
+	@Test
 	@DisplayName("소비자 계정이면 소비자 ID를 돌려주고, 다른 역할은 403 FORBIDDEN이다")
 	void requireConsumer() {
 		assertThat(Ownership.requireConsumer(consumer(CONSUMER_A))).isEqualTo(CONSUMER_A);
@@ -91,6 +102,17 @@ class OwnershipTests {
 	void requireOrderOwnerRejectsOtherRoles() {
 		AuthenticatedAccount sameIdCompany = new AuthenticatedAccount(CONSUMER_A, AccountRole.COMPANY);
 		assertCode(() -> Ownership.requireOrderOwner(sameIdCompany, CONSUMER_A), ErrorCode.FORBIDDEN);
+	}
+
+	@Test
+	@DisplayName("운영자 계정이면 운영자 ID를 돌려주고, 다른 역할은 403 FORBIDDEN, 로그인하지 않았으면 401 UNAUTHORIZED다")
+	void requireOperator() {
+		UUID operatorId = UUID.randomUUID();
+		assertThat(Ownership.requireOperator(new AuthenticatedAccount(operatorId, AccountRole.OPERATOR)))
+			.isEqualTo(operatorId);
+		assertCode(() -> Ownership.requireOperator(company(COMPANY_A)), ErrorCode.FORBIDDEN);
+		assertCode(() -> Ownership.requireOperator(consumer(CONSUMER_A)), ErrorCode.FORBIDDEN);
+		assertCode(() -> Ownership.requireOperator(null), ErrorCode.UNAUTHORIZED);
 	}
 
 	private static AuthenticatedAccount company(UUID id) {

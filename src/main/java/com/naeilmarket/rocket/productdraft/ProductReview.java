@@ -1,22 +1,34 @@
 package com.naeilmarket.rocket.productdraft;
 
 import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 /**
  * 운영자 심사("productReview"). 진열 요청 1건과 그 결과. 반려 사유는 기업 화면에 그대로 보여 준다(08).
- * 지금은 등록 건 상세에서 읽기만 한다. 진열 요청·심사(행 생성·상태 변경)는 ROC-114에서 붙인다.
+ * 진열 요청 때 pending으로 만들고, 운영자 승인 때 approved로 바꾼다(ROC-114). 반려는 ROC-130에서 붙인다.
+ * 심사 대기(pending)는 등록 건마다 하나만 허용한다(부분 유일 인덱스 {@code productReviewOnePending}).
  */
 @Entity
 @Table(name = "productReview")
 public class ProductReview {
 
+	/** 심사 대기 / 승인 / 반려. productDraft.status와 같은 값이다. */
+	static final Set<String> STATUSES = Set.of("pending", "approved", "rejected");
+
+	static final String STATUS_PENDING = "pending";
+
+	static final String STATUS_APPROVED = "approved";
+
 	@Id
+	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
 
 	@Column(nullable = false, updatable = false)
@@ -38,6 +50,26 @@ public class ProductReview {
 	private Instant reviewedAt;
 
 	protected ProductReview() {
+	}
+
+	/**
+	 * 진열 요청. 심사 대상은 요청 시점의 최신 수정본이다.
+	 */
+	ProductReview(UUID productDraftId, UUID productRevisionId, Instant submittedAt) {
+		this.productDraftId = productDraftId;
+		this.productRevisionId = productRevisionId;
+		this.submittedAt = submittedAt;
+		this.status = STATUS_PENDING;
+	}
+
+	boolean isPending() {
+		return STATUS_PENDING.equals(this.status);
+	}
+
+	void approve(UUID operatorId, Instant reviewedAt) {
+		this.status = STATUS_APPROVED;
+		this.operatorId = operatorId;
+		this.reviewedAt = reviewedAt;
 	}
 
 	public UUID getId() {

@@ -47,9 +47,17 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
 	testImplementation 'org.testcontainers:testcontainers-postgresql'
+	// .feature 시나리오를 JUnit Platform에서 실행한다(ADR-024). Cucumber 8은 Spring 7·JUnit 6 기준이다.
+	testImplementation platform('io.cucumber:cucumber-bom:8.0.4')
+	testImplementation 'io.cucumber:cucumber-java'
+	testImplementation 'io.cucumber:cucumber-spring'
+	testImplementation 'io.cucumber:cucumber-junit-platform-engine'
+	testImplementation 'org.junit.platform:junit-platform-suite'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.named('test') {
 	useJUnitPlatform()
+	// @todo 시나리오는 아직 구현 전이라 기본 실행에서 뺀다(ADR-024). -Dcucumber.filter.tags로 바꿔 실행할 수 있다.
+	systemProperty 'cucumber.filter.tags', System.getProperty('cucumber.filter.tags', 'not @todo')
 }

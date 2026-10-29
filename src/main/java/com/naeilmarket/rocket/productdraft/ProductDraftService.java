@@ -35,7 +35,10 @@ import com.naeilmarket.rocket.productimage.ProductImageRepository;
  * 확인한다. 없으면 404 {@code DRAFT_NOT_FOUND}, 다른 기업 것이면 403 {@code FORBIDDEN_COMPANY}.</li>
  * <li>목록은 토큰의 기업 ID({@link Ownership#requireCompany})를 조회 조건으로만 쓴다.</li>
  * <li>수정본은 저장할 때마다 새 행이다. 기존 행은 고치지 않는다.</li>
- * <li>문구 검사(ROC-129)와 심사 대기·진열 중 저장 차단(ROC-132)은 아직 없다.</li>
+ * <li>수정본을 저장할 때마다 같은 트랜잭션에서 문구 검사를 하고 결과 행을 남긴다(AIR-004). 금지어가 있어도 저장은 성공한다. 차단은 진열
+ * 요청에서 한다(ADR 2026-10-29-content-check).</li>
+ * <li>승인돼 진열된 등록 건(상품을 내린 것 포함)에는 수정본을 저장하지 않는다. 409 {@code PRODUCT_LISTED}(BR-018, ADR
+ * 2026-10-29-listed-product-edit-lock). 심사 대기(pending) 중 저장은 막지 않는다({@code REVIEW_PENDING}은 확인 필요).</li>
  * </ul>
  */
 @Service
@@ -63,11 +66,14 @@ public class ProductDraftService {
 
 	private final ProductImageRepository images;
 
+	private final ProductCheckService checkService;
+
 	private final JdbcTemplate jdbc;
 
 	public ProductDraftService(ProductDraftRepository drafts, ProductRevisionRepository revisions,
 			ProductCheckRepository checks, ProductReviewRepository reviews, ProductDraftListQuery listQuery,
-			CategoryRepository categories, ProductImageRepository images, JdbcTemplate jdbc) {
+			CategoryRepository categories, ProductImageRepository images, ProductCheckService checkService,
+			JdbcTemplate jdbc) {
 		this.drafts = drafts;
 		this.revisions = revisions;
 		this.checks = checks;
@@ -75,6 +81,7 @@ public class ProductDraftService {
 		this.listQuery = listQuery;
 		this.categories = categories;
 		this.images = images;
+		this.checkService = checkService;
 		this.jdbc = jdbc;
 	}
 
@@ -92,19 +99,25 @@ public class ProductDraftService {
 	}
 
 	/**
-	 * 등록 건에 새 수정본을 저장하고 등록 건의 최신 수정본·updatedAt을 바꾼다.
+	 * 등록 건에 새 수정본을 저장하고 등록 건의 최신 수정본·updatedAt을 바꾼 뒤, 새 수정본의 문구 검사 결과를 같은 트랜잭션에서 남긴다.
 	 *
 	 * <p>
-	 * 검증 순서(앞에서 걸린 하나만 응답): 등록 건 없음(404) → 다른 기업(403) → 필수값 누락(빠진 항목 모두) → 가격·카테고리가
+	 * 검증 순서(앞에서 걸린 하나만 응답): 등록 건 없음(404) → 다른 기업(403) → 진열된 등록 건(409 {@code PRODUCT_LISTED}) →
+	 * 필수값 누락(빠진 항목 모두) → 가격·카테고리가
 	 * 정수가 아님(400 {@code INVALID_INPUT}) → 테스트 가격 → 키워드 개수 → 카테고리·대표 이미지(400 {@code INVALID_INPUT},
 	 * 둘 다 틀리면 둘 다 fields에).
 	 */
 	@Transactional
-	public ProductRevision saveRevision(AuthenticatedAccount account, UUID productDraftId, RevisionInput input) {
+	public SavedRevision saveRevision(AuthenticatedAccount account, UUID productDraftId, RevisionInput input) {
 		// 행 잠금으로 읽어 같은 등록 건의 동시 저장을 줄 세운다. revisionNo가 겹치지 않는다.
 		ProductDraft draft = this.drafts.findByIdForUpdate(productDraftId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.DRAFT_NOT_FOUND));
 		UUID companyId = Ownership.requireOwnedBy(account, draft.getCompanyId());
+		// 진열 중 수정은 하지 않는다(BR-018). 입력 검증보다 먼저라 본문이 틀려도 409다. 등록 건 행 잠금 아래에서 보므로, 승인과
+		// 동시에 들어온 저장은 승인보다 먼저 커밋되거나(승인은 심사 대상 수정본으로 진열) 승인 뒤 approved를 읽고 409가 된다.
+		if (draft.isListed()) {
+			throw new BusinessException(ErrorCode.PRODUCT_LISTED);
+		}
 
 		RevisionContent content = validate(companyId, (input != null) ? input : RevisionInput.EMPTY);
 
@@ -112,7 +125,9 @@ public class ProductDraftService {
 		ProductRevision revision = this.revisions
 			.saveAndFlush(new ProductRevision(draft.getId(), revisionNo, content, databaseNow()));
 		draft.revisionSaved(revision);
-		return revision;
+		// 금지어가 있어도 저장은 성공한다(201). 진열 요청이 최신 수정본의 최신 검사로 막는다.
+		ProductCheck check = this.checkService.checkAndSave(revision);
+		return new SavedRevision(revision, check);
 	}
 
 	/**
@@ -275,8 +290,8 @@ public class ProductDraftService {
 		return keywords.stream().filter(Objects::nonNull).map(String::strip).filter((k) -> !k.isEmpty()).toList();
 	}
 
-	/** 1~MAX_PAGE_SIZE 정수면 그 값, 아니면 0. */
-	private static int parsePageSize(String size) {
+	/** 1~MAX_PAGE_SIZE 정수면 그 값, 아니면 0. 운영자 심사 목록(ProductReviewService)도 같은 규칙을 쓴다. */
+	static int parsePageSize(String size) {
 		try {
 			int value = Integer.parseInt(size);
 			return (value >= 1 && value <= MAX_PAGE_SIZE) ? value : 0;
@@ -326,6 +341,10 @@ public class ProductDraftService {
 
 		static final RevisionInput EMPTY = new RevisionInput(null, null, null, null, null, null, null, null);
 
+	}
+
+	/** 저장한 수정본과 그 수정본의 문구 검사 결과. */
+	public record SavedRevision(ProductRevision revision, ProductCheck check) {
 	}
 
 	public record DraftPage(List<ProductDraftListItem> items, String nextCursor) {
