@@ -1,10 +1,14 @@
 package com.naeilmarket.rocket.shopping;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.shopping.ShoppingProductQuery.ListedRow;
 
 /**
@@ -18,6 +22,8 @@ public class ShoppingProductService {
 
 	static final int DEFAULT_PAGE_SIZE = 20;
 
+	static final int MAX_PAGE_SIZE = 100;
+
 	private final ShoppingProductQuery query;
 
 	ShoppingProductService(ShoppingProductQuery query) {
@@ -25,25 +31,69 @@ public class ShoppingProductService {
 	}
 
 	/**
-	 * @param categoryId 이 카테고리와 정확히 같은 상품만. 비어 있으면 전체
+	 * 진열 중인 상품 목록. 쿼리 파라미터는 문자열 그대로 받아 여기서 검사한다. 빈 문자열은 생략과 같다. 값 형식이 틀리면 틀린 항목을 모두
+	 * {@code details.fields}에 담아 400 {@code INVALID_INPUT}.
+	 * @param categoryId 정수. 이 카테고리와 정확히 같은 상품만(하위 카테고리 제외). 비어 있으면 전체
 	 * @param keyword keywords 원소 중 하나라도 이 값을 포함하는 상품만(대소문자 무시). 앞뒤 공백을 지우고, 비면 전체
 	 * @param cursor 이전 응답의 nextCursor. 비어 있으면 처음부터
-	 * @param size 비어 있으면 20
+	 * @param size 1~100 정수. 비어 있으면 20
 	 */
 	@Transactional(readOnly = true)
-	public ShoppingProductPage list(Integer categoryId, String keyword, String cursor, Integer size) {
+	public ShoppingProductPage list(String categoryId, String keyword, String cursor, String size) {
+		List<Map<String, String>> invalid = new ArrayList<>();
+
+		Integer categoryFilter = null;
+		if (!isBlank(categoryId)) {
+			categoryFilter = parseInt(categoryId.strip());
+			if (categoryFilter == null) {
+				invalid.add(field("categoryId", "categoryId는 정수로 입력해 주세요."));
+			}
+		}
+		ShoppingProductCursor after = null;
+		if (!isBlank(cursor)) {
+			after = ShoppingProductCursor.decode(cursor).orElse(null);
+			if (after == null) {
+				invalid.add(field("cursor", "커서 값이 올바르지 않습니다."));
+			}
+		}
+		int pageSize = DEFAULT_PAGE_SIZE;
+		if (!isBlank(size)) {
+			Integer parsed = parseInt(size.strip());
+			if (parsed == null || parsed < 1 || parsed > MAX_PAGE_SIZE) {
+				invalid.add(field("size", "size는 1~" + MAX_PAGE_SIZE + " 사이 정수로 입력해 주세요."));
+			}
+			else {
+				pageSize = parsed;
+			}
+		}
+		if (!invalid.isEmpty()) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
+					Map.of("fields", invalid));
+		}
 		String keywordFilter = isBlank(keyword) ? null : keyword.strip();
-		ShoppingProductCursor after = isBlank(cursor) ? null : ShoppingProductCursor.decode(cursor).orElseThrow();
-		int pageSize = (size != null) ? size : DEFAULT_PAGE_SIZE;
 
 		// 한 행 더 읽어 다음 페이지가 있는지 본다.
-		List<ListedRow> rows = this.query.findListed(categoryId, keywordFilter, after, pageSize + 1);
+		List<ListedRow> rows = this.query.findListed(categoryFilter, keywordFilter, after, pageSize + 1);
 		if (rows.size() <= pageSize) {
 			return new ShoppingProductPage(rows.stream().map(ListedRow::item).toList(), null);
 		}
 		List<ListedRow> page = rows.subList(0, pageSize);
 		return new ShoppingProductPage(page.stream().map(ListedRow::item).toList(),
 				page.get(page.size() - 1).cursor().encode());
+	}
+
+	/** int 범위의 10진 정수가 아니면 {@code null}. */
+	private static Integer parseInt(String value) {
+		try {
+			return Integer.parseInt(value);
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	private static Map<String, String> field(String name, String reason) {
+		return Map.of("field", name, "reason", reason);
 	}
 
 	private static boolean isBlank(String value) {

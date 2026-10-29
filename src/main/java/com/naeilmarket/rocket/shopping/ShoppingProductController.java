@@ -22,10 +22,11 @@ public class ShoppingProductController {
 		this.service = service;
 	}
 
+	// 숫자 파라미터도 문자열로 받는다. 형식 오류를 서비스가 항목별로 모아 details.fields로 알려 준다.
 	@GetMapping
-	public ProductListResponse list(@RequestParam(required = false) Integer categoryId,
+	public ProductListResponse list(@RequestParam(required = false) String categoryId,
 			@RequestParam(required = false) String keyword, @RequestParam(required = false) String cursor,
-			@RequestParam(required = false) Integer size) {
+			@RequestParam(required = false) String size) {
 		ShoppingProductPage page = this.service.list(categoryId, keyword, cursor, size);
 		return new ProductListResponse(page.items(), page.nextCursor());
 	}

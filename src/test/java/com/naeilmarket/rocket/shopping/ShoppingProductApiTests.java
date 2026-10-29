@@ -31,6 +31,7 @@ import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -304,7 +305,78 @@ class ShoppingProductApiTests {
 		assertThat(ids(second)).containsExactly(older.toString());
 	}
 
+	// ===== 목록: 잘못된 파라미터 =====
+
+	@ParameterizedTest(name = "size={0}")
+	@ValueSource(strings = { "0", "101", "-1", "abc", "1.5", "1e1", "2147483648" })
+	@DisplayName("size가 1~100 정수가 아니면 400 INVALID_INPUT이고 details.fields에 size가 있다")
+	void listRejectsInvalidSize(String size) throws Exception {
+		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS).param("size", size))).andReturn();
+
+		assertInvalidFields(result, "size");
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "not a cursor!", "%%%", "bm90LWpzb24", "e30", "bnVsbA", "W10",
+			"{\"listedAt\":\"yesterday\",\"id\":\"8f14e45f-ceea-467f-a8f5-7b6c2f1c9a01\"}",
+			"{\"listedAt\":\"2026-10-21T09:00:00Z\",\"id\":\"not-a-uuid\"}",
+			"{\"listedAt\":\"2026-10-21T09:00:00Z\"}", "{\"id\":\"8f14e45f-ceea-467f-a8f5-7b6c2f1c9a01\"}",
+			"{\"listedAt\":\"+10000-01-01T00:00:00Z\",\"id\":\"8f14e45f-ceea-467f-a8f5-7b6c2f1c9a01\"}",
+			"{\"listedAt\":\"-0001-01-01T00:00:00Z\",\"id\":\"8f14e45f-ceea-467f-a8f5-7b6c2f1c9a01\"}",
+			"{\"listedAt\":\"2026-10-21T09:00:00.123456789Z\",\"id\":\"8f14e45f-ceea-467f-a8f5-7b6c2f1c9a01\"}" })
+	@DisplayName("해석할 수 없는 cursor는 400 INVALID_INPUT이고 details.fields에 cursor가 있다")
+	void listRejectsInvalidCursor(String cursor) throws Exception {
+		// JSON 모양 값은 base64url로 감싸 형식은 맞지만 내용이 틀린 커서를 만든다.
+		String value = cursor.startsWith("{") ? Base64.getUrlEncoder()
+			.withoutPadding()
+			.encodeToString(cursor.getBytes(StandardCharsets.UTF_8)) : cursor;
+
+		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS).param("cursor", value))).andReturn();
+
+		assertInvalidFields(result, "cursor");
+	}
+
+	@ParameterizedTest(name = "categoryId={0}")
+	@ValueSource(strings = { "abc", "1.5", "2147483648", "1,2" })
+	@DisplayName("categoryId가 정수가 아니면 400 INVALID_INPUT이고 details.fields에 categoryId가 있다")
+	void listRejectsInvalidCategoryId(String categoryId) throws Exception {
+		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", categoryId))).andReturn();
+
+		assertInvalidFields(result, "categoryId");
+	}
+
+	@Test
+	@DisplayName("여러 파라미터가 틀리면 틀린 항목을 모두 details.fields에 담는다")
+	void listReportsAllInvalidFields() throws Exception {
+		MvcResult result = this.mvc
+			.perform(asConsumer(get(PRODUCTS).param("categoryId", "x").param("cursor", "bad!").param("size", "0")))
+			.andReturn();
+
+		assertInvalidFields(result, "categoryId", "cursor", "size");
+	}
+
+	@Test
+	@DisplayName("빈 문자열 파라미터는 생략과 같다")
+	void listTreatsEmptyParametersAsOmitted() throws Exception {
+		this.mvc
+			.perform(asConsumer(
+					get(PRODUCTS).param("categoryId", "").param("keyword", "").param("cursor", "").param("size", "")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items.length()").value(lessThanOrEqualTo(20)));
+	}
+
 	// ===== 도우미 =====
+
+	private static void assertInvalidFields(MvcResult result, String... fields) throws Exception {
+		assertThat(result.getResponse().getStatus()).isEqualTo(400);
+		String body = body(result);
+		assertThat((String) JsonPath.read(body, "$.error.code")).isEqualTo("INVALID_INPUT");
+		assertThat((String) JsonPath.read(body, "$.error.requestId")).startsWith("req_");
+		List<String> actual = JsonPath.read(body, "$.error.details.fields[*].field");
+		assertThat(actual).containsExactlyInAnyOrder(fields);
+		List<String> reasons = JsonPath.read(body, "$.error.details.fields[*].reason");
+		assertThat(reasons).allMatch((reason) -> !reason.isBlank());
+	}
 
 	private MvcResult listByKeyword(String keyword) throws Exception {
 		return this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", keyword)))
