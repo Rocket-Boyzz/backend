@@ -1,6 +1,6 @@
 # 가상 주문 API는 주문 저장만 하고, orderNo는 KST 날짜별 순번을 advisory lock으로 만든다
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → 2026-10-29-virtual-order-purchase-event.md: 구현의 `product` 읽기 컬럼에 `categoryId` 추가, 구매 이벤트 기록 구현)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: 문주현
@@ -14,7 +14,6 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
 ## 결정
 - 범위: ROC-112는 주문 저장만 한다. `virtualOrder` 1행과 항목마다 `virtualOrderItem` 1행(주문 당시 `productName`·`presentedPrice`)을 한 트랜잭션에 넣는다. 가격·합계는 진열 중인 `product.price`로 서버가 계산하고, 주문자는 토큰의 계정이다. 실제 결제·외부 호출은 없다(BR-001).
 - 구매 이벤트: ROC-112는 `behaviorEvent`를 쓰지 않는다. 공통 ADR-028(제안)에 따라 ROC-117에서 이 API가 주문을 저장하는 같은 트랜잭션에서 품목마다 `virtual_purchase` 이벤트를 1건씩 기록한다. 브라우저는 `virtual_purchase`를 `POST /events`로 보내지 않는다.
-  - ROC-117에서 구현함: `VirtualOrderService`가 항목 저장 뒤 `BehaviorEventRecorder`로 기록한다(id 서버 UUID, 항목의 productId·presentedPrice·quantity, 주문 시점 상품의 categoryId, 주문 id, occurredAt = 주문 `createdAt`, 토큰 계정의 consumerId·ageGroup·gender). 이벤트 저장이 실패하거나 duplicates가 나오면 500으로 주문 전체를 롤백한다. `receivedAt`은 저장기가 값을 받지 않아 DB 기본값 `now()`(DB 시계의 트랜잭션 시작 시각)로 들어가므로, 서버 시계로 정한 `createdAt`과 같다고 보장되지 않는다(공통 ADR-028 결정 3과 차이, 확인 필요).
 - Idempotency-Key: ROC-126에서 `IdempotencyService`(`VIRTUAL_ORDER`)로 연결한다. 그 전까지 헤더를 읽지 않는다.
 - `orderNo`: `yyyyMMdd-NNNNNN`. 날짜는 한국 시간(Asia/Seoul), 순번은 그날 000001부터.
   - 시퀀스·카운터 표 없이, 트랜잭션 안에서 `pg_advisory_xact_lock(hashtext('virtualOrder.orderNo'), yyyyMMdd)`로 줄 세운 뒤 그날 `max("orderNo") + 1`을 쓴다(`"orderNo" between 'yyyyMMdd-000000' and 'yyyyMMdd-999999'`, UNIQUE 인덱스 사용).
@@ -36,7 +35,7 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
   - `INVALID_INPUT` 경우: `purchasePath` 없음 또는 `cart`·`direct`가 아님(대소문자 구분), `items` 없음·빈 배열, 항목 `null`, `productId` 없음·8-4-4-4-12 16진수 형식이 아님, 같은 `productId` 두 번(대소문자 무시, 합치지 않고 거부), `quantity` 없음·JSON 정수가 아님(`1.5`, `"2"`, `2.0`), `payLabel` 50자 초과(코드 포인트 기준).
   - `items` 개수 상한은 두지 않는다. `payLabel`은 선택이고, 없으면 NULL. 빈 문자열·공백은 그대로 저장한다.
 - 응답: 201, 본문은 명세 §8의 7개 필드(`id`, `orderNo`, `purchasePath`, `totalAmount`, `payLabel`, `items[{productId, productName, presentedPrice, quantity}]`, `createdAt`). `Location` 헤더는 넣지 않는다.
-- 구현: 새 패키지 `virtualorder`. 열린 PR과 겹치지 않도록 `product.Product` 엔티티 대신 JDBC로 `product`의 `id, name, price`만 읽고(ROC-117부터 구매 이벤트용 `categoryId`도 읽는다), 마이그레이션은 추가하지 않는다(표는 V1).
+- 구현: 새 패키지 `virtualorder`. 열린 PR과 겹치지 않도록 `product.Product` 엔티티 대신 JDBC로 `product`의 `id, name, price`만 읽고, 마이그레이션은 추가하지 않는다(표는 V1).
 
 ## 고려한 대안
 - ROC-112에서 바로 `behaviorEvent`도 기록: 공통 ADR-028이 주문 API 기록으로 정했지만, 구현은 ROC-112·ROC-115 병합 뒤 ROC-117에서 하기로 해서 이번 범위에서 제외.
@@ -53,7 +52,7 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
 - 후속 작업
   - ROC-126: Idempotency-Key 연결. `product-review-submit-approve`의 순서대로 본문·상품 검사를 `execute` action 안으로 옮겨, 상품을 내린 뒤에도 같은 키 재요청이 처음 응답을 재생하게 한다. 상품 행 잠금이 필요하면 `execute` 전에 잡는다.
   - ROC-128: 주문 조회. 응답 항목은 이 API의 성공 응답과 같다.
-  - ROC-117: 공통 ADR-028에 따라 주문 저장과 같은 트랜잭션에서 품목마다 `virtual_purchase` 이벤트 기록(구현함, 위 「구매 이벤트」)
+  - ROC-117: 공통 ADR-028에 따라 주문 저장과 같은 트랜잭션에서 품목마다 `virtual_purchase` 이벤트 기록
 
 ## 확인 필요
 - `PRODUCT_NOT_LISTED`·`INVALID_QUANTITY`에서 어느 항목이 문제인지 `details`로 알려 줄지(프론트 장바구니 화면)
