@@ -62,6 +62,58 @@ class PasswordHasherTests {
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
+	@Test
+	@DisplayName("계정이 없어 해시가 없어도 더미 해시와 비교하고 false를 돌려준다")
+	void comparesWithDummyHashWhenAccountMissing() {
+		RecordingEncoder encoder = new RecordingEncoder();
+		PasswordHasher hasher = new PasswordHasher(encoder, MAX_CONCURRENT);
+
+		assertThat(hasher.matchesOrDummy("password", null)).isFalse();
+		assertThat(hasher.matchesOrDummy("password", null)).isFalse();
+
+		// 더미 해시는 한 번만 만들고, 비교는 호출마다 한다.
+		assertThat(encoder.encodeCalls.get()).isEqualTo(1);
+		assertThat(encoder.matchedHashes).containsExactly(RecordingEncoder.DUMMY_HASH, RecordingEncoder.DUMMY_HASH);
+	}
+
+	@Test
+	@DisplayName("해시가 있으면 그 해시와 비교한 결과를 돌려준다")
+	void comparesWithStoredHash() {
+		RecordingEncoder encoder = new RecordingEncoder();
+		PasswordHasher hasher = new PasswordHasher(encoder, MAX_CONCURRENT);
+
+		assertThat(hasher.matchesOrDummy("password", RecordingEncoder.STORED_HASH)).isTrue();
+		assertThat(encoder.encodeCalls.get()).isZero();
+		assertThat(encoder.matchedHashes).containsExactly(RecordingEncoder.STORED_HASH);
+	}
+
+	/**
+	 * 호출을 기록하는 가짜 인코더. matches는 저장된 해시({@link #STORED_HASH})일 때만 true다.
+	 */
+	private static final class RecordingEncoder implements PasswordEncoder {
+
+		static final String DUMMY_HASH = "dummy-hash";
+
+		static final String STORED_HASH = "stored-hash";
+
+		final AtomicInteger encodeCalls = new AtomicInteger();
+
+		final List<String> matchedHashes = new ArrayList<>();
+
+		@Override
+		public String encode(CharSequence rawPassword) {
+			this.encodeCalls.incrementAndGet();
+			return DUMMY_HASH;
+		}
+
+		@Override
+		public boolean matches(CharSequence rawPassword, String encodedPassword) {
+			this.matchedHashes.add(encodedPassword);
+			return STORED_HASH.equals(encodedPassword);
+		}
+
+	}
+
 	/**
 	 * release가 열릴 때까지 계산을 붙잡고 있는 가짜 인코더. 동시에 계산 중인 수를 센다.
 	 */

@@ -33,7 +33,11 @@ public enum ErrorCode {
 	PASSWORD_TOO_SHORT(HttpStatus.BAD_REQUEST, "비밀번호는 8자 이상이어야 합니다."),
 	PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "비밀번호 확인이 일치하지 않습니다."),
 	LOGIN_ID_TAKEN(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다."),
-	BIZ_REG_NO_TAKEN(HttpStatus.CONFLICT, "이미 가입된 사업자등록번호입니다.");
+	BIZ_REG_NO_TAKEN(HttpStatus.CONFLICT, "이미 가입된 사업자등록번호입니다."),
+
+	// 로그인 (API 명세서 §4). 로그인 실패는 아이디와 비밀번호 중 어느 쪽이 틀렸는지 알려 주지 않는다.
+	INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 올바르지 않습니다."),
+	ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다.");
 
 	private final HttpStatus status;
 
