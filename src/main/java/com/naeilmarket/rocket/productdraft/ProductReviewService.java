@@ -22,7 +22,6 @@ import com.naeilmarket.rocket.common.idempotency.IdempotencyService;
 import com.naeilmarket.rocket.common.idempotency.IdempotencyService.Outcome;
 import com.naeilmarket.rocket.common.idempotency.IdempotentRequestType;
 import com.naeilmarket.rocket.common.persistence.UniqueConstraints;
-import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.company.Company;
@@ -125,7 +124,9 @@ public class ProductReviewService {
 	private void checkLatestRevisionIfUnchecked(AuthenticatedAccount account, UUID productDraftId) {
 		// 같은 등록 건의 진열 요청과 줄을 세워 검사 행이 겹쳐 생기지 않게 한다.
 		ProductDraft draft = this.drafts.findByIdForUpdate(productDraftId).orElse(null);
-		if (draft == null || !isOwnCompany(account, draft) || draft.getLatestProductRevisionId() == null) {
+		// 소유 판정은 다음 단계의 Ownership.requireOwnedBy와 같은 규칙(isOwnedBy)이다. 여기서는 오류를 내지 않고 건너뛴다.
+		if (draft == null || !Ownership.isOwnedBy(account, draft.getCompanyId())
+				|| draft.getLatestProductRevisionId() == null) {
 			return;
 		}
 		UUID revisionId = draft.getLatestProductRevisionId();
@@ -135,11 +136,10 @@ public class ProductReviewService {
 		this.checkService.checkAndSave(this.revisions.findById(revisionId).orElseThrow());
 	}
 
-	private static boolean isOwnCompany(AuthenticatedAccount account, ProductDraft draft) {
-		return account != null && account.role() == AccountRole.COMPANY && account.id().equals(draft.getCompanyId());
-	}
-
-	private Submitted doSubmit(AuthenticatedAccount account, UUID productDraftId,
+	/**
+	 * 진열 요청 본 단계(호출한 쪽 트랜잭션 안). 패키지 범위는 첫 단계를 건너뛴 경우(방어 코드)를 테스트하려는 것이다.
+	 */
+	Submitted doSubmit(AuthenticatedAccount account, UUID productDraftId,
 			Supplier<String> idempotencyKeyHeader) {
 		// 행 잠금으로 읽어 같은 등록 건의 진열 요청을 줄 세운다. 뒤의 요청은 앞의 요청이 커밋한 상태를 본다.
 		ProductDraft draft = this.drafts.findByIdForUpdate(productDraftId)
@@ -300,7 +300,8 @@ public class ProductReviewService {
 		}
 		ProductRevision revision = this.revisions.findById(draft.getLatestProductRevisionId()).orElseThrow();
 		requireSubmittableContent(draft, revision);
-		// 보통은 수정본 저장 때나 submit 첫 단계에서 남긴 검사가 있다. 없으면(직접 호출 등) 여기서 검사한다.
+		// 검사 행은 수정본 저장 때나 submit 첫 단계에서 생긴다. 첫 단계 커밋과 이 트랜잭션의 등록 건 잠금 사이에 API 밖 경로(DB 직접
+		// 수정 등)로 검사 없는 수정본이 최신이 되면 여기서 검사한다(방어 코드). 이때 fail 검사 행은 진열 요청과 함께 롤백된다.
 		ProductCheck check = this.checks.findFirstByProductRevisionIdOrderByCheckedAtDescIdDesc(revision.getId())
 			.orElseGet(() -> this.checkService.checkAndSave(revision));
 		if (!check.isPass()) {

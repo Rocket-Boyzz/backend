@@ -53,6 +53,15 @@ public final class Ownership {
 	}
 
 	/**
+	 * {@link #requireOwnedBy}가 통과시키는 경우인지 예외 없이 판정한다. 응답 없이 조건부로 부수 효과를 낼지만 정할 때 쓴다(예: 진열 요청
+	 * 첫 단계의 문구 검사). 오류 응답은 이어서 {@link #requireOwnedBy}로 낸다.
+	 * @param resourceCompanyId DB에서 읽은 자원의 소유 기업 ID. {@code null}이면 {@code false}
+	 */
+	public static boolean isOwnedBy(AuthenticatedAccount account, UUID resourceCompanyId) {
+		return account != null && account.role() == AccountRole.COMPANY && account.id().equals(resourceCompanyId);
+	}
+
+	/**
 	 * 소비자 계정이면 그 소비자 ID를 돌려준다.
 	 * @throws BusinessException 로그인하지 않았으면 401 {@code UNAUTHORIZED}, 소비자 계정이 아니면 403 {@code FORBIDDEN}
 	 */
