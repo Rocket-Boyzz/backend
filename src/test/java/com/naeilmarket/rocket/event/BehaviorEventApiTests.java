@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -219,6 +221,42 @@ class BehaviorEventApiTests {
 		assertThat(countRows(idOf(event))).isZero();
 	}
 
+	// ===== 묶음 형식 =====
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "{}", "{\"events\":null}", "{\"events\":[]}", "{\"events\":\"x\"}",
+			"{\"events\":{\"id\":\"x\"}}" })
+	@DisplayName("events가 없거나 null·빈 배열·배열이 아니면 400 INVALID_EVENT이고 details.eventIds는 비어 있다")
+	void rejectsMissingOrEmptyEvents(String body) throws Exception {
+		MvcResult result = this.mvc.perform(as(requestWithBody(body), this.consumerId, AccountRole.CONSUMER))
+			.andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL)).isEmpty();
+		assertThat(detailKeys(result)).containsExactly(BehaviorEventRecorder.EVENT_IDS_DETAIL);
+	}
+
+	@Test
+	@DisplayName("본문이 없으면 events가 없는 것으로 보고 400 INVALID_EVENT다")
+	void rejectsMissingBody() throws Exception {
+		MvcResult result = this.mvc
+			.perform(as(post(EVENTS).contentType(MediaType.APPLICATION_JSON), this.consumerId, AccountRole.CONSUMER))
+			.andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL)).isEmpty();
+	}
+
+	@Test
+	@DisplayName("본문이 JSON이 아니면 공통 처리대로 400 INVALID_INPUT이다")
+	void nonJsonBodyIsInvalidInput() throws Exception {
+		MvcResult result = this.mvc
+			.perform(as(requestWithBody("{\"events\": [ not json"), this.consumerId, AccountRole.CONSUMER))
+			.andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_INPUT);
+	}
+
 	// ===== 도우미 =====
 
 	private Map<String, Object> event(BehaviorEventType type) {
@@ -316,6 +354,11 @@ class BehaviorEventApiTests {
 
 	private static List<String> ids(MvcResult result, String path) throws Exception {
 		return JsonPath.read(body(result), path);
+	}
+
+	private static Set<String> detailKeys(MvcResult result) throws Exception {
+		Map<String, Object> details = JsonPath.read(body(result), "$.error.details");
+		return details.keySet();
 	}
 
 	private static void assertError(MvcResult result, int status, ErrorCode code) throws Exception {

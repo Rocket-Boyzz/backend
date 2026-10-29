@@ -55,7 +55,7 @@ public class BehaviorEventService {
 	public BehaviorEventRecordResult collect(AuthenticatedAccount account, JsonNode events) {
 		UUID consumerId = Ownership.requireConsumer(account);
 		Consumer consumer = activeConsumer(consumerId);
-		List<ReceivedEvent> received = ReceivedEvent.parseAll(events);
+		List<ReceivedEvent> received = ReceivedEventParser.parseAll(events);
 		Map<UUID, Product> productsById = this.products
 			.findAllById(received.stream().map(ReceivedEvent::productId).distinct().toList())
 			.stream()
