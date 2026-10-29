@@ -18,6 +18,7 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.consumer.Consumer;
 import com.naeilmarket.rocket.consumer.ConsumerRepository;
+import com.naeilmarket.rocket.event.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.BehaviorEventRecorder;
 import com.naeilmarket.rocket.event.BehaviorEventType;
 import com.naeilmarket.rocket.event.NewBehaviorEvent;
@@ -126,6 +127,10 @@ public class VirtualOrderService {
 	 * 저장기의 부르는 쪽 조건은 이 트랜잭션이 지킨다. 격리 수준은 기본값 READ COMMITTED이고 저장기는 이 트랜잭션에 합류한다.
 	 * 외래 키(소비자·진열 상품·상품의 카테고리·방금 넣은 주문)와 CHECK(가격 &gt; 0, 수량 1~99)는 위에서 이미 확인했고,
 	 * 주문은 이 소비자로 방금 넣었으므로 소유도 맞다.
+	 *
+	 * <p>
+	 * 서버가 새로 만든 UUID라 duplicates가 나올 일은 없다. 그래도 나오면 그 품목의 구매 이벤트가 없는 주문이 되어 구매 기록과
+	 * 이벤트가 어긋나므로, 건너뛰지 않고 서버 오류(500)로 주문 전체를 롤백한다. 클라이언트는 다시 주문하면 된다.
 	 */
 	private void recordPurchaseEvents(Consumer consumer, UUID orderId, Instant createdAt,
 			List<VirtualOrderResponse.Item> items, List<ListedProduct> orderedProducts) {
@@ -136,7 +141,10 @@ public class VirtualOrderService {
 					item.productId(), orderedProducts.get(i).categoryId(), consumer.getAgeGroup(), consumer.getGender(),
 					item.presentedPrice(), item.quantity(), orderId, createdAt));
 		}
-		this.eventRecorder.record(events);
+		BehaviorEventRecordResult result = this.eventRecorder.record(events);
+		if (!result.duplicates().isEmpty()) {
+			throw new IllegalStateException("virtual_purchase event id already exists");
+		}
 	}
 
 }

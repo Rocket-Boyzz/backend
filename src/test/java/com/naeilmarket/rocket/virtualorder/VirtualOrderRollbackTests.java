@@ -1,6 +1,8 @@
 package com.naeilmarket.rocket.virtualorder;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,16 +16,21 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
+import com.naeilmarket.rocket.event.BehaviorEventRecordResult;
+import com.naeilmarket.rocket.event.BehaviorEventRecorder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -31,8 +38,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 주문 행을 넣은 뒤 항목 저장이 실패하면 주문 전체가 롤백되는지 확인한다.
- * 저장소를 스파이로 바꾸므로 다른 가상 주문 테스트와 컨텍스트를 나눈다.
+ * 주문 행을 넣은 뒤 항목 저장이나 구매 이벤트 저장이 실패하면 주문·항목·이벤트가 모두 롤백되는지 확인한다.
+ * 저장소와 이벤트 저장기를 스파이로 바꾸므로 다른 가상 주문 테스트와 컨텍스트를 나눈다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -50,6 +57,9 @@ class VirtualOrderRollbackTests {
 
 	@MockitoSpyBean
 	private VirtualOrderStore store;
+
+	@MockitoSpyBean
+	private BehaviorEventRecorder eventRecorder;
 
 	@Test
 	@DisplayName("항목 저장이 실패하면 500 INTERNAL_ERROR이고 이미 넣은 virtualOrder 행도 남지 않는다")
@@ -78,6 +88,70 @@ class VirtualOrderRollbackTests {
 		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrderItem\" where \"productId\" = ?",
 				Integer.class, productId))
 			.isZero();
+	}
+
+	@Test
+	@DisplayName("ROC-117: 구매 이벤트를 넣은 뒤 실패하면 500이고 주문·항목·이벤트가 모두 남지 않는다")
+	void rollsBackOrderWhenPurchaseEventFails() throws Exception {
+		UUID consumerId = insertConsumer();
+		UUID productId = insertListedProduct();
+		AtomicInteger eventsInsertedBeforeFailure = new AtomicInteger();
+		doAnswer((invocation) -> {
+			invocation.callRealMethod();
+			eventsInsertedBeforeFailure.set(countEvents(consumerId));
+			throw new IllegalStateException("event insert failed");
+		}).when(this.eventRecorder).record(any());
+
+		placeOrder(consumerId, productId).andExpect(status().isInternalServerError())
+			.andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));
+
+		// 이벤트는 실제로 넣은 뒤에 실패했다.
+		assertThat(eventsInsertedBeforeFailure).hasValue(1);
+		assertNothingSaved(consumerId, productId);
+	}
+
+	@Test
+	@DisplayName("ROC-117: 서버가 만든 이벤트 id가 이미 있어 duplicates로 나오면 500이고 주문·항목·이벤트를 남기지 않는다")
+	void rollsBackOrderWhenPurchaseEventIsReportedDuplicate() throws Exception {
+		UUID consumerId = insertConsumer();
+		UUID productId = insertListedProduct();
+		doReturn(new BehaviorEventRecordResult(List.of(), List.of(UUID.randomUUID()))).when(this.eventRecorder)
+			.record(any());
+
+		placeOrder(consumerId, productId).andExpect(status().isInternalServerError())
+			.andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));
+
+		assertNothingSaved(consumerId, productId);
+	}
+
+	private ResultActions placeOrder(UUID consumerId, UUID productId)
+			throws Exception {
+		return this.mvc.perform(post("/api/v1/virtual-orders")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + this.tokens.issueAccessToken(consumerId, AccountRole.CONSUMER))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"purchasePath":"direct","items":[{"productId":"%s","quantity":1}]}""".formatted(productId)));
+	}
+
+	private void assertNothingSaved(UUID consumerId, UUID productId) {
+		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrder\" where \"consumerId\" = ?",
+				Integer.class, consumerId))
+			.isZero();
+		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrderItem\" where \"productId\" = ?",
+				Integer.class, productId))
+			.isZero();
+		assertThat(countEvents(consumerId)).isZero();
+	}
+
+	private int countEvents(UUID consumerId) {
+		return this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"consumerId\" = ?",
+				Integer.class, consumerId);
+	}
+
+	private UUID insertConsumer() {
+		return this.jdbc.queryForObject("""
+				insert into consumer (nickname, "ageGroup", gender) values (?, '40대', '여') returning id""",
+				UUID.class, "소비자-" + UUID.randomUUID());
 	}
 
 	private UUID insertListedProduct() {
