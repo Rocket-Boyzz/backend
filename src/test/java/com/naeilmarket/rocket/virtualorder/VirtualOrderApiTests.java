@@ -1,0 +1,272 @@
+package com.naeilmarket.rocket.virtualorder;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import com.jayway.jsonpath.JsonPath;
+import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.security.AccountRole;
+import com.naeilmarket.rocket.common.security.JwtTokenService;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 가상 주문 저장 API(API 명세서 §8, POST /api/v1/virtual-orders)를 PostgreSQL 17(Testcontainers)까지 거쳐 확인한다.
+ *
+ * <p>
+ * 소비자·카테고리·이미지·상품은 테스트마다 새로 넣는다. 저장 결과는 그 테스트의 소비자 ID나 주문 ID로 좁혀 확인한다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+class VirtualOrderApiTests {
+
+	private static final String VIRTUAL_ORDERS = "/api/v1/virtual-orders";
+
+	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+
+	@Autowired
+	private MockMvc mvc;
+
+	@Autowired
+	private JdbcTemplate jdbc;
+
+	@Autowired
+	private JwtTokenService tokens;
+
+	// ===== 저장 =====
+
+	@Test
+	@DisplayName("소비자가 진열 중 상품으로 주문하면 201과 주문·항목을 돌려주고 합계는 서버 가격 × 수량이다")
+	void placesOrder() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		int categoryId = insertCategory();
+		UUID noodle = insertProduct(categoryId, "불맛 마라 비빔면", 4_500, "listed");
+		UUID dumpling = insertProduct(categoryId, "새우 물만두", 6_900, "listed");
+		String body = """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":2},{"productId":"%s","quantity":1}],
+				 "payLabel":"내일페이"}""".formatted(noodle, dumpling);
+
+		MvcResult result = order(consumerId, body).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.length()").value(7))
+			.andExpect(jsonPath("$.id").isString())
+			.andExpect(jsonPath("$.orderNo").isString())
+			.andExpect(jsonPath("$.purchasePath").value("cart"))
+			.andExpect(jsonPath("$.totalAmount").value(4_500 * 2 + 6_900))
+			.andExpect(jsonPath("$.payLabel").value("내일페이"))
+			.andExpect(jsonPath("$.items.length()").value(2))
+			.andExpect(jsonPath("$.items[0].length()").value(4))
+			.andExpect(jsonPath("$.items[0].productId").value(noodle.toString()))
+			.andExpect(jsonPath("$.items[0].productName").value("불맛 마라 비빔면"))
+			.andExpect(jsonPath("$.items[0].presentedPrice").value(4_500))
+			.andExpect(jsonPath("$.items[0].quantity").value(2))
+			.andExpect(jsonPath("$.items[1].productId").value(dumpling.toString()))
+			.andExpect(jsonPath("$.items[1].productName").value("새우 물만두"))
+			.andExpect(jsonPath("$.items[1].presentedPrice").value(6_900))
+			.andExpect(jsonPath("$.items[1].quantity").value(1))
+			.andReturn();
+
+		UUID orderId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+		Map<String, Object> saved = this.jdbc.queryForMap("""
+				select "orderNo", "consumerId", "purchasePath", "totalAmount", "payLabel", "createdAt"
+				from "virtualOrder" where id = ?""", orderId);
+		assertThat(saved).containsEntry("orderNo", JsonPath.read(body(result), "$.orderNo"))
+			.containsEntry("consumerId", consumerId)
+			.containsEntry("purchasePath", "cart")
+			.containsEntry("totalAmount", 15_900)
+			.containsEntry("payLabel", "내일페이");
+		assertThat(((Timestamp) saved.get("createdAt")).toInstant())
+			.isEqualTo(Instant.parse(JsonPath.read(body(result), "$.createdAt")));
+		List<Map<String, Object>> items = this.jdbc.queryForList("""
+				select "productId", quantity, "presentedPrice", "productName"
+				from "virtualOrderItem" where "virtualOrderId" = ? order by "presentedPrice" asc""", orderId);
+		assertThat(items).containsExactly(
+				Map.of("productId", noodle, "quantity", 2, "presentedPrice", 4_500, "productName", "불맛 마라 비빔면"),
+				Map.of("productId", dumpling, "quantity", 1, "presentedPrice", 6_900, "productName", "새우 물만두"));
+	}
+
+	@Test
+	@DisplayName("createdAt은 ISO 8601 UTC 문자열이고 orderNo는 그 시각의 한국 날짜 yyyyMMdd-6자리 순번이다")
+	void orderNoAndCreatedAtFormat() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		Instant before = Instant.now();
+
+		MvcResult result = order(consumerId, directOrder(productId, 1)).andExpect(status().isCreated()).andReturn();
+
+		String createdAtText = JsonPath.read(body(result), "$.createdAt");
+		assertThat(createdAtText).endsWith("Z");
+		Instant createdAt = Instant.parse(createdAtText);
+		assertThat(createdAt).isBetween(before.minusSeconds(1), Instant.now());
+		String orderNo = JsonPath.read(body(result), "$.orderNo");
+		assertThat(orderNo).matches("\\d{8}-\\d{6}")
+			.startsWith(kstDate(createdAt) + "-")
+			.doesNotEndWith("-000000");
+	}
+
+	@Test
+	@DisplayName("payLabel을 보내지 않으면 NULL로 저장하고 응답에 null로 준다")
+	void payLabelIsOptional() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		MvcResult result = order(consumerId, """
+				{"purchasePath":"direct","items":[{"productId":"%s","quantity":3}]}""".formatted(productId))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.purchasePath").value("direct"))
+			.andExpect(jsonPath("$.totalAmount").value(3_600))
+			.andExpect(jsonPath("$.payLabel").isEmpty())
+			.andReturn();
+
+		assertThat(body(result)).contains("\"payLabel\":null");
+		UUID orderId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+		assertThat(this.jdbc.queryForObject("select \"payLabel\" from \"virtualOrder\" where id = ?", String.class,
+				orderId))
+			.isNull();
+	}
+
+	@Test
+	@DisplayName("클라이언트가 가격·합계·상품명·consumerId를 보내도 무시하고 서버 값과 토큰의 계정으로 저장한다")
+	void ignoresClientPricesAndIds() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID otherConsumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		String body = """
+				{"purchasePath":"direct","consumerId":"%s","totalAmount":1,"price":1,
+				 "items":[{"productId":"%s","quantity":2,"presentedPrice":1,"price":1,"productName":"가짜"}]}"""
+			.formatted(otherConsumerId, productId);
+
+		MvcResult result = order(consumerId, body).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.totalAmount").value(2_400))
+			.andExpect(jsonPath("$.items[0].presentedPrice").value(1_200))
+			.andExpect(jsonPath("$.items[0].productName").value("보리차"))
+			.andReturn();
+
+		UUID orderId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+		assertThat(this.jdbc.queryForObject("select \"consumerId\" from \"virtualOrder\" where id = ?", UUID.class,
+				orderId))
+			.isEqualTo(consumerId);
+		assertThat(this.jdbc.queryForObject("""
+				select "presentedPrice" from "virtualOrderItem" where "virtualOrderId" = ?""", Integer.class, orderId))
+			.isEqualTo(1_200);
+		assertThat(countOrders(otherConsumerId)).isZero();
+	}
+
+	@Test
+	@DisplayName("주문 뒤 상품 가격·이름이 바뀌어도 저장된 주문 항목의 상품명·가격·합계는 그대로다")
+	void keepsSnapshotAfterProductChanges() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		MvcResult result = order(consumerId, directOrder(productId, 2)).andExpect(status().isCreated()).andReturn();
+		UUID orderId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+
+		this.jdbc.update("update product set name = '보리차 리뉴얼', price = 9900 where id = ?", productId);
+
+		assertThat(this.jdbc.queryForMap("""
+				select "productName", "presentedPrice" from "virtualOrderItem" where "virtualOrderId" = ?""", orderId))
+			.containsEntry("productName", "보리차")
+			.containsEntry("presentedPrice", 1_200);
+		assertThat(this.jdbc.queryForObject("select \"totalAmount\" from \"virtualOrder\" where id = ?", Integer.class,
+				orderId))
+			.isEqualTo(2_400);
+	}
+
+	@Test
+	@DisplayName("주문해도 행동 이벤트(virtual_purchase)는 만들지 않는다. 구매 이벤트는 브라우저가 POST /events로 따로 보낸다")
+	void doesNotWriteBehaviorEvent() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		MvcResult result = order(consumerId, directOrder(productId, 1)).andExpect(status().isCreated()).andReturn();
+
+		UUID orderId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+		assertThat(this.jdbc.queryForObject("""
+				select count(*) from "behaviorEvent" where "consumerId" = ? or "virtualOrderId" = ?""", Integer.class,
+				consumerId, orderId))
+			.isZero();
+	}
+
+	// ===== 도우미 =====
+
+	private ResultActions order(UUID consumerId, String body) throws Exception {
+		return this.mvc.perform(as(post(VIRTUAL_ORDERS), consumerId, AccountRole.CONSUMER)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(body));
+	}
+
+	private MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, UUID accountId, AccountRole role) {
+		return request.header(HttpHeaders.AUTHORIZATION, "Bearer " + this.tokens.issueAccessToken(accountId, role));
+	}
+
+	private static String directOrder(UUID productId, int quantity) {
+		return """
+				{"purchasePath":"direct","items":[{"productId":"%s","quantity":%d}],"payLabel":"내일페이"}"""
+			.formatted(productId, quantity);
+	}
+
+	/** 시각의 한국 날짜를 yyyyMMdd로. */
+	private static String kstDate(Instant instant) {
+		return LocalDate.ofInstant(instant, KST).format(DateTimeFormatter.BASIC_ISO_DATE);
+	}
+
+	private static String body(MvcResult result) throws Exception {
+		return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+	}
+
+	private int countOrders(UUID consumerId) {
+		return this.jdbc.queryForObject("select count(*) from \"virtualOrder\" where \"consumerId\" = ?", Integer.class,
+				consumerId);
+	}
+
+	private UUID insertConsumer(String status) {
+		return this.jdbc.queryForObject("""
+				insert into consumer (nickname, "ageGroup", gender, status) values (?, '20대', '여', ?) returning id""",
+				UUID.class, "소비자-" + UUID.randomUUID(), status);
+	}
+
+	/** 대분류(depth 1) 카테고리를 새로 넣는다. */
+	private int insertCategory() {
+		return this.jdbc.queryForObject(
+				"insert into category (depth, name) values (1, ?) returning id", Integer.class,
+				"카테고리-" + UUID.randomUUID());
+	}
+
+	/** 기존 상품(existing, 기업 없음) 한 행을 넣는다. */
+	private UUID insertProduct(int categoryId, String name, int price, String status) {
+		UUID imageId = this.jdbc.queryForObject("""
+				insert into "productImage" ("imageType", "storageKey", "mimeType", "byteSize")
+				values ('internal', ?, 'image/png', 1) returning id""", UUID.class,
+				"test/" + UUID.randomUUID() + ".png");
+		return this.jdbc.queryForObject("""
+				insert into product ("productType", "categoryId", name, price, "unitLabel", description,
+				  "mainProductImageId", status)
+				values ('existing', ?, ?, ?, '1개', '상품 설명', ?, ?) returning id""", UUID.class, categoryId, name,
+				price, imageId, status);
+	}
+
+}
