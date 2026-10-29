@@ -74,6 +74,8 @@ public class JwtTokenService {
 
 	private final JwtDecoder signupDecoder;
 
+	private final JwtDecoder accessOrSignupDecoder;
+
 	public JwtTokenService(JwtProperties properties) {
 		this(properties, Clock.systemUTC());
 	}
@@ -89,6 +91,7 @@ public class JwtTokenService {
 		this.accessDecoder = decoder(key, TYPE_ACCESS, accountClaimsValidator());
 		this.refreshDecoder = decoder(key, TYPE_REFRESH, accountClaimsValidator());
 		this.signupDecoder = decoder(key, TYPE_SIGNUP, signupClaimsValidator());
+		this.accessOrSignupDecoder = this::decodeAccessOrSignup;
 	}
 
 	public String issueAccessToken(UUID accountId, AccountRole role) {
@@ -122,6 +125,14 @@ public class JwtTokenService {
 	}
 
 	/**
+	 * 가입 완료 경로(PUT /consumers/me/profile)의 Authorization 헤더 검증용 디코더. accessToken과 가입용 토큰을 받는다
+	 * (ADR 2026-10-29-oauth-social-login). 다른 경로는 {@link #accessTokenDecoder()}만 쓴다.
+	 */
+	public JwtDecoder accessOrSignupTokenDecoder() {
+		return this.accessOrSignupDecoder;
+	}
+
+	/**
 	 * refreshToken을 검증한다. 만료·서명 불일치·형식 오류·typ 불일치면 빈 값.
 	 */
 	public Optional<AuthenticatedAccount> verifyRefreshToken(String token) {
@@ -132,8 +143,7 @@ public class JwtTokenService {
 	 * 가입용 토큰을 검증한다. 만료·서명 불일치·형식 오류·typ 불일치면 빈 값.
 	 */
 	public Optional<SignupClaims> verifySignupToken(String token) {
-		return decode(this.signupDecoder, token, TYPE_SIGNUP).map((jwt) -> new SignupClaims(
-				jwt.getClaimAsString(CLAIM_PROVIDER), jwt.getClaimAsString(CLAIM_PROVIDER_UID)));
+		return decode(this.signupDecoder, token, TYPE_SIGNUP).map(JwtTokenService::toSignupClaims);
 	}
 
 	/**
@@ -142,6 +152,33 @@ public class JwtTokenService {
 	static AuthenticatedAccount toAccount(Jwt jwt) {
 		return new AuthenticatedAccount(UUID.fromString(jwt.getSubject()),
 				AccountRole.fromCode(jwt.getClaimAsString(CLAIM_ROLE)).orElseThrow());
+	}
+
+	/**
+	 * 검증을 마친 토큰이 가입용 토큰이면 {@code true}. {@link #accessOrSignupTokenDecoder()}가 돌려준 토큰을 나눌 때 쓴다.
+	 */
+	static boolean isSignupToken(Jwt jwt) {
+		return TYPE_SIGNUP.equals(jwt.getClaimAsString(CLAIM_TYPE));
+	}
+
+	/**
+	 * 검증을 마친 가입용 토큰에서 OAuth 확인 결과를 꺼낸다. 검증기가 provider·providerUid가 있는지 이미 확인했다.
+	 */
+	static SignupClaims toSignupClaims(Jwt jwt) {
+		return new SignupClaims(jwt.getClaimAsString(CLAIM_PROVIDER), jwt.getClaimAsString(CLAIM_PROVIDER_UID));
+	}
+
+	/**
+	 * accessToken으로 먼저 검증하고, 실패하면 가입용 토큰으로 검증한다. 둘 다 실패하면 가입용 토큰 검증의 예외를 던진다
+	 * (어느 쪽이든 응답은 같은 401이다).
+	 */
+	private Jwt decodeAccessOrSignup(String token) {
+		try {
+			return this.accessDecoder.decode(token);
+		}
+		catch (JwtException ex) {
+			return this.signupDecoder.decode(token);
+		}
 	}
 
 	private Optional<Jwt> decode(JwtDecoder decoder, String token, String type) {
