@@ -17,11 +17,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,6 +46,7 @@ import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -312,7 +317,108 @@ class VirtualOrderApiTests {
 		assertThat(countOrders(consumerId)).isZero();
 	}
 
+	// ===== 입력 검증: INVALID_INPUT =====
+
+	/**
+	 * 본문의 {@code P1}·{@code P2}는 진열 중인 상품 ID로 바꾼다. 상품 확인보다 입력 검증이 먼저라는 것도 함께 본다.
+	 */
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("invalidBodies")
+	@DisplayName("본문 형식 오류는 400 INVALID_INPUT이고 details.fields에 필드와 이유를 담으며 아무것도 저장하지 않는다")
+	void rejectsInvalidBody(String description, String bodyTemplate, List<String> fields) throws Exception {
+		UUID consumerId = insertConsumer("active");
+		int categoryId = insertCategory();
+		UUID first = insertProduct(categoryId, "보리차", 1_200, "listed");
+		UUID second = insertProduct(categoryId, "옥수수차", 1_500, "listed");
+		String body = bodyTemplate.replace("P1", first.toString()).replace("P2", second.toString());
+
+		MvcResult result = order(consumerId, body).andReturn();
+
+		assertInvalidFields(result, fields);
+		assertThat(countOrders(consumerId)).isZero();
+	}
+
+	static Stream<Arguments> invalidBodies() {
+		String item = "{\"productId\":\"P1\",\"quantity\":1}";
+		return Stream.of(
+				arguments("items 없음", "{\"purchasePath\":\"direct\"}", List.of("items")),
+				arguments("items null", "{\"purchasePath\":\"direct\",\"items\":null}", List.of("items")),
+				arguments("items 빈 배열", "{\"purchasePath\":\"direct\",\"items\":[]}", List.of("items")),
+				arguments("items 원소 null", "{\"purchasePath\":\"direct\",\"items\":[" + item + ",null]}",
+						List.of("items[1]")),
+				arguments("purchasePath 없음", "{\"items\":[" + item + "]}", List.of("purchasePath")),
+				arguments("purchasePath 빈 문자열", "{\"purchasePath\":\"\",\"items\":[" + item + "]}",
+						List.of("purchasePath")),
+				arguments("purchasePath 허용 밖", "{\"purchasePath\":\"gift\",\"items\":[" + item + "]}",
+						List.of("purchasePath")),
+				arguments("purchasePath 대문자", "{\"purchasePath\":\"DIRECT\",\"items\":[" + item + "]}",
+						List.of("purchasePath")),
+				arguments("payLabel 51자", "{\"purchasePath\":\"direct\",\"items\":[" + item + "],\"payLabel\":\""
+						+ "가".repeat(51) + "\"}", List.of("payLabel")),
+				arguments("productId 없음", "{\"purchasePath\":\"direct\",\"items\":[{\"quantity\":1}]}",
+						List.of("items[0].productId")),
+				arguments("productId uuid 형식 아님",
+						"{\"purchasePath\":\"direct\",\"items\":[{\"productId\":\"abc\",\"quantity\":1}]}",
+						List.of("items[0].productId")),
+				arguments("productId 줄인 uuid(UUID.fromString은 받아 줌)",
+						"{\"purchasePath\":\"direct\",\"items\":[{\"productId\":\"1-1-1-1-1\",\"quantity\":1}]}",
+						List.of("items[0].productId")),
+				arguments("같은 productId 두 번",
+						"{\"purchasePath\":\"cart\",\"items\":[" + item + ",{\"productId\":\"P2\",\"quantity\":1},"
+								+ "{\"productId\":\"P1\",\"quantity\":2}]}",
+						List.of("items[2].productId")),
+				arguments("quantity 없음", "{\"purchasePath\":\"direct\",\"items\":[{\"productId\":\"P1\"}]}",
+						List.of("items[0].quantity")),
+				arguments("quantity null",
+						"{\"purchasePath\":\"direct\",\"items\":[{\"productId\":\"P1\",\"quantity\":null}]}",
+						List.of("items[0].quantity")),
+				arguments("quantity 소수",
+						"{\"purchasePath\":\"direct\",\"items\":[{\"productId\":\"P1\",\"quantity\":1.5}]}",
+						List.of("items[0].quantity")),
+				arguments("quantity 문자열",
+						"{\"purchasePath\":\"direct\",\"items\":[{\"productId\":\"P1\",\"quantity\":\"2\"}]}",
+						List.of("items[0].quantity")),
+				arguments("여러 오류를 한 번에", "{\"purchasePath\":\"gift\",\"payLabel\":\"" + "a".repeat(51)
+						+ "\",\"items\":[{\"productId\":\"abc\"}," + item + "]}",
+						List.of("purchasePath", "payLabel", "items[0].productId", "items[0].quantity")));
+	}
+
+	@Test
+	@DisplayName("payLabel은 50자(코드 포인트 기준)까지 받는다")
+	void acceptsPayLabelUpTo50Characters() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		// 이모지는 UTF-16으로 두 칸이지만 한 글자로 센다.
+		String payLabel = "💳".repeat(50);
+
+		order(consumerId, """
+				{"purchasePath":"direct","items":[{"productId":"%s","quantity":1}],"payLabel":"%s"}"""
+			.formatted(productId, payLabel))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.payLabel").value(payLabel));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "", "{", "[]", "{\"purchasePath\":\"direct\",\"items\":{}}",
+			"{\"purchasePath\":\"direct\",\"items\":[1]}" })
+	@DisplayName("JSON으로 읽을 수 없거나 구조가 다른 본문은 400 INVALID_INPUT이다")
+	void rejectsUnreadableBody(String body) throws Exception {
+		UUID consumerId = insertConsumer("active");
+
+		assertError(order(consumerId, body).andReturn(), 400, "INVALID_INPUT");
+		assertThat(countOrders(consumerId)).isZero();
+	}
+
 	// ===== 도우미 =====
+
+	private static void assertInvalidFields(MvcResult result, List<String> fields) throws Exception {
+		assertError(result, 400, "INVALID_INPUT");
+		String body = body(result);
+		List<Map<String, Object>> actual = JsonPath.read(body, "$.error.details.fields");
+		assertThat(actual).allSatisfy((field) -> assertThat(field).containsOnlyKeys("field", "reason"));
+		assertThat(actual).extracting((field) -> field.get("field")).containsExactlyInAnyOrderElementsOf(fields);
+		assertThat(actual).extracting((field) -> (String) field.get("reason")).allMatch((reason) -> !reason.isBlank());
+	}
 
 	/** 공통 오류 형식 { "error": { code, message, requestId, details } }. */
 	private static void assertError(MvcResult result, int status, String code) throws Exception {

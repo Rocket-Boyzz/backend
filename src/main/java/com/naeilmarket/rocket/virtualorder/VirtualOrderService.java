@@ -18,6 +18,7 @@ import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.consumer.Consumer;
 import com.naeilmarket.rocket.consumer.ConsumerRepository;
+import com.naeilmarket.rocket.virtualorder.VirtualOrderRequestValidator.OrderLine;
 import com.naeilmarket.rocket.virtualorder.VirtualOrderStore.ListedProduct;
 
 /**
@@ -51,15 +52,12 @@ public class VirtualOrderService {
 	 * @param account 토큰의 계정. 주문자는 항상 이 계정이다
 	 * @param request 요청 본문
 	 * @throws BusinessException 소비자가 아니면 {@code FORBIDDEN}, 소비자 계정이 없으면 {@code UNAUTHORIZED},
-	 * 탈퇴한 소비자면 {@code ACCOUNT_WITHDRAWN}
+	 * 탈퇴한 소비자면 {@code ACCOUNT_WITHDRAWN}, 본문 형식 오류면 {@code INVALID_INPUT}
 	 */
 	@Transactional
 	public VirtualOrderResponse place(AuthenticatedAccount account, VirtualOrderRequest request) {
 		checkConsumer(account);
-		List<OrderLine> lines = request.items()
-			.stream()
-			.map((item) -> new OrderLine(UUID.fromString(item.productId()), item.quantity().intValue()))
-			.toList();
+		List<OrderLine> lines = VirtualOrderRequestValidator.validate(request);
 
 		Map<UUID, ListedProduct> products = this.store
 			.findListedProducts(lines.stream().map(OrderLine::productId).toList())
@@ -98,9 +96,6 @@ public class VirtualOrderService {
 		if (consumer.isWithdrawn()) {
 			throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
 		}
-	}
-
-	private record OrderLine(UUID productId, int quantity) {
 	}
 
 }
