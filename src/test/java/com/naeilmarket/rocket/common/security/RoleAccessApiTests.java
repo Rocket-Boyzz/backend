@@ -213,6 +213,30 @@ class RoleAccessApiTests {
 	}
 
 	@Test
+	@DisplayName("가입용 토큰은 가입 완료(PUT /consumers/me/profile)에서만 통과하고 다른 규칙 경로에서는 401이다")
+	void signupTokenOnlyOnProfilePath() throws Exception {
+		String signupToken = "Bearer " + this.tokens.issueSignupToken("kakao", "uid-" + UUID.randomUUID());
+
+		assertThat(this.mvc
+			.perform(request(HttpMethod.PUT, "/api/v1/consumers/me/profile").header(HttpHeaders.AUTHORIZATION,
+					signupToken))
+			.andReturn()
+			.getResponse()
+			.getStatus()).isEqualTo(200);
+		rules().filter((rule) -> !(rule.method() == HttpMethod.PUT && rule.path().equals("/api/v1/consumers/me/profile")))
+			.forEach((rule) -> {
+				try {
+					assertError(this.mvc
+						.perform(request(rule.method(), rule.path()).header(HttpHeaders.AUTHORIZATION, signupToken))
+						.andReturn(), 401, ErrorCode.UNAUTHORIZED);
+				}
+				catch (Exception ex) {
+					throw new AssertionError(rule + " failed", ex);
+				}
+			});
+	}
+
+	@Test
 	@DisplayName("기업 A가 기업 B 상품의 지표를 요청하면 403 FORBIDDEN_COMPANY이고 B의 데이터가 응답에 없다")
 	void companyCannotReadOtherCompanyProduct() throws Exception {
 		MvcResult result = this.mvc

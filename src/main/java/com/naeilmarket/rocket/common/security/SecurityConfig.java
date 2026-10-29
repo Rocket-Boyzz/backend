@@ -18,6 +18,9 @@ import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationManagerResolver;
+import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -25,6 +28,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -43,7 +47,8 @@ import com.naeilmarket.rocket.common.web.RequestIdFilter;
  * 인증 설정(ADR-008, ADR 2026-10-29-jwt-auth).
  *
  * <ul>
- * <li>세션을 두지 않는다(STATELESS). 인증은 {@code Authorization: Bearer {accessToken}}만 본다.</li>
+ * <li>세션을 두지 않는다(STATELESS). 인증은 {@code Authorization: Bearer {accessToken}}만 본다. 가입 완료 경로
+ * ({@code PUT /consumers/me/profile})만 가입용 토큰(signupToken)도 받는다(ADR 2026-10-29-oauth-social-login).</li>
  * <li>formLogin·httpBasic·Spring Security 기본 로그아웃은 끈다. 로그인·로그아웃은 각 API가 맡는다.</li>
  * <li>CSRF 보호는 끈다. 인증 정보가 쿠키가 아니라 헤더라 다른 사이트가 대신 실어 보낼 수 없다.
  * 쿠키를 쓰는 {@code /auth/refresh}는 refreshToken 쿠키의 SameSite=Lax로 다른 사이트의 POST에 쿠키가 실리지 않게 하고,
@@ -62,7 +67,7 @@ public class SecurityConfig {
 
 	/**
 	 * 인증 없이 부를 수 있는 경로. 이 경로에서는 Authorization 헤더를 읽지 않는다.
-	 * 소셜 로그인(#1)·사업자등록번호 확인(#4)은 아직 구현 전이지만 명세의 호출자(비회원)대로 미리 열어 둔다.
+	 * 사업자등록번호 확인(#4)은 아직 구현 전이지만 명세의 호출자(비회원)대로 미리 열어 둔다.
 	 */
 	static final RequestMatcher PUBLIC_PATHS = new OrRequestMatcher(List.of(
 			PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/consumers/oauth/{provider}"),
@@ -112,7 +117,7 @@ public class SecurityConfig {
 	}
 
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder jwtDecoder,
+	SecurityFilterChain securityFilterChain(HttpSecurity http, JwtTokenService tokens,
 			AuthenticationEntryPoint entryPoint, AccessDeniedHandler accessDeniedHandler) throws Exception {
 		http.sessionManagement((session) -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			.csrf(AbstractHttpConfigurer::disable)
@@ -133,7 +138,7 @@ public class SecurityConfig {
 			.oauth2ResourceServer((resourceServer) -> resourceServer.bearerTokenResolver(bearerTokenResolver())
 				.authenticationEntryPoint(entryPoint)
 				.accessDeniedHandler(accessDeniedHandler)
-				.jwt((jwt) -> jwt.decoder(jwtDecoder).jwtAuthenticationConverter(authenticationConverter())))
+				.authenticationManagerResolver(authenticationManagerResolver(tokens)))
 			.exceptionHandling((exceptions) -> exceptions.authenticationEntryPoint(entryPoint)
 				.accessDeniedHandler(accessDeniedHandler));
 		return http.build();
@@ -149,12 +154,34 @@ public class SecurityConfig {
 	}
 
 	/**
+	 * 경로에 따라 토큰 검증기를 고른다. 가입 완료 경로는 accessToken과 가입용 토큰을, 나머지는 accessToken만 받는다.
+	 * 그래서 가입용 토큰을 다른 경로에 보내면 지금처럼 401이다.
+	 */
+	private static AuthenticationManagerResolver<HttpServletRequest> authenticationManagerResolver(
+			JwtTokenService tokens) {
+		AuthenticationManager accessOnly = authenticationManager(tokens.accessTokenDecoder());
+		AuthenticationManager accessOrSignup = authenticationManager(tokens.accessOrSignupTokenDecoder());
+		return (request) -> RoleAccessRules.SIGNUP_PROFILE_PATH.matches(request) ? accessOrSignup : accessOnly;
+	}
+
+	private static AuthenticationManager authenticationManager(JwtDecoder decoder) {
+		JwtAuthenticationProvider provider = new JwtAuthenticationProvider(decoder);
+		provider.setJwtAuthenticationConverter(authenticationConverter());
+		return new ProviderManager(provider);
+	}
+
+	/**
 	 * 검증을 마친 accessToken을 {@link AuthenticatedAccount} 주체로 바꾼다.
 	 * 권한에는 {@code ROLE_CONSUMER}·{@code ROLE_COMPANY}·{@code ROLE_OPERATOR}를 하나 넣는다. {@link RoleAccessRules}가 이 값으로
-	 * 역할을 거른다.
+	 * 역할을 거른다. 가입용 토큰(가입 완료 경로에서만 검증을 통과한다)은 {@link JwtTokenService.SignupClaims} 주체와
+	 * {@code ROLE_SIGNUP} 권한이 된다.
 	 */
 	private static Converter<Jwt, AbstractAuthenticationToken> authenticationConverter() {
 		return (jwt) -> {
+			if (JwtTokenService.isSignupToken(jwt)) {
+				return UsernamePasswordAuthenticationToken.authenticated(JwtTokenService.toSignupClaims(jwt), null,
+						List.of(new SimpleGrantedAuthority("ROLE_" + RoleAccessRules.SIGNUP)));
+			}
 			AuthenticatedAccount account = JwtTokenService.toAccount(jwt);
 			return UsernamePasswordAuthenticationToken.authenticated(account, null,
 					List.of(new SimpleGrantedAuthority("ROLE_" + account.role().name())));

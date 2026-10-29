@@ -15,7 +15,7 @@ import com.naeilmarket.rocket.common.persistence.UniqueConstraints;
  * 소셜 로그인으로 처음 온 소비자의 가입. OAuth 확인 뒤 받은 provider·providerUid와 프로필 입력
  * (닉네임·연령대·성별)으로 consumer와 consumerIdentity를 한 트랜잭션에서 만든다. 서버에 임시 저장하지 않는다(ADR-005).
  *
- * <p>가입용 토큰 발급·검증과 HTTP 엔드포인트는 ROC-109·ROC-119에서 붙인다.
+ * <p>HTTP 엔드포인트는 PUT /api/v1/consumers/me/profile(가입용 토큰으로 호출, {@link ConsumerController})이다.
  */
 @Service
 public class ConsumerSignupService {
@@ -23,6 +23,9 @@ public class ConsumerSignupService {
 	static final String NICKNAME_UNIQUE_CONSTRAINT = "consumer_nickname_key";
 
 	static final String IDENTITY_UNIQUE_CONSTRAINT = "consumerIdentity_provider_providerUid_key";
+
+	/** 같은 로그인 수단으로 다시 가입할 때(409 CONFLICT)의 메시지. 가입 완료 API도 같은 메시지를 쓴다. */
+	static final String ALREADY_SIGNED_UP_MESSAGE = "이미 가입된 계정입니다.";
 
 	private final ConsumerRepository consumers;
 
@@ -100,7 +103,7 @@ public class ConsumerSignupService {
 	}
 
 	private static BusinessException alreadySignedUp() {
-		return new BusinessException(ErrorCode.CONFLICT, "이미 가입된 계정입니다.", Map.of());
+		return new BusinessException(ErrorCode.CONFLICT, ALREADY_SIGNED_UP_MESSAGE, Map.of());
 	}
 
 }

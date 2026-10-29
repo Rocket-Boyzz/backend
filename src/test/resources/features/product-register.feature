@@ -48,7 +48,7 @@ Feature: 진열 요청과 운영자 승인
     Then 응답 상태 코드는 404다
 
   # 메모: 승인 전 상품 이벤트를 거부할지(오류) 조용히 버릴지(202, 저장 0건)는 백엔드 API 명세 확인 필요
-  @TC-REG-007 @P0 @AC-07 @BE @E2E @todo
+  @TC-REG-007 @P0 @AC-07 @BE @API @todo
   Scenario: 승인 전 상품에 대한 행동 이벤트는 저장하지 않는다
     Given D1의 상태가 pending이고
     When 소비자가 D1 상품의 상세 조회 이벤트를 보내면
