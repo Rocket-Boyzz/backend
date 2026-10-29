@@ -256,7 +256,7 @@ class VirtualOrderApiTests {
 	}
 
 	@Test
-	@DisplayName("주문해도 행동 이벤트(virtual_purchase)는 만들지 않는다. 구매 이벤트는 브라우저가 POST /events로 따로 보낸다")
+	@DisplayName("ROC-112 범위에서는 주문해도 행동 이벤트(virtual_purchase)를 만들지 않는다(ROC-117에서 주문 API가 같은 트랜잭션에서 기록, 공통 ADR-028)")
 	void doesNotWriteBehaviorEvent() throws Exception {
 		UUID consumerId = insertConsumer("active");
 		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
