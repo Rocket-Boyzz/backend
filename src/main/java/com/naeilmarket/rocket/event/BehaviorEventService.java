@@ -11,6 +11,8 @@ import tools.jackson.databind.JsonNode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.consumer.Consumer;
@@ -25,6 +27,7 @@ import com.naeilmarket.rocket.product.ProductRepository;
  * <p>
  * 지킬 것:
  * <ul>
+ * <li>소비자 상태를 입력 검사보다 먼저 확인한다. 탈퇴했으면 403 {@code ACCOUNT_WITHDRAWN}, 행이 없으면 401 {@code UNAUTHORIZED}.</li>
  * <li>consumerId는 토큰에서, ageGroup·gender는 소비자 행에서, categoryId는 받은 시점의 상품에서 채운다. 클라이언트가 같은 이름의
  * 값을 보내도 읽지 않는다.</li>
  * </ul>
@@ -51,7 +54,7 @@ public class BehaviorEventService {
 	@Transactional
 	public BehaviorEventRecordResult collect(AuthenticatedAccount account, JsonNode events) {
 		UUID consumerId = Ownership.requireConsumer(account);
-		Consumer consumer = this.consumers.findById(consumerId).orElseThrow();
+		Consumer consumer = activeConsumer(consumerId);
 		List<ReceivedEvent> received = ReceivedEvent.parseAll(events);
 		Map<UUID, Product> productsById = this.products
 			.findAllById(received.stream().map(ReceivedEvent::productId).distinct().toList())
@@ -61,6 +64,18 @@ public class BehaviorEventService {
 			.map((event) -> event.toNew(consumer, productsById.get(event.productId()).getCategoryId()))
 			.toList();
 		return this.recorder.record(toRecord);
+	}
+
+	/**
+	 * accessToken은 만료까지 유효하므로(ADR-008) 탈퇴 뒤에도 남은 토큰으로 들어올 수 있다. 행이 없으면 토큰의 계정을 알 수 없어 401로 본다.
+	 */
+	private Consumer activeConsumer(UUID consumerId) {
+		Consumer consumer = this.consumers.findById(consumerId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+		if (consumer.isWithdrawn()) {
+			throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
+		}
+		return consumer;
 	}
 
 }

@@ -194,6 +194,31 @@ class BehaviorEventApiTests {
 		assertThat(countRows(idOf(event))).isZero();
 	}
 
+	// ===== 소비자 상태 =====
+
+	@Test
+	@DisplayName("탈퇴한 소비자의 토큰이면 403 ACCOUNT_WITHDRAWN이고 아무것도 저장하지 않는다")
+	void rejectsWithdrawnConsumer() throws Exception {
+		UUID withdrawn = insertConsumer("withdrawn");
+		Map<String, Object> event = view();
+
+		MvcResult result = send(withdrawn, event).andReturn();
+
+		assertError(result, 403, ErrorCode.ACCOUNT_WITHDRAWN);
+		assertThat(countRows(idOf(event))).isZero();
+	}
+
+	@Test
+	@DisplayName("토큰의 소비자 행이 없으면 401 UNAUTHORIZED이고 아무것도 저장하지 않는다")
+	void rejectsUnknownConsumer() throws Exception {
+		Map<String, Object> event = view();
+
+		MvcResult result = send(UUID.randomUUID(), event).andReturn();
+
+		assertError(result, 401, ErrorCode.UNAUTHORIZED);
+		assertThat(countRows(idOf(event))).isZero();
+	}
+
 	// ===== 도우미 =====
 
 	private Map<String, Object> event(BehaviorEventType type) {
