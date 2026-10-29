@@ -11,7 +11,7 @@
 | 빌드 | Gradle (Groovy DSL), wrapper 9.8.2 |
 | 패키지 | `com.naeilmarket.rocket` |
 | DB | PostgreSQL 17, 스키마는 Flyway 마이그레이션(`src/main/resources/db/migration`) |
-| 의존성 | Spring Web MVC, Validation, Spring Data JPA, Flyway, PostgreSQL JDBC, Actuator, DevTools, Spring Security·OAuth2 Resource Server(JWT 인증, Nimbus), Spring Security Crypto·Bouncy Castle(scrypt 비밀번호 해시), Testcontainers(테스트) |
+| 의존성 | Spring Web MVC, Validation, Spring Data JPA, Flyway, PostgreSQL JDBC, Actuator, DevTools, Spring Security·OAuth2 Resource Server(JWT 인증, Nimbus), Spring Security Crypto·Bouncy Castle(scrypt 비밀번호 해시), AWS SDK for Java v2 S3(이미지 저장), Testcontainers(테스트) |
 
 ## 실행
 
@@ -32,6 +32,10 @@
    | `DB_URL` | 애플리케이션 JDBC URL |
    | `DB_USERNAME`, `DB_PASSWORD` | DB 계정. compose가 같은 값으로 계정을 만듭니다 |
    | `JWT_SECRET` | JWT 서명 키(HS256). 32바이트 이상. 예: `openssl rand -base64 48` 결과 |
+   | `STORAGE_TYPE` | 이미지 저장소 `local`(비우면 기본, `build/local-storage` 폴더) 또는 `s3` |
+   | `IMAGE_PUBLIC_BASE_URL` | 이미지 공개 주소 앞부분(예: CloudFront 주소). 응답 `url` = 이 값 + `/` + storageKey. `local`에서는 비워도 됩니다 |
+   | `S3_BUCKET`, `S3_REGION` | `s3`일 때 버킷 이름과 리전(예: `ap-northeast-2`) |
+   | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 자격 증명. AWS SDK가 **OS 환경변수**(또는 `~/.aws` 프로필, IAM 역할)에서 직접 읽어 `.env`에 써도 전달되지 않습니다. 로컬에서 S3를 쓰려면 셸 환경변수로 넣습니다 |
 
 2. 로컬 PostgreSQL 17을 띄웁니다.
 
@@ -45,7 +49,7 @@
    ./gradlew bootRun
    ```
 
-배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`)를 넣습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
+배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 이미지 저장소는 `STORAGE_TYPE=s3`·`S3_BUCKET`·`S3_REGION`·`IMAGE_PUBLIC_BASE_URL`)를 넣습니다. S3 자격 증명은 IAM 역할을 권장합니다. `s3`인데 버킷·리전·공개 주소가 비어 있으면 기동하지 않습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
 
 DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼륨까지 지운 뒤 다시 띄웁니다.
 
@@ -67,6 +71,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/operator/product-reviews?status=&companyId=&cursor=&size=` | 운영자 심사 목록(운영자). 200 `{ items: [{ id, company: { id, name }, productName, status, submittedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}` | 운영자 심사 상세(운영자). 200 `{ id, status, submittedAt, reviewedAt, reason, company, productDraftId, revision, mainProductImage, latestProductCheck, history }` |
 | `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/approve` | 승인(운영자). 진열 상품을 만든다. 200 `{ productReviewId, status, productDraftStatus, productId, listedAt }`. 반려는 ROC-130 |
+| `POST http://localhost:8080/api/v1/product-images` | 대표 이미지 업로드(기업, `multipart/form-data` 파트 `file` 1개). 201 `{ id, imageType: upload, mimeType, byteSize, url, createdAt }`. JPG·PNG·WebP(내용·최소 구조로 판정), 최대 5MB |
 
 상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에, 진열 중 수정·재심사 차단(`PRODUCT_LISTED`)은 `docs/adr/2026-10-29-listed-product-edit-lock.md`에 있습니다.
 
@@ -90,6 +95,8 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | 결과 | hit가 없으면 `pass`, 하나라도 있으면 `fail` |
 
 진열 요청 확인 순서: 404 → 403 → 헤더 400 → 같은 키 재생 → 상태 409(승인 `PRODUCT_LISTED`·대기 `REVIEW_ALREADY_PENDING`·반려 `CONFLICT`) → `NO_REVISION` → `REQUIRED_FIELD_MISSING`(필수 텍스트 비었음·이미지 행 없음·다른 기업 이미지, 빠진 항목 모두 `details.fields`) → `CONTENT_CHECK_FAILED`(`details.hits` = 그 검사의 hits). 검사 행이 없는 최신 수정본(ROC-129 이전 저장)은 진열 요청 때 먼저 검사해 행을 따로 커밋하고 그 결과로 판단합니다. 실패한 진열 요청은 멱등 기록이 롤백되므로, 고친 수정본을 저장한 뒤 같은 키로 다시 보내면 다시 실행됩니다.
+
+이미지 업로드의 형식·구조 판정·크기 설정·저장소(local·s3)·storageKey(`product-images/{imageId}.{jpg|png|webp}`, 공개 URL에 기업 ID를 넣지 않음)·실패 처리는 `docs/adr/2026-10-29-product-image-upload.md`에 있습니다. 로컬 기본 저장소는 `build/local-storage` 폴더에 쓰고(`./gradlew clean`으로 지워짐, 기동 때 WARN 로그), 저장한 이미지를 내려 주는 엔드포인트는 없습니다. S3 호출 시간 상한·재시도는 `rocket.storage.s3.api-call-timeout`(30s)·`api-call-attempt-timeout`(10s)·`max-retries`(2)입니다. 최대 크기(`rocket.product-image.max-bytes`)를 바꾸면 `spring.servlet.multipart.max-file-size`·`max-request-size`도 그보다 크게 함께 바꿉니다.
 
 테스트:
 
@@ -265,7 +272,9 @@ src/main/java/com/naeilmarket/rocket/
 ├── operator/                                운영자 계정 엔티티, 로그인 API(OperatorController)·서비스
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(TokenRefreshService)
 ├── category/                                카테고리 엔티티(읽기 전용)
-├── productimage/                            상품 이미지 엔티티(읽기 전용, 업로드는 ROC-121)
+├── productimage/                            대표 이미지 업로드 API(ProductImageController)·서비스, 이미지 엔티티,
+│   │                                        내용(매직 바이트·최소 구조)으로 형식 판정(ImageFormat), 최대 크기 설정(rocket.product-image.*)
+│   └── storage/                             저장소 추상화 ImageStorage, local(폴더)·s3(AWS SDK) 구현, rocket.storage.* 설정
 ├── product/                                 진열 상품 엔티티(Product, 승인 때 생성). 공개 상품 API는 ROC-111
 ├── contentcheck/                            금지어 목록 읽기(ContentCheckConfig, rocket.content-check.*)·매칭(BannedTermMatcher)
 ├── productdraft/                            상품 등록 건 API(ProductDraftController)·서비스, 등록 건·수정본 엔티티,
@@ -296,4 +305,3 @@ src/main/java/com/naeilmarket/rocket/
 
 - 소비자 OAuth 로그인(ROC-119)
 - Spring Data Redis(AI 작업 상태·중복 요청 방지), RestClient(AI 서버 호출)
-- S3 업로드(AWS SDK)
