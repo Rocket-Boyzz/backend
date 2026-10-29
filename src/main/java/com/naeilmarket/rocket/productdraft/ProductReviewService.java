@@ -41,7 +41,8 @@ import com.naeilmarket.rocket.productimage.ProductImageRepository;
  * <ul>
  * <li>테스트 상품은 운영자 승인 때만 진열 상품(product)이 생긴다(BR-002, AC-07). 승인 전 등록 건에는 product 행이 없다.</li>
  * <li>진열 상품에는 회사명·사업자등록번호를 옮기지 않는다(BR-003). 소유 기업 ID만 남는다.</li>
- * <li>진열 요청 확인 순서: 등록 건 없음(404) → 다른 기업(403) → Idempotency-Key 헤더(400) → 같은 키 재생 → 상태 조건(409) →
+ * <li>진열 요청 확인 순서: 등록 건 없음(404) → 다른 기업(403) → Idempotency-Key 헤더(400) → 같은 키 재생 → 상태 조건(409: 승인된
+ * 등록 건 {@code PRODUCT_LISTED}, 심사 대기 {@code REVIEW_ALREADY_PENDING}, 반려 {@code CONFLICT}) →
  * 수정본 없음(400 {@code NO_REVISION}) → 필수 정보·대표 이미지(400 {@code REQUIRED_FIELD_MISSING}) → 최신 수정본의 최신 문구 검사가
  * pass가 아님(400 {@code CONTENT_CHECK_FAILED}, ADR-017·AC-06, ADR 2026-10-29-content-check).</li>
  * <li>반려와 반려된 등록 건의 재요청은 ROC-130에서 붙인다.</li>
@@ -104,7 +105,8 @@ public class ProductReviewService {
 	 * 처음 만든 심사를 돌려준다.
 	 * @param idempotencyKeyHeader {@link IdempotencyService#header}. 소유 확인 뒤에 읽는다
 	 * @throws BusinessException 404 {@code DRAFT_NOT_FOUND}, 403 {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_INPUT}(헤더),
-	 * 409 {@code CONFLICT}(같은 키로 다른 등록 건, 승인·반려된 등록 건), 409 {@code REVIEW_ALREADY_PENDING}, 400
+	 * 409 {@code CONFLICT}(같은 키로 다른 등록 건, 반려된 등록 건), 409 {@code PRODUCT_LISTED}(승인된 등록 건), 409
+	 * {@code REVIEW_ALREADY_PENDING}, 400
 	 * {@code NO_REVISION}, 400 {@code REQUIRED_FIELD_MISSING}, 400 {@code CONTENT_CHECK_FAILED}
 	 */
 	public Submitted submit(AuthenticatedAccount account, UUID productDraftId,
@@ -255,7 +257,7 @@ public class ProductReviewService {
 		ProductDraft draft = this.drafts.findByIdForUpdate(review.getProductDraftId()).orElseThrow();
 		if (!ProductDraft.STATUS_PENDING.equals(draft.getStatus()) || draft.getProductId() != null) {
 			// 대기 중인 심사의 등록 건은 언제나 pending이고 진열 상품이 없다. 어긋난 데이터(직접 수정 등)로 진열하지 않게 막는다.
-			// 첫 승인만 다룬다. 재승인(이미 진열 상품이 있는 등록 건)은 지금 흐름상 생기지 않는다(진열 중 수정은 ROC-132).
+			// 첫 승인만 다룬다. 재승인(이미 진열 상품이 있는 등록 건)은 지금 흐름상 생기지 않는다(승인된 등록 건은 진열 요청이 409 PRODUCT_LISTED, ROC-132).
 			throw new BusinessException(ErrorCode.CONFLICT);
 		}
 		ProductRevision revision = this.revisions.findById(review.getProductRevisionId()).orElseThrow();
@@ -286,11 +288,15 @@ public class ProductReviewService {
 	 * 진열 요청 조건을 확인하고 심사 대기를 만든다. 등록 건 행을 잠근 상태에서 부른다.
 	 */
 	private UUID createPendingReview(ProductDraft draft) {
+		// 승인된 등록 건은 진열 중이라 재심사하지 않는다(BR-018). 수정본 저장과 같은 코드로 응답해 프론트가 같은 안내를 쓴다.
+		// 같은 키 재요청은 이 작업 전에 재생되므로 승인 뒤에도 처음 응답(201)을 받는다.
+		if (draft.isListed()) {
+			throw new BusinessException(ErrorCode.PRODUCT_LISTED);
+		}
 		switch (draft.getStatus()) {
 			case ProductDraft.STATUS_PENDING -> throw new BusinessException(ErrorCode.REVIEW_ALREADY_PENDING);
-			// 승인된 등록 건은 진열 중이라 다시 요청할 수 없다(BR-018). 반려된 등록 건의 재요청은 ROC-130에서 연다.
-			case ProductDraft.STATUS_APPROVED, ProductDraft.STATUS_REJECTED ->
-				throw new BusinessException(ErrorCode.CONFLICT);
+			// 반려된 등록 건의 재요청은 ROC-130에서 연다.
+			case ProductDraft.STATUS_REJECTED -> throw new BusinessException(ErrorCode.CONFLICT);
 			default -> {
 				// draft만 진열 요청할 수 있다.
 			}

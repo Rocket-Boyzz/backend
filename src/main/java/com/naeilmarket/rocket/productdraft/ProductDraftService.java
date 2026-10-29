@@ -37,7 +37,8 @@ import com.naeilmarket.rocket.productimage.ProductImageRepository;
  * <li>수정본은 저장할 때마다 새 행이다. 기존 행은 고치지 않는다.</li>
  * <li>수정본을 저장할 때마다 같은 트랜잭션에서 문구 검사를 하고 결과 행을 남긴다(AIR-004). 금지어가 있어도 저장은 성공한다. 차단은 진열
  * 요청에서 한다(ADR 2026-10-29-content-check).</li>
- * <li>심사 대기·진열 중 저장 차단(ROC-132)은 아직 없다.</li>
+ * <li>승인돼 진열된 등록 건(상품을 내린 것 포함)에는 수정본을 저장하지 않는다. 409 {@code PRODUCT_LISTED}(BR-018, ADR
+ * 2026-10-29-listed-product-edit-lock). 심사 대기(pending) 중 저장은 막지 않는다({@code REVIEW_PENDING}은 확인 필요).</li>
  * </ul>
  */
 @Service
@@ -101,7 +102,8 @@ public class ProductDraftService {
 	 * 등록 건에 새 수정본을 저장하고 등록 건의 최신 수정본·updatedAt을 바꾼 뒤, 새 수정본의 문구 검사 결과를 같은 트랜잭션에서 남긴다.
 	 *
 	 * <p>
-	 * 검증 순서(앞에서 걸린 하나만 응답): 등록 건 없음(404) → 다른 기업(403) → 필수값 누락(빠진 항목 모두) → 가격·카테고리가
+	 * 검증 순서(앞에서 걸린 하나만 응답): 등록 건 없음(404) → 다른 기업(403) → 진열된 등록 건(409 {@code PRODUCT_LISTED}) →
+	 * 필수값 누락(빠진 항목 모두) → 가격·카테고리가
 	 * 정수가 아님(400 {@code INVALID_INPUT}) → 테스트 가격 → 키워드 개수 → 카테고리·대표 이미지(400 {@code INVALID_INPUT},
 	 * 둘 다 틀리면 둘 다 fields에).
 	 */
@@ -111,6 +113,11 @@ public class ProductDraftService {
 		ProductDraft draft = this.drafts.findByIdForUpdate(productDraftId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.DRAFT_NOT_FOUND));
 		UUID companyId = Ownership.requireOwnedBy(account, draft.getCompanyId());
+		// 진열 중 수정은 하지 않는다(BR-018). 입력 검증보다 먼저라 본문이 틀려도 409다. 등록 건 행 잠금 아래에서 보므로, 승인과
+		// 동시에 들어온 저장은 승인보다 먼저 커밋되거나(승인은 심사 대상 수정본으로 진열) 승인 뒤 approved를 읽고 409가 된다.
+		if (draft.isListed()) {
+			throw new BusinessException(ErrorCode.PRODUCT_LISTED);
+		}
 
 		RevisionContent content = validate(companyId, (input != null) ? input : RevisionInput.EMPTY);
 
