@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.event;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -24,7 +25,7 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
  * <ul>
  * <li>모든 이벤트: {@code id}·{@code productId}는 UUID 문자열, {@code eventType}은 impression·product_view·cart_add 중
  * 하나, {@code presentedPrice}는 1 이상의 JSON 정수, {@code occurredAt}은 시간대(Z 또는 오프셋)가 있는 ISO 8601 시각
- * 문자열.</li>
+ * 문자열이고 UTC 연도가 0001~9999.</li>
  * <li>virtual_purchase는 다른 값이 모두 맞아도 거부한다. 가상 구매 이벤트는 가상 주문 API가 주문 저장과 같은 트랜잭션에서
  * 기록한다(ADR-028). 그래서 {@code quantity}·{@code virtualOrderId}도 어떤 이벤트에든 있으면 거부한다. JSON null은 없는 것으로
  * 본다.</li>
@@ -45,6 +46,14 @@ final class ReceivedEventParser {
 	static final String EVENT_INDEXES_DETAIL = "eventIndexes";
 
 	static final int MIN_PRESENTED_PRICE = 1;
+
+	/**
+	 * occurredAt으로 받는 UTC 연도 범위(ISO 8601 기본 4자리 연도). 업무상 미래·과거 제한이 아니라 저장할 수 있는 시각인지만
+	 * 본다. 이 범위를 넘는 시각(예: +300000년)은 timestamptz에 넣지 못해 검사하지 않으면 500이 된다.
+	 */
+	static final int MIN_OCCURRED_YEAR = 1;
+
+	static final int MAX_OCCURRED_YEAR = 9999;
 
 	// 8-4-4-4-12 16진수만 받는다. UUID.fromString은 "1-1-1-1-1"처럼 자리수가 모자란 값도 받아 다른 id로 바꾼다.
 	private static final Pattern UUID_FORMAT = Pattern
@@ -138,7 +147,7 @@ final class ReceivedEventParser {
 		return (number >= min && number <= max) ? Optional.of(number) : Optional.empty();
 	}
 
-	// 시간대가 없는 시각(2026-10-20T05:58:10)은 어느 시각인지 정할 수 없어 거부한다.
+	// 시간대가 없는 시각(2026-10-20T05:58:10)은 어느 시각인지 정할 수 없어 거부한다. 연도는 UTC로 바꾼 뒤 본다.
 	private static Optional<Instant> instant(JsonNode value) {
 		return string(value).flatMap((text) -> {
 			try {
@@ -147,6 +156,9 @@ final class ReceivedEventParser {
 			catch (DateTimeParseException ex) {
 				return Optional.empty();
 			}
+		}).filter((instant) -> {
+			int year = instant.atOffset(ZoneOffset.UTC).getYear();
+			return year >= MIN_OCCURRED_YEAR && year <= MAX_OCCURRED_YEAR;
 		});
 	}
 

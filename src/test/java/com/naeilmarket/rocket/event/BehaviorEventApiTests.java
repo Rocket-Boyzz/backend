@@ -308,6 +308,10 @@ class BehaviorEventApiTests {
 				invalid("occurredAt 시간대 없음", VIEW, (e) -> e.put("occurredAt", "2026-10-20T05:58:10")),
 				invalid("occurredAt 형식 아님", VIEW, (e) -> e.put("occurredAt", "어제 오후")),
 				invalid("occurredAt 숫자(epoch)", VIEW, (e) -> e.put("occurredAt", 1_760_939_890)),
+				invalid("occurredAt 연도 9999 초과", VIEW, (e) -> e.put("occurredAt", "+300000-01-01T00:00:00Z")),
+				invalid("occurredAt 연도 10000", VIEW, (e) -> e.put("occurredAt", "+10000-01-01T00:00:00Z")),
+				invalid("occurredAt 연도 0000", VIEW, (e) -> e.put("occurredAt", "0000-12-31T23:59:59Z")),
+				invalid("occurredAt 음수 연도", VIEW, (e) -> e.put("occurredAt", "-0001-01-01T00:00:00Z")),
 				// quantity·virtualOrderId는 어떤 이벤트에도 받지 않는다(ADR-028)
 				invalid("product_view에 quantity", VIEW, (e) -> e.put("quantity", 1)),
 				invalid("product_view에 virtualOrderId", VIEW,
@@ -410,6 +414,20 @@ class BehaviorEventApiTests {
 		assertThat(row(idOf(priciest))).containsEntry("presentedPrice", Integer.MAX_VALUE);
 		assertThat(timestamp(idOf(fraction), "occurredAt")).isEqualTo(Instant.parse("2026-10-20T05:58:10.123456Z"));
 		assertThat(timestamp(idOf(offset), "occurredAt")).isEqualTo(Instant.parse(OCCURRED_AT));
+	}
+
+	@Test
+	@DisplayName("occurredAt은 연도 0001~9999 안이면 미래·과거 제한 없이 받는다")
+	void acceptsOccurredAtWithinStorableYears() throws Exception {
+		Map<String, Object> earliest = view();
+		earliest.put("occurredAt", "0001-01-01T00:00:00Z");
+		Map<String, Object> latest = view();
+		latest.put("occurredAt", "9999-12-31T23:59:59.999999Z");
+
+		send(this.consumerId, earliest, latest).andExpect(status().isAccepted());
+
+		assertThat(timestamp(idOf(earliest), "occurredAt")).isEqualTo(Instant.parse("0001-01-01T00:00:00Z"));
+		assertThat(timestamp(idOf(latest), "occurredAt")).isEqualTo(Instant.parse("9999-12-31T23:59:59.999999Z"));
 	}
 
 	@Test
