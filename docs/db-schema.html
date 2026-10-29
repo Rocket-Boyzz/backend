@@ -95,7 +95,8 @@ section.block { margin-bottom: 48px; }
 h2 { font-size: 20px; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
 .block > p { margin: 0 0 16px; color: var(--muted); max-width: 70ch; font-size: 14px; }
 .diagram { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; overflow-x: auto; }
-.diagram pre.mermaid { margin: 0; min-width: 760px; background: transparent; }
+.diagram pre.mermaid { margin: 0; min-width: 1100px; background: transparent; }
+.diagram-note { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
 
 .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 20px; font-size: 13px; color: var(--muted); align-items: center; }
 
@@ -180,11 +181,172 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
     </ul>
 
     <section class="block" id="erd">
-      <h2>표 관계도</h2>
-      <p>외래 키 25개를 모두 그린 그림입니다. 선 이름은 참조하는 컬럼의 뜻입니다. 폭이 좁으면 옆으로 밀어서 보세요.</p>
+      <h2>ERD</h2>
+      <p>표 16개의 컬럼과 키, 외래 키 25개를 까마귀발 표기로 그렸습니다. <code>PK</code> 기본 키, <code>FK</code> 외래 키, <code>UK</code> 중복 불가. 선 끝의 <code>||</code>는 정확히 하나, <code>o|</code>는 없거나 하나, <code>o{</code>는 0개 이상, <code>|{</code>는 1개 이상입니다. 그림이 크면 옆으로 밀어서 보세요.</p>
       <div class="diagram">
 <pre class="mermaid">
 erDiagram
+  consumer {
+    uuid id PK
+    text nickname UK
+    text ageGroup
+    text gender
+    text status
+    timestamptz createdAt
+    timestamptz lastLoginAt
+  }
+  consumerIdentity {
+    uuid id PK
+    uuid consumerId FK
+    text provider
+    text providerUid
+    timestamptz createdAt
+  }
+  company {
+    uuid id PK
+    text name
+    text bizRegNo UK
+    text loginId UK
+    text passwordHash
+    text status
+    timestamptz createdAt
+    timestamptz lastLoginAt
+  }
+  operator {
+    uuid id PK
+    text loginId UK
+    text passwordHash
+    timestamptz createdAt
+    timestamptz lastLoginAt
+  }
+  category {
+    integer id PK
+    integer parentCategoryId FK
+    smallint depth
+    text name
+    text naverCategoryCode
+    boolean isOpen
+    smallint sortOrder
+  }
+  product {
+    uuid id PK
+    text productType
+    integer categoryId FK
+    uuid companyId FK
+    text name
+    integer price
+    text unitLabel
+    text description
+    text[] keywords
+    uuid mainProductImageId FK
+    uuid publishedProductRevisionId FK
+    text status
+    timestamptz listedAt
+    timestamptz createdAt
+    timestamptz updatedAt
+  }
+  categoryPriceStat {
+    uuid id PK
+    integer categoryId FK
+    integer sampleCount
+    integer avgPrice
+    integer refLowPrice
+    integer refHighPrice
+    uuid[] sampleProductIds
+    text methodVersion
+    text status
+    timestamptz computedAt
+  }
+  productImage {
+    uuid id PK
+    uuid companyId FK
+    text imageType
+    text storageKey UK
+    text mimeType
+    integer byteSize
+    timestamptz createdAt
+  }
+  productDraft {
+    uuid id PK
+    uuid companyId FK
+    text entryPath
+    text status
+    uuid latestProductRevisionId FK
+    uuid productId FK, UK
+    timestamptz createdAt
+    timestamptz updatedAt
+  }
+  productRevision {
+    uuid id PK
+    uuid productDraftId FK
+    integer revisionNo
+    text name
+    integer categoryId FK
+    integer price
+    text unitLabel
+    text companyDescription
+    text[] keywords
+    text description
+    uuid mainProductImageId FK
+    timestamptz createdAt
+  }
+  productCheck {
+    uuid id PK
+    uuid productRevisionId FK
+    text result
+    jsonb hits
+    timestamptz checkedAt
+  }
+  productReview {
+    uuid id PK
+    uuid productDraftId FK
+    uuid productRevisionId FK
+    timestamptz submittedAt
+    text status
+    text reason
+    uuid operatorId FK
+    timestamptz reviewedAt
+  }
+  virtualOrder {
+    uuid id PK
+    text orderNo UK
+    uuid consumerId FK
+    text purchasePath
+    integer totalAmount
+    text payLabel
+    timestamptz createdAt
+  }
+  virtualOrderItem {
+    uuid virtualOrderId PK, FK
+    uuid productId PK, FK
+    integer quantity
+    integer presentedPrice
+    text productName
+  }
+  behaviorEvent {
+    uuid id PK
+    text eventType
+    uuid consumerId FK
+    uuid productId FK
+    integer categoryId FK
+    text ageGroup
+    text gender
+    integer presentedPrice
+    integer quantity
+    uuid virtualOrderId FK
+    timestamptz occurredAt
+    timestamptz receivedAt
+  }
+  idempotencyRecord {
+    uuid id PK
+    uuid accountId
+    text accountRole
+    text requestType
+    text idempotencyKey
+    text requestHash
+    uuid resourceId
+    timestamptz createdAt
+  }
   consumer ||--o{ consumerIdentity : "로그인 수단"
   consumer ||--o{ virtualOrder : "주문"
   consumer ||--o{ behaviorEvent : "행동"
@@ -212,6 +374,7 @@ erDiagram
   virtualOrder |o--o{ behaviorEvent : "구매 주문"
 </pre>
       </div>
+      <p class="diagram-note"><code>idempotencyRecord</code>는 <code>resourceId</code>가 요청 종류마다 다른 표(<code>productReview</code>·<code>virtualOrder</code>)를 가리켜 외래 키가 없으므로 선 없이 따로 있습니다. 허용 값·CHECK·인덱스는 아래 표 카드에 있습니다.</p>
     </section>
 
     <div class="legend" aria-label="표시 설명">
