@@ -275,8 +275,8 @@ public class ProductDraftService {
 		return keywords.stream().filter(Objects::nonNull).map(String::strip).filter((k) -> !k.isEmpty()).toList();
 	}
 
-	/** 1~MAX_PAGE_SIZE 정수면 그 값, 아니면 0. */
-	private static int parsePageSize(String size) {
+	/** 1~MAX_PAGE_SIZE 정수면 그 값, 아니면 0. 운영자 심사 목록(ProductReviewService)도 같은 규칙을 쓴다. */
+	static int parsePageSize(String size) {
 		try {
 			int value = Integer.parseInt(size);
 			return (value >= 1 && value <= MAX_PAGE_SIZE) ? value : 0;
