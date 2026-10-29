@@ -31,6 +31,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 /**
  * 행동 이벤트 저장과 이벤트 id 중복 판정을 PostgreSQL 17(Testcontainers)에 실제로 저장하며 확인한다.
@@ -466,6 +467,67 @@ class JdbcBehaviorEventRecorderTests {
 		Integer stored = this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"productId\" = ?",
 				Integer.class, this.productId);
 		assertThat(stored).isEqualTo(1001);
+	}
+
+	// ===== 수신 시각 =====
+
+	@Test
+	@DisplayName("record(events)는 receivedAt을 DB 기본값 now()(트랜잭션 시작 시각)로 둔다")
+	void leavesReceivedAtToDatabaseDefault() {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
+
+		OffsetDateTime transactionStart = transaction.execute((status) -> {
+			this.recorder.record(List.of(view));
+			return this.jdbc.queryForObject("select now()", OffsetDateTime.class);
+		});
+
+		assertThat(receivedAt(view.id())).isEqualTo(transactionStart.toInstant());
+	}
+
+	@Test
+	@DisplayName("ROC-117: record(events, receivedAt)은 묶음의 모든 이벤트에 지정한 receivedAt을 마이크로초로 잘라 저장한다")
+	void storesGivenReceivedAt() {
+		NewBehaviorEvent first = event(BehaviorEventType.PRODUCT_VIEW).build();
+		NewBehaviorEvent second = event(BehaviorEventType.CART_ADD).build();
+		Instant receivedAt = Instant.parse("2026-11-02T01:23:50.123456789Z");
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(first, second), receivedAt);
+
+		assertThat(result.saved()).containsExactly(first.id(), second.id());
+		assertThat(receivedAt(first.id())).isEqualTo(Instant.parse("2026-11-02T01:23:50.123456Z"));
+		assertThat(receivedAt(second.id())).isEqualTo(Instant.parse("2026-11-02T01:23:50.123456Z"));
+		assertThat(occurredAt(first.id())).isEqualTo(OCCURRED_AT);
+	}
+
+	@Test
+	@DisplayName("ROC-117: record(events, receivedAt)도 같은 중복 규칙을 따르고, 이미 저장된 id는 처음 receivedAt을 유지한다")
+	void keepsFirstReceivedAtForDuplicate() {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+		Instant firstReceivedAt = Instant.parse("2026-11-02T01:23:50Z");
+		this.recorder.record(List.of(view), firstReceivedAt);
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(view, view),
+				firstReceivedAt.plusSeconds(60));
+
+		assertThat(result.saved()).isEmpty();
+		assertThat(result.duplicates()).containsExactly(view.id(), view.id());
+		assertThat(receivedAt(view.id())).isEqualTo(firstReceivedAt);
+	}
+
+	@Test
+	@DisplayName("ROC-117: record(events, receivedAt)에 null을 넘기면 NullPointerException이다(DB 기본값은 record(events))")
+	void rejectsNullReceivedAt() {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+
+		assertThatNullPointerException().isThrownBy(() -> this.recorder.record(List.of(view), null));
+		assertThat(countRows(view.id())).isZero();
+	}
+
+	private Instant receivedAt(UUID id) {
+		return this.jdbc
+			.queryForObject("select \"receivedAt\" from \"behaviorEvent\" where id = ?", OffsetDateTime.class, id)
+			.toInstant();
 	}
 
 	@Test

@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -27,20 +28,26 @@ import org.springframework.transaction.annotation.Transactional;
  * id는 내용과 관계없이 중복으로 본다. 같은 id가 다른 트랜잭션에서 아직 커밋되지 않았으면 PostgreSQL이 그 트랜잭션이
  * 끝날 때까지 기다렸다가, 커밋되면 건너뛰고 롤백되면 넣으므로 동시에 들어와도 한 번만 저장된다. 여러 묶음이 같은 id들을
  * 서로 다른 순서로 넣으며 교착되지 않도록 id 순서로 넣는다.
+ *
+ * <p>
+ * receivedAt을 받지 않으면 insert에 그 열을 넣지 않아 DB 기본값 {@code now()}가 들어가고, 받으면 그 값을 넣는다.
  */
 @Component
 public class JdbcBehaviorEventRecorder implements BehaviorEventRecorder {
 
-	private static final String INSERT_PREFIX = """
-			insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
-			  "presentedPrice", quantity, "virtualOrderId", "occurredAt")
-			values\s""";
-
-	private static final String INSERT_ROW = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+	/**
+	 * 열 목록은 닫는 괄호 없이 둔다. receivedAt을 넣을 때만 그 열을 덧붙인다.
+	 */
+	private static final String INSERT_COLUMNS = "insert into \"behaviorEvent\" (id, \"eventType\", \"consumerId\", "
+			+ "\"productId\", \"categoryId\", \"ageGroup\", gender, \"presentedPrice\", quantity, \"virtualOrderId\", "
+			+ "\"occurredAt\"";
 
 	private static final String INSERT_SUFFIX = " on conflict (id) do nothing returning id";
 
-	private static final int COLUMNS_PER_ROW = 11;
+	/**
+	 * receivedAt을 빼고 이벤트 하나가 쓰는 바인드 변수 수.
+	 */
+	private static final int EVENT_COLUMNS = 11;
 
 	/**
 	 * 한 insert 문에 넣는 최대 행 수. PostgreSQL 바인드 변수 한도(65,535개)를 넘지 않게 나눈다.
@@ -56,11 +63,26 @@ public class JdbcBehaviorEventRecorder implements BehaviorEventRecorder {
 	@Override
 	@Transactional
 	public BehaviorEventRecordResult record(List<NewBehaviorEvent> events) {
+		return recordWithReceivedAt(events, null);
+	}
+
+	@Override
+	@Transactional
+	public BehaviorEventRecordResult record(List<NewBehaviorEvent> events, Instant receivedAt) {
+		Objects.requireNonNull(receivedAt, "receivedAt");
+		// occurredAt과 같은 이유로 timestamptz 정밀도(마이크로초)로 자른다. 부르는 쪽이 넘긴 값과 저장 값이 같아야 한다.
+		return recordWithReceivedAt(events, receivedAt.truncatedTo(ChronoUnit.MICROS));
+	}
+
+	/**
+	 * @param receivedAt 마이크로초로 자른 수신 시각. {@code null}이면 DB 기본값 {@code now()}
+	 */
+	private BehaviorEventRecordResult recordWithReceivedAt(List<NewBehaviorEvent> events, Instant receivedAt) {
 		if (events.isEmpty()) {
 			return new BehaviorEventRecordResult(List.of(), List.of());
 		}
 		List<NewBehaviorEvent> normalized = events.stream().map(JdbcBehaviorEventRecorder::toDbPrecision).toList();
-		Set<UUID> inserted = insertIgnoringExisting(firstOccurrences(normalized));
+		Set<UUID> inserted = insertIgnoringExisting(firstOccurrences(normalized), receivedAt);
 
 		// 새로 넣은 id는 묶음에서 처음 나온 것만 saved이고, 같은 id가 다시 나오면 반복된 횟수만큼 duplicates다.
 		// 이미 저장되어 있던 id는 내용이 달라도 모두 duplicates이고 기존 행은 그대로 둔다(TC-EVT-003).
@@ -98,16 +120,23 @@ public class JdbcBehaviorEventRecorder implements BehaviorEventRecorder {
 	/**
 	 * 이미 같은 id가 있는 행은 건너뛰고 넣은 뒤, 새로 넣은 id를 돌려준다.
 	 */
-	private Set<UUID> insertIgnoringExisting(List<NewBehaviorEvent> events) {
+	private Set<UUID> insertIgnoringExisting(List<NewBehaviorEvent> events, Instant receivedAt) {
+		int columnsPerRow = (receivedAt != null) ? EVENT_COLUMNS + 1 : EVENT_COLUMNS;
+		String columns = (receivedAt != null) ? INSERT_COLUMNS + ", \"receivedAt\")" : INSERT_COLUMNS + ")";
+		String row = "(" + String.join(", ", Collections.nCopies(columnsPerRow, "?")) + ")";
 		List<NewBehaviorEvent> byId = events.stream().sorted(Comparator.comparing(NewBehaviorEvent::id)).toList();
 		Set<UUID> inserted = new HashSet<>();
 		for (int from = 0; from < byId.size(); from += MAX_ROWS_PER_INSERT) {
 			List<NewBehaviorEvent> chunk = byId.subList(from, Math.min(from + MAX_ROWS_PER_INSERT, byId.size()));
-			String sql = INSERT_PREFIX + String.join(", ", Collections.nCopies(chunk.size(), INSERT_ROW))
+			String sql = columns + " values " + String.join(", ", Collections.nCopies(chunk.size(), row))
 					+ INSERT_SUFFIX;
 			inserted.addAll(this.jdbc.query(sql, (ps) -> {
 				for (int i = 0; i < chunk.size(); i++) {
-					bind(ps, i * COLUMNS_PER_ROW, chunk.get(i));
+					int offset = i * columnsPerRow;
+					bind(ps, offset, chunk.get(i));
+					if (receivedAt != null) {
+						ps.setObject(offset + EVENT_COLUMNS + 1, OffsetDateTime.ofInstant(receivedAt, ZoneOffset.UTC));
+					}
 				}
 			}, (rs, rowNum) -> rs.getObject(1, UUID.class)));
 		}
