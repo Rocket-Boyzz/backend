@@ -94,13 +94,14 @@ class BehaviorEventApiTests {
 	@DisplayName("소비자가 보낸 이벤트 묶음을 저장하고 202 saved(요청 순서)·duplicates를 돌려준다")
 	void savesBatchAndReturnsAccepted() throws Exception {
 		Map<String, Object> view = view();
-		Map<String, Object> purchase = purchase(2);
+		Map<String, Object> cartAdd = event(BehaviorEventType.CART_ADD);
+		cartAdd.put("presentedPrice", 3900);
 
-		MvcResult result = send(this.consumerId, view, purchase).andExpect(status().isAccepted())
+		MvcResult result = send(this.consumerId, view, cartAdd).andExpect(status().isAccepted())
 			.andExpect(jsonPath("$.length()").value(2))
 			.andReturn();
 
-		assertThat(ids(result, "$.saved")).containsExactly(idOf(view), idOf(purchase));
+		assertThat(ids(result, "$.saved")).containsExactly(idOf(view), idOf(cartAdd));
 		assertThat(ids(result, "$.duplicates")).isEmpty();
 
 		Map<String, Object> viewRow = row(idOf(view));
@@ -116,24 +117,24 @@ class BehaviorEventApiTests {
 		assertThat(timestamp(idOf(view), "occurredAt")).isEqualTo(Instant.parse(OCCURRED_AT));
 		assertThat(viewRow.get("receivedAt")).isNotNull();
 
-		Map<String, Object> purchaseRow = row(idOf(purchase));
-		assertThat(purchaseRow).containsEntry("eventType", "virtual_purchase")
+		Map<String, Object> cartAddRow = row(idOf(cartAdd));
+		assertThat(cartAddRow).containsEntry("eventType", "cart_add")
 			.containsEntry("consumerId", this.consumerId)
 			.containsEntry("productId", this.productId)
 			.containsEntry("categoryId", this.categoryId)
 			.containsEntry("ageGroup", "20대")
 			.containsEntry("gender", "여")
-			.containsEntry("presentedPrice", 4500)
-			.containsEntry("quantity", 2)
-			.containsEntry("virtualOrderId", this.orderId);
-		assertThat(purchaseRow.get("receivedAt")).isNotNull();
+			.containsEntry("presentedPrice", 3900)
+			.containsEntry("quantity", null)
+			.containsEntry("virtualOrderId", null);
+		assertThat(cartAddRow.get("receivedAt")).isNotNull();
 	}
 
 	@ParameterizedTest(name = "{0}")
-	@EnumSource(BehaviorEventType.class)
-	@DisplayName("이벤트 4종을 모두 받는다")
-	void acceptsEveryEventType(BehaviorEventType type) throws Exception {
-		Map<String, Object> event = (type == BehaviorEventType.VIRTUAL_PURCHASE) ? purchase(1) : event(type);
+	@EnumSource(value = BehaviorEventType.class, names = "VIRTUAL_PURCHASE", mode = EnumSource.Mode.EXCLUDE)
+	@DisplayName("impression·product_view·cart_add 3종을 받는다")
+	void acceptsCollectableEventTypes(BehaviorEventType type) throws Exception {
+		Map<String, Object> event = event(type);
 
 		MvcResult result = send(this.consumerId, event).andExpect(status().isAccepted()).andReturn();
 
@@ -290,20 +291,14 @@ class BehaviorEventApiTests {
 				invalid("occurredAt 시간대 없음", VIEW, (e) -> e.put("occurredAt", "2026-10-20T05:58:10")),
 				invalid("occurredAt 형식 아님", VIEW, (e) -> e.put("occurredAt", "어제 오후")),
 				invalid("occurredAt 숫자(epoch)", VIEW, (e) -> e.put("occurredAt", 1_760_939_890)),
-				// 가상 구매가 아닌 이벤트의 quantity·virtualOrderId
+				// quantity·virtualOrderId는 어떤 이벤트에도 받지 않는다(ADR-028)
 				invalid("product_view에 quantity", VIEW, (e) -> e.put("quantity", 1)),
+				invalid("product_view에 virtualOrderId", VIEW,
+						(e) -> e.put("virtualOrderId", UUID.randomUUID().toString())),
 				invalid("impression에 virtualOrderId", BehaviorEventType.IMPRESSION,
 						(e) -> e.put("virtualOrderId", UUID.randomUUID().toString())),
 				invalid("cart_add에 quantity", BehaviorEventType.CART_ADD, (e) -> e.put("quantity", 2)),
-				// 가상 구매의 quantity·virtualOrderId
-				invalid("virtual_purchase quantity 없음", PURCHASE, (e) -> e.remove("quantity")),
-				invalid("virtual_purchase quantity null", PURCHASE, (e) -> e.put("quantity", null)),
-				invalid("virtual_purchase quantity 0", PURCHASE, (e) -> e.put("quantity", 0)),
-				invalid("virtual_purchase quantity 100", PURCHASE, (e) -> e.put("quantity", 100)),
-				invalid("virtual_purchase quantity 소수", PURCHASE, (e) -> e.put("quantity", 1.5)),
-				invalid("virtual_purchase quantity 문자열", PURCHASE, (e) -> e.put("quantity", "1")),
-				invalid("virtual_purchase virtualOrderId 없음", PURCHASE, (e) -> e.remove("virtualOrderId")),
-				invalid("virtual_purchase virtualOrderId UUID 아님", PURCHASE, (e) -> e.put("virtualOrderId", "VO-1")));
+				invalid("cart_add에 quantity 문자열", BehaviorEventType.CART_ADD, (e) -> e.put("quantity", "2")));
 	}
 
 	private static Arguments invalid(String name, BehaviorEventType type, EventChange change) {
@@ -315,7 +310,7 @@ class BehaviorEventApiTests {
 	@DisplayName("필수값이 없거나 형식이 틀린 이벤트가 있으면 400 INVALID_EVENT(details.eventIds = 그 id)이고 묶음 전체를 저장하지 않는다")
 	void rejectsInvalidEvent(String name, BehaviorEventType type, EventChange change) throws Exception {
 		Map<String, Object> valid = view();
-		Map<String, Object> bad = (type == PURCHASE) ? purchase(1) : event(type);
+		Map<String, Object> bad = event(type);
 		change.apply(bad);
 
 		MvcResult result = send(this.consumerId, valid, bad).andReturn();
@@ -359,31 +354,27 @@ class BehaviorEventApiTests {
 	}
 
 	@Test
-	@DisplayName("경계값(가격 1, 수량 1·99)과 소수 초·시간대 오프셋이 있는 시각은 받는다")
+	@DisplayName("경계값(가격 1)과 소수 초·시간대 오프셋이 있는 시각은 받는다")
 	void acceptsBoundaryValues() throws Exception {
 		Map<String, Object> cheapest = view();
 		cheapest.put("presentedPrice", 1);
-		Map<String, Object> one = purchase(1);
-		Map<String, Object> max = purchase(99);
 		Map<String, Object> fraction = view();
 		fraction.put("occurredAt", "2026-10-20T05:58:10.123456Z");
 		Map<String, Object> offset = view();
 		offset.put("occurredAt", "2026-10-20T14:58:10+09:00");
 
-		MvcResult result = send(this.consumerId, cheapest, one, max, fraction, offset)
+		MvcResult result = send(this.consumerId, cheapest, fraction, offset)
 			.andExpect(status().isAccepted())
 			.andReturn();
 
-		assertThat(ids(result, "$.saved")).containsExactly(idOf(cheapest), idOf(one), idOf(max), idOf(fraction),
-				idOf(offset));
+		assertThat(ids(result, "$.saved")).containsExactly(idOf(cheapest), idOf(fraction), idOf(offset));
 		assertThat(row(idOf(cheapest))).containsEntry("presentedPrice", 1);
-		assertThat(row(idOf(max))).containsEntry("quantity", 99);
 		assertThat(timestamp(idOf(fraction), "occurredAt")).isEqualTo(Instant.parse("2026-10-20T05:58:10.123456Z"));
 		assertThat(timestamp(idOf(offset), "occurredAt")).isEqualTo(Instant.parse(OCCURRED_AT));
 	}
 
 	@Test
-	@DisplayName("가상 구매가 아닌 이벤트의 quantity·virtualOrderId가 null이면 값이 없는 것으로 보고 받는다")
+	@DisplayName("quantity·virtualOrderId가 JSON null이면 값이 없는 것으로 보고 받는다")
 	void acceptsNullPurchaseFieldsOnOtherEvents() throws Exception {
 		Map<String, Object> event = view();
 		event.put("quantity", null);
@@ -394,6 +385,61 @@ class BehaviorEventApiTests {
 		assertThat(row(idOf(event))).containsEntry("quantity", null).containsEntry("virtualOrderId", null);
 	}
 
+	// ===== 가상 구매 (ADR-028) =====
+
+	@Test
+	@DisplayName("virtual_purchase는 다른 값이 모두 맞아도(본인 가상 주문) 400 INVALID_EVENT(details.eventIds = 그 id)이고 저장하지 않는다")
+	void rejectsVirtualPurchase() throws Exception {
+		Map<String, Object> purchase = purchase(1);
+
+		MvcResult result = send(this.consumerId, purchase).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(detailKeys(result)).containsExactly(BehaviorEventRecorder.EVENT_IDS_DETAIL);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(purchase));
+		assertThat(countRows(idOf(purchase))).isZero();
+	}
+
+	@Test
+	@DisplayName("정상 이벤트와 virtual_purchase가 섞인 묶음은 전체를 거절하고 아무것도 저장하지 않는다")
+	void rejectsWholeBatchContainingVirtualPurchase() throws Exception {
+		Map<String, Object> view = view();
+		Map<String, Object> purchase = purchase(2);
+		Map<String, Object> cartAdd = event(BehaviorEventType.CART_ADD);
+
+		MvcResult result = send(this.consumerId, view, purchase, cartAdd).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(purchase));
+		assertThat(countRows(idOf(view))).isZero();
+		assertThat(countRows(idOf(purchase))).isZero();
+		assertThat(countRows(idOf(cartAdd))).isZero();
+	}
+
+	@Test
+	@DisplayName("virtual_purchase는 같은 묶음의 다른 형식 오류와 함께 eventIds·eventIndexes에 요청 순서대로 담는다")
+	void reportsVirtualPurchaseWithOtherInvalidEvents() throws Exception {
+		Map<String, Object> purchase = purchase(1);
+		Map<String, Object> badPrice = view();
+		badPrice.put("presentedPrice", 0);
+		Map<String, Object> purchaseWithoutId = purchase(1);
+		purchaseWithoutId.remove("id");
+		Map<String, Object> barePurchase = event(PURCHASE);
+		Map<String, Object> valid = view();
+
+		MvcResult result = send(this.consumerId, purchase, badPrice, purchaseWithoutId, barePurchase, valid)
+			.andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(purchase), idOf(badPrice), idOf(barePurchase));
+		List<Integer> indexes = JsonPath.read(body(result), "$.error.details.eventIndexes");
+		assertThat(indexes).containsExactly(2);
+		assertThat(countRows(idOf(valid))).isZero();
+	}
+
 	// ===== 참조 확인 =====
 
 	@Test
@@ -402,15 +448,15 @@ class BehaviorEventApiTests {
 		Map<String, Object> valid = view();
 		Map<String, Object> unknownView = view();
 		unknownView.put("productId", UUID.randomUUID().toString());
-		Map<String, Object> unknownPurchase = purchase(1);
-		unknownPurchase.put("productId", UUID.randomUUID().toString());
+		Map<String, Object> unknownCartAdd = event(BehaviorEventType.CART_ADD);
+		unknownCartAdd.put("productId", UUID.randomUUID().toString());
 
-		MvcResult result = send(this.consumerId, unknownPurchase, valid, unknownView).andReturn();
+		MvcResult result = send(this.consumerId, unknownCartAdd, valid, unknownView).andReturn();
 
 		assertError(result, 400, ErrorCode.INVALID_EVENT);
 		assertThat(detailKeys(result)).containsExactly(BehaviorEventRecorder.EVENT_IDS_DETAIL);
 		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
-			.containsExactly(idOf(unknownPurchase), idOf(unknownView));
+			.containsExactly(idOf(unknownCartAdd), idOf(unknownView));
 		assertThat(countRows(idOf(valid))).isZero();
 	}
 
@@ -437,56 +483,6 @@ class BehaviorEventApiTests {
 		assertThat(row(idOf(event))).containsEntry("categoryId", movedCategoryId);
 	}
 
-	@Test
-	@DisplayName("없는 가상 주문과 다른 소비자의 가상 주문은 같은 400 INVALID_EVENT로 거부해 주문이 있는지 드러내지 않는다")
-	void rejectsUnknownOrOthersOrderAlike() throws Exception {
-		Map<String, Object> unknownOrder = purchase(1);
-		unknownOrder.put("virtualOrderId", UUID.randomUUID().toString());
-		Map<String, Object> othersOrder = purchase(1);
-		othersOrder.put("virtualOrderId", insertVirtualOrder(insertConsumer("active")).toString());
-
-		MvcResult unknown = send(this.consumerId, unknownOrder).andReturn();
-		MvcResult others = send(this.consumerId, othersOrder).andReturn();
-
-		assertError(unknown, 400, ErrorCode.INVALID_EVENT);
-		assertError(others, 400, ErrorCode.INVALID_EVENT);
-		Map<String, Object> unknownDetails = JsonPath.read(body(unknown), "$.error.details");
-		Map<String, Object> othersDetails = JsonPath.read(body(others), "$.error.details");
-		assertThat(unknownDetails)
-			.isEqualTo(Map.of(BehaviorEventRecorder.EVENT_IDS_DETAIL, List.of(idOf(unknownOrder))));
-		assertThat(othersDetails).isEqualTo(Map.of(BehaviorEventRecorder.EVENT_IDS_DETAIL, List.of(idOf(othersOrder))));
-		assertThat(countRows(idOf(unknownOrder))).isZero();
-		assertThat(countRows(idOf(othersOrder))).isZero();
-	}
-
-	@Test
-	@DisplayName("상품·가상 주문 참조가 틀린 이벤트를 한 오류에 요청 순서대로 모두 담고 묶음 전체를 저장하지 않는다")
-	void reportsEveryBrokenReferenceInRequestOrder() throws Exception {
-		Map<String, Object> valid = purchase(1);
-		Map<String, Object> othersOrder = purchase(1);
-		othersOrder.put("virtualOrderId", insertVirtualOrder(insertConsumer("active")).toString());
-		Map<String, Object> unknownProduct = view();
-		unknownProduct.put("productId", UUID.randomUUID().toString());
-
-		MvcResult result = send(this.consumerId, othersOrder, valid, unknownProduct).andReturn();
-
-		assertError(result, 400, ErrorCode.INVALID_EVENT);
-		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
-			.containsExactly(idOf(othersOrder), idOf(unknownProduct));
-		assertThat(countRows(idOf(valid))).isZero();
-	}
-
-	@Test
-	@DisplayName("같은 가상 주문을 가리키는 여러 구매 이벤트를 함께 받는다")
-	void acceptsSeveralPurchasesOfSameOrder() throws Exception {
-		Map<String, Object> first = purchase(1);
-		Map<String, Object> second = purchase(3);
-
-		MvcResult result = send(this.consumerId, first, second).andExpect(status().isAccepted()).andReturn();
-
-		assertThat(ids(result, "$.saved")).containsExactly(idOf(first), idOf(second));
-	}
-
 	// ===== 도우미 =====
 
 	private Map<String, Object> event(BehaviorEventType type) {
@@ -503,6 +499,9 @@ class BehaviorEventApiTests {
 		return event(BehaviorEventType.PRODUCT_VIEW);
 	}
 
+	/**
+	 * 값이 모두 맞는 가상 구매 이벤트(본인 가상 주문). POST /events는 이것도 거절한다(ADR-028).
+	 */
 	private Map<String, Object> purchase(int quantity) {
 		Map<String, Object> event = event(BehaviorEventType.VIRTUAL_PURCHASE);
 		event.put("quantity", quantity);

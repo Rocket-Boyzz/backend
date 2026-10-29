@@ -22,10 +22,12 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
  * 하나라도 틀리면 400 {@code INVALID_EVENT}로 묶음 전체를 거부한다.
  *
  * <ul>
- * <li>모든 이벤트: {@code id}·{@code productId}는 UUID 문자열, {@code eventType}은 4종 중 하나, {@code presentedPrice}는
- * 1 이상의 JSON 정수, {@code occurredAt}은 시간대(Z 또는 오프셋)가 있는 ISO 8601 시각 문자열.</li>
- * <li>virtual_purchase: {@code quantity}(1~99 JSON 정수)와 {@code virtualOrderId}(UUID 문자열)가 반드시 있다. 다른
- * 종류에는 둘 다 없어야 한다. JSON null은 없는 것으로 본다.</li>
+ * <li>모든 이벤트: {@code id}·{@code productId}는 UUID 문자열, {@code eventType}은 impression·product_view·cart_add 중
+ * 하나, {@code presentedPrice}는 1 이상의 JSON 정수, {@code occurredAt}은 시간대(Z 또는 오프셋)가 있는 ISO 8601 시각
+ * 문자열.</li>
+ * <li>virtual_purchase는 다른 값이 모두 맞아도 거부한다. 가상 구매 이벤트는 가상 주문 API가 주문 저장과 같은 트랜잭션에서
+ * 기록한다(ADR-028). 그래서 {@code quantity}·{@code virtualOrderId}도 어떤 이벤트에든 있으면 거부한다. JSON null은 없는 것으로
+ * 본다.</li>
  * <li>숫자를 문자열로 보내거나("4500") 소수(4500.0)로 보내면 바꾸지 않고 거부한다. 잘라 저장하면 화면에 제시한 가격과
  * 달라진다.</li>
  * <li>서버가 채우는 값(consumerId·ageGroup·gender·categoryId·receivedAt)은 보내도 읽지 않는다.</li>
@@ -43,10 +45,6 @@ final class ReceivedEventParser {
 	static final String EVENT_INDEXES_DETAIL = "eventIndexes";
 
 	static final int MIN_PRESENTED_PRICE = 1;
-
-	static final int MIN_QUANTITY = 1;
-
-	static final int MAX_QUANTITY = 99;
 
 	// 8-4-4-4-12 16진수만 받는다. UUID.fromString은 "1-1-1-1-1"처럼 자리수가 모자란 값도 받아 다른 id로 바꾼다.
 	private static final Pattern UUID_FORMAT = Pattern
@@ -104,31 +102,19 @@ final class ReceivedEventParser {
 	 * id를 뺀 나머지 값을 읽는다. 하나라도 틀리면 비어 있다.
 	 */
 	private static Optional<ReceivedEvent> parse(UUID id, JsonNode event) {
-		Optional<BehaviorEventType> type = string(event.get("eventType")).flatMap(BehaviorEventType::fromCode);
+		Optional<BehaviorEventType> type = string(event.get("eventType")).flatMap(BehaviorEventType::fromCode)
+			.filter((eventType) -> eventType != BehaviorEventType.VIRTUAL_PURCHASE);
 		Optional<UUID> productId = uuid(event.get("productId"));
 		Optional<Integer> presentedPrice = integer(event.get("presentedPrice"), MIN_PRESENTED_PRICE,
 				Integer.MAX_VALUE);
 		Optional<Instant> occurredAt = instant(event.get("occurredAt"));
-		if (type.isEmpty() || productId.isEmpty() || presentedPrice.isEmpty() || occurredAt.isEmpty()) {
+		boolean hasPurchaseFields = !isAbsent(event.get("quantity")) || !isAbsent(event.get("virtualOrderId"));
+		if (type.isEmpty() || productId.isEmpty() || presentedPrice.isEmpty() || occurredAt.isEmpty()
+				|| hasPurchaseFields) {
 			return Optional.empty();
 		}
-
-		JsonNode quantityNode = event.get("quantity");
-		JsonNode virtualOrderIdNode = event.get("virtualOrderId");
-		if (type.get() != BehaviorEventType.VIRTUAL_PURCHASE) {
-			if (!isAbsent(quantityNode) || !isAbsent(virtualOrderIdNode)) {
-				return Optional.empty();
-			}
-			return Optional.of(new ReceivedEvent(id, type.get(), productId.get(), presentedPrice.get(), null, null,
-					occurredAt.get()));
-		}
-		Optional<Integer> quantity = integer(quantityNode, MIN_QUANTITY, MAX_QUANTITY);
-		Optional<UUID> virtualOrderId = uuid(virtualOrderIdNode);
-		if (quantity.isEmpty() || virtualOrderId.isEmpty()) {
-			return Optional.empty();
-		}
-		return Optional.of(new ReceivedEvent(id, type.get(), productId.get(), presentedPrice.get(), quantity.get(),
-				virtualOrderId.get(), occurredAt.get()));
+		return Optional.of(new ReceivedEvent(id, type.get(), productId.get(), presentedPrice.get(), null, null,
+				occurredAt.get()));
 	}
 
 	// 키가 없거나 JSON null.
