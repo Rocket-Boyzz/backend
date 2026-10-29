@@ -51,7 +51,10 @@ final class RoleAccessRules {
 	 */
 	static final RequestMatcher SIGNUP_PROFILE_PATH = path(HttpMethod.PUT, "/consumers/me/profile");
 
-	/** 내 계정 조회(#3)·프로필 저장(#2). */
+	/**
+	 * 내 계정 조회(#3)와 그 밖의 {@code /consumers/me} 하위 경로. 가입 완료(#2, PUT profile)는 {@link #SIGNUP_PROFILE_PATH}가
+	 * 먼저 맡는다.
+	 */
 	static final RequestMatcher CONSUMER_PATHS = path("/consumers/me/**");
 
 	/** 장보기 상품 목록·상세(#25·26). 운영자도 진열 상태 확인용으로 조회한다. */
