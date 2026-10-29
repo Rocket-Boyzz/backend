@@ -111,6 +111,7 @@ src/main/java/com/naeilmarket/rocket/
     ├── error/GlobalExceptionHandler.java    예외 → 공통 오류 형식
     ├── persistence/UniqueConstraints.java   UNIQUE 제약 위반 → 업무 오류 코드 변환용
     ├── security/PasswordHashConfig.java     scrypt PasswordEncoder
+    ├── security/PasswordHasher.java         해시 계산·검증, 동시 계산 수 제한(rocket.password-hash.max-concurrent)
     └── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
 ```
 

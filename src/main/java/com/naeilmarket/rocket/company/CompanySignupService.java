@@ -3,17 +3,19 @@ package com.naeilmarket.rocket.company;
 import java.util.regex.Pattern;
 
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.persistence.UniqueConstraints;
+import com.naeilmarket.rocket.common.security.PasswordHasher;
 
 /**
  * 기업 가입(API 명세서 §4 POST /companies). 입력 항목마다 명세서 오류 표의 코드로 거부하고,
  * 비밀번호는 scrypt 해시로만 저장한다. 오류 메시지·details에 비밀번호·사업자등록번호 원문을 넣지 않는다.
+ *
+ * <p>순서: 입력 검증 → 중복 사전 확인 → 해시 계산(트랜잭션 밖) → 짧은 트랜잭션으로 저장.
+ * scrypt 계산·대기 동안 DB 커넥션을 잡지 않도록 이 메서드 전체를 트랜잭션으로 묶지 않는다.
  */
 @Service
 public class CompanySignupService {
@@ -30,14 +32,13 @@ public class CompanySignupService {
 
 	private final CompanyRepository companies;
 
-	private final PasswordEncoder passwordEncoder;
+	private final PasswordHasher passwordHasher;
 
-	public CompanySignupService(CompanyRepository companies, PasswordEncoder passwordEncoder) {
+	public CompanySignupService(CompanyRepository companies, PasswordHasher passwordHasher) {
 		this.companies = companies;
-		this.passwordEncoder = passwordEncoder;
+		this.passwordHasher = passwordHasher;
 	}
 
-	@Transactional
 	public Company signUp(String name, String bizRegNo, String loginId, String password, String passwordConfirm) {
 		if (name == null || name.isBlank()) {
 			throw new BusinessException(ErrorCode.COMPANY_NAME_REQUIRED);
@@ -62,7 +63,9 @@ public class CompanySignupService {
 			throw new BusinessException(ErrorCode.BIZ_REG_NO_TAKEN);
 		}
 
-		Company company = new Company(name.strip(), digits, loginId, this.passwordEncoder.encode(password));
+		String passwordHash = this.passwordHasher.encode(password);
+		Company company = new Company(name.strip(), digits, loginId, passwordHash);
+		// 저장은 리포지토리 saveAndFlush 자체 트랜잭션(insert 한 번)으로 끝낸다.
 		// 위 확인 뒤 동시에 들어온 가입은 UNIQUE 제약에 걸린다. 같은 오류 코드로 바꾸고, 제약 위반 예외는
 		// 사업자등록번호 원문을 담고 있을 수 있어 원인으로 넘기지 않는다.
 		try {

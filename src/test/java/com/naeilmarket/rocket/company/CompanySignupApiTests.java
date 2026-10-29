@@ -1,9 +1,11 @@
 package com.naeilmarket.rocket.company;
 
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ThreadLocalRandom;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.security.PasswordHasher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,12 +27,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -63,6 +67,9 @@ class CompanySignupApiTests {
 
 	@MockitoSpyBean
 	private CompanyRepository companies;
+
+	@MockitoSpyBean
+	private PasswordHasher passwordHasher;
 
 	@Test
 	@DisplayName("가입하면 201과 company 객체(id·name·maskedBizRegNo)만 돌려준다")
@@ -104,6 +111,32 @@ class CompanySignupApiTests {
 		assertThat(this.passwordEncoder).isInstanceOf(SCryptPasswordEncoder.class);
 		assertThat(SCryptPasswordEncoder.defaultsForSpringSecurity_v5_8().matches(PASSWORD, hash)).isTrue();
 		assertThat(this.passwordEncoder.matches("wrong-password", hash)).isFalse();
+	}
+
+	@Test
+	@DisplayName("비밀번호 해시는 DB 트랜잭션 밖에서 계산한다")
+	void hashesPasswordOutsideTransaction() throws Exception {
+		AtomicReference<Boolean> transactionActive = new AtomicReference<>();
+		doAnswer((invocation) -> {
+			transactionActive.set(TransactionSynchronizationManager.isActualTransactionActive());
+			return invocation.callRealMethod();
+		}).when(this.passwordHasher).encode(anyString());
+
+		signUp("가온식품", uniqueBizRegNo(), uniqueLoginId(), PASSWORD, PASSWORD).andExpect(status().isCreated());
+
+		assertThat(transactionActive.get()).isFalse();
+	}
+
+	@Test
+	@DisplayName("회사명 앞뒤 공백은 빼고 저장한다")
+	void stripsCompanyName() throws Exception {
+		String loginId = uniqueLoginId();
+
+		signUp("  가온식품 ", uniqueBizRegNo(), loginId, PASSWORD, PASSWORD).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.company.name").value("가온식품"));
+
+		assertThat(this.jdbc.queryForObject("select name from company where \"loginId\" = ?", String.class, loginId))
+			.isEqualTo("가온식품");
 	}
 
 	@Test
