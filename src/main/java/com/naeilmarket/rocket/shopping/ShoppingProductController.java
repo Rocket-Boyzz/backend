@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -20,8 +21,8 @@ public class ShoppingProductController {
 	}
 
 	@GetMapping
-	public ProductListResponse list() {
-		return new ProductListResponse(this.query.findListed(), null);
+	public ProductListResponse list(@RequestParam(required = false) Integer categoryId) {
+		return new ProductListResponse(this.query.findListed(categoryId), null);
 	}
 
 	public record ProductListResponse(List<ShoppingProductItem> items, String nextCursor) {

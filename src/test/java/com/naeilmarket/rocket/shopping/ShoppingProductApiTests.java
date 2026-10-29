@@ -28,6 +28,7 @@ import com.naeilmarket.rocket.common.security.JwtTokenService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -67,7 +68,42 @@ class ShoppingProductApiTests {
 		assertThat(ids).contains(listed.toString()).doesNotContain(hidden.toString());
 	}
 
+	// ===== 목록: categoryId =====
+
+	@Test
+	@DisplayName("categoryId를 주면 그 카테고리와 정확히 같은 상품만 나오고 하위·다른 카테고리 상품은 빠진다")
+	void listFiltersByExactCategory() throws Exception {
+		int parent = insertCategory();
+		int child = insertCategory(parent, 2);
+		int other = insertCategory();
+		UUID inParent = product(parent).insert();
+		product(child).insert();
+		product(other).insert();
+		product(parent).status("hidden").insert();
+
+		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(parent))))
+			.andExpect(status().isOk())
+			.andReturn();
+
+		assertThat(ids(result)).containsExactly(inParent.toString());
+	}
+
+	@Test
+	@DisplayName("상품이 없는 카테고리면 빈 목록과 nextCursor null이다")
+	void listEmptyCategory() throws Exception {
+		int categoryId = insertCategory();
+
+		this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(categoryId))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items").isEmpty())
+			.andExpect(jsonPath("$.nextCursor").isEmpty());
+	}
+
 	// ===== 도우미 =====
+
+	private static List<String> ids(MvcResult result) throws Exception {
+		return JsonPath.read(body(result), "$.items[*].id");
+	}
 
 	private MockHttpServletRequestBuilder asConsumer(MockHttpServletRequestBuilder request) {
 		return as(request, AccountRole.CONSUMER);
