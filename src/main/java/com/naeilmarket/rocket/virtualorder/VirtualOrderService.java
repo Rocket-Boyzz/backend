@@ -121,7 +121,8 @@ public class VirtualOrderService {
 	 * <ul>
 	 * <li>id: 서버가 만든 UUID</li>
 	 * <li>productId·presentedPrice·quantity: 그 주문 항목, categoryId: 주문 시점 상품의 세부 카테고리</li>
-	 * <li>virtualOrderId: 이 주문, occurredAt: 주문 createdAt</li>
+	 * <li>virtualOrderId: 이 주문, occurredAt·receivedAt: 주문 createdAt(receivedAt은
+	 * {@link BehaviorEventRecorder#record(List, Instant)}로 지정한다)</li>
 	 * <li>consumerId·ageGroup·gender: 토큰의 계정과 그 프로필</li>
 	 * </ul>
 	 * 저장기의 부르는 쪽 조건은 이 트랜잭션이 지킨다. 격리 수준은 기본값 READ COMMITTED이고 저장기는 이 트랜잭션에 합류한다.
@@ -141,7 +142,7 @@ public class VirtualOrderService {
 					item.productId(), orderedProducts.get(i).categoryId(), consumer.getAgeGroup(), consumer.getGender(),
 					item.presentedPrice(), item.quantity(), orderId, createdAt));
 		}
-		BehaviorEventRecordResult result = this.eventRecorder.record(events);
+		BehaviorEventRecordResult result = this.eventRecorder.record(events, createdAt);
 		if (!result.duplicates().isEmpty()) {
 			throw new IllegalStateException("virtual_purchase event id already exists");
 		}

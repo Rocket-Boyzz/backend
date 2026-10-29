@@ -100,7 +100,7 @@ class VirtualOrderRollbackTests {
 			invocation.callRealMethod();
 			eventsInsertedBeforeFailure.set(countEvents(consumerId));
 			throw new IllegalStateException("event insert failed");
-		}).when(this.eventRecorder).record(any());
+		}).when(this.eventRecorder).record(any(), any());
 
 		placeOrder(consumerId, productId).andExpect(status().isInternalServerError())
 			.andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));
@@ -116,7 +116,7 @@ class VirtualOrderRollbackTests {
 		UUID consumerId = insertConsumer();
 		UUID productId = insertListedProduct();
 		doReturn(new BehaviorEventRecordResult(List.of(), List.of(UUID.randomUUID()))).when(this.eventRecorder)
-			.record(any());
+			.record(any(), any());
 
 		placeOrder(consumerId, productId).andExpect(status().isInternalServerError())
 			.andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));

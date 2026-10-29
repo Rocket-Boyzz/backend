@@ -343,7 +343,8 @@ class VirtualOrderApiTests {
 			.containsEntry("virtualOrderId", orderId);
 		assertThat(event.get("id")).isInstanceOf(UUID.class);
 		assertThat(((Timestamp) event.get("occurredAt")).toInstant()).isEqualTo(createdAt);
-		assertThat(event.get("receivedAt")).isNotNull();
+		// 공통 ADR-028 결정 3: 구매 이벤트의 수신 시각도 주문 createdAt이다.
+		assertThat(((Timestamp) event.get("receivedAt")).toInstant()).isEqualTo(createdAt);
 	}
 
 	// ===== 권한·계정 상태 =====
