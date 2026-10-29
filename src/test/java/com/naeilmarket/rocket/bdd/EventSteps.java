@@ -214,9 +214,13 @@ public class EventSteps {
 		assertThat(idsIn(response, "$.duplicates")).hasSize(duplicates);
 	}
 
+	/** 다시 보낸 요청은 202이고 그 이벤트를 duplicates로 돌려주며, 저장된 발생 시각은 처음 값이다(ADR-026). */
 	@Then("이벤트 ID {word}의 발생 시각은 처음 보낸 값이다")
-	public void occurredAtUnchanged(String name) {
+	public void occurredAtUnchanged(String name) throws Exception {
 		Map<String, Object> first = this.namedEvents.get(name);
+		MvcResult resent = lastResponse();
+		assertThat(resent.getResponse().getStatus()).isEqualTo(202);
+		assertThat(idsIn(resent, "$.duplicates")).containsExactly((String) first.get("id"));
 		OffsetDateTime stored = this.jdbc.queryForObject(
 				"select \"occurredAt\" from \"behaviorEvent\" where id = ?", OffsetDateTime.class,
 				UUID.fromString((String) first.get("id")));
