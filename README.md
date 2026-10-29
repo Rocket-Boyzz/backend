@@ -297,42 +297,67 @@ src/main/resources/content-check/
 
 src/main/java/com/naeilmarket/rocket/
 ├── RocketApplication.java
-├── controller/HelloController.java        샘플 API (기능 API를 만들면 삭제)
-├── consumer/                                소비자 계정·로그인 수단 엔티티, 가입 서비스(ConsumerSignupService),
-│                                            소셜 로그인·가입 완료·내 계정 API(ConsumerController)
+│
+│   기능 폴더마다 같은 계층 폴더를 둡니다(해당 클래스가 있는 것만).
+│   요청 흐름: controller(dto) → service(dto) → persistence → DB, entity는 JPA 엔티티·도메인 enum·값 객체
+│     controller/   REST API      dto/          요청·응답 record      entity/   엔티티·enum
+│     persistence/  Repository·조회 SQL·커서    service/  업무 로직    config/   설정(@Configuration·Properties)
+│
+├── hello/                                   샘플 API(HelloController) — 기능 API를 만들면 삭제
+├── consumer/                                소비자
+│   ├── controller/ConsumerController        소셜 로그인·가입 완료·내 계정 API
+│   ├── dto/                                 OAuthLoginRequest, ProfileRequest, OAuthLoginResponse(기존·신규 소비자 응답) 등
+│   ├── entity/                              Consumer, ConsumerIdentity, AgeGroup, Gender, OAuthProvider
+│   ├── persistence/                         ConsumerRepository, ConsumerIdentityRepository
+│   ├── service/                             가입(ConsumerSignupService), 소셜 로그인(ConsumerOAuthLoginService), 가입 완료·내 계정(ConsumerAccountService)
 │   └── oauth/                               제공자 클라이언트(카카오·네이버·Google), 설정(rocket.oauth.*)
-├── company/                                 기업 계정 엔티티, 가입·로그인 API(CompanyController)·서비스, 사업자등록번호 형식·마스킹
-├── operator/                                운영자 계정 엔티티, 로그인 API(OperatorController)·서비스
-├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(TokenRefreshService)
-├── category/                                카테고리 엔티티(읽기 전용)
-├── productimage/                            대표 이미지 업로드 API(ProductImageController)·서비스, 이미지 엔티티,
-│   │                                        내용(매직 바이트·최소 구조)으로 형식 판정(ImageFormat), 최대 크기 설정(rocket.product-image.*)
+├── company/                                 기업: 가입·로그인 API(CompanyController)·서비스, Company 엔티티,
+│                                            사업자등록번호 형식·마스킹(entity/BizRegNo)
+├── operator/                                운영자: 로그인 API(OperatorController)·서비스, Operator 엔티티
+├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(service/TokenRefreshService)
+├── category/                                카테고리 엔티티(읽기 전용)·Repository
+├── product/                                 진열 상품 엔티티(Product, 승인 때 생성)·Repository
+├── productimage/                            대표 이미지 업로드
+│   ├── controller/ · dto/                   ProductImageController, ProductImageResponse
+│   ├── entity/ · persistence/               ProductImage, ProductImageRepository
+│   ├── service/                             ProductImageService, 내용(매직 바이트·최소 구조)으로 형식 판정(ImageFormat)
+│   ├── config/ProductImageProperties        최대 크기 설정(rocket.product-image.*)
 │   └── storage/                             저장소 추상화 ImageStorage, local(폴더)·s3(AWS SDK) 구현, rocket.storage.* 설정
-├── product/                                 진열 상품 엔티티(Product, 승인 때 생성). 공개 상품 API는 ROC-111
-├── event/                                   행동 이벤트 수집 API(BehaviorEventController)·서비스(소비자 상태·상품 확인, 서버 값 채우기),
-│                                            이벤트 필수값 검사(ReceivedEventParser), 묶음 저장·id 중복 판정(BehaviorEventRecorder, JDBC 구현)
-├── contentcheck/                            금지어 목록 읽기(ContentCheckConfig, rocket.content-check.*)·매칭(BannedTermMatcher)
-├── productdraft/                            상품 등록 건 API(ProductDraftController)·서비스, 등록 건·수정본 엔티티,
-│                                            수정본 문구 검사(ProductCheckService)·검사 엔티티(ProductCheck), 목록 커서(ProductDraftCursor, 임시),
-│                                            진열 요청·운영자 심사 목록·상세·승인(ProductReviewService,
-│                                            OperatorProductReviewController), 심사 엔티티(ProductReview)
-├── shopping/                                장보기 상품 목록·상세 API(ShoppingProductController). 엔티티 없이 조회 전용 SQL(ShoppingProductQuery)로 읽고, 응답에 기업 정보를 넣지 않는다
+├── productdraft/                            상품 등록 건·진열 요청·운영자 심사
+│   ├── controller/                          ProductDraftController(기업), OperatorProductReviewController(운영자 심사)
+│   ├── dto/                                 요청·응답 record, 등록 건 목록 항목(ProductDraftListItem)
+│   ├── entity/                              ProductDraft, ProductRevision, ProductCheck, ProductReview
+│   ├── persistence/                         Repository들, 목록 조회 SQL(ProductDraftListQuery·ProductReviewListQuery), 목록 커서(ProductDraftCursor, 임시)
+│   └── service/                             등록 건·수정본(ProductDraftService), 수정본 문구 검사(ProductCheckService),
+│                                            진열 요청·심사 목록·상세·승인(ProductReviewService)
+├── contentcheck/                            금지어 목록 읽기(config/ContentCheckConfig, rocket.content-check.*)·매칭(service/BannedTermMatcher), 검사 결과(dto/ContentHit)
+├── event/                                   행동 이벤트 수집
+│   ├── controller/ · dto/                   BehaviorEventController, 묶음 요청·응답, 받은 이벤트(ReceivedEvent)
+│   ├── entity/                              BehaviorEventType, NewBehaviorEvent(저장할 행)
+│   ├── persistence/                         묶음 저장·id 중복 판정(BehaviorEventRecorder, JDBC 구현)
+│   └── service/                             소비자 상태·상품 확인, 서버 값 채우기(BehaviorEventService), 필수값 검사(ReceivedEventParser)
+├── shopping/                                장보기 상품 목록·상세 API(controller/ShoppingProductController). 엔티티 없이 조회 전용 SQL
+│                                            (persistence/ShoppingProductQuery)로 읽고, 응답(dto)에 기업 정보를 넣지 않는다
 └── common/
+    ├── config/SecurityConfig.java           Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
+    ├── config/PasswordHashConfig.java       scrypt PasswordEncoder
+    ├── config/JwtProperties.java            JWT 설정(rocket.jwt.*)
     ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
     ├── error/BusinessException.java         업무 규칙 위반 예외
     ├── error/ErrorResponse.java             { "error": { ... } } 응답 형식
     ├── error/GlobalExceptionHandler.java    예외 → 공통 오류 형식
     ├── persistence/UniqueConstraints.java   UNIQUE 제약 위반 → 업무 오류 코드 변환용
     ├── idempotency/IdempotencyService.java  Idempotency-Key 검사·요청 해시·같은 키 재생(IdempotentRequestType: product_submit·virtual_order)
-    ├── security/PasswordHashConfig.java     scrypt PasswordEncoder
     ├── security/PasswordHasher.java         해시 계산·검증, 동시 계산 수 제한(rocket.password-hash.max-concurrent)·대기 상한(max-wait, 넘으면 429), 로그인용 더미 해시 비교
-    ├── security/SecurityConfig.java         Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
     ├── security/RoleAccessRules.java        경로별 역할 규칙, 역할 불일치 403 코드(FORBIDDEN·CONSUMER_ONLY)
     ├── security/Ownership.java              토큰 계정으로 소유 확인(FORBIDDEN_COMPANY·FORBIDDEN_ORDER), 운영자 확인(requireOperator)
-    ├── security/JwtTokenService.java        JWT 발급·검증(access·refresh·signup), JwtProperties(rocket.jwt.*)
+    ├── security/JwtTokenService.java        JWT 발급·검증(access·refresh·signup)
     ├── security/AuthTokenIssuer.java        로그인·가입 응답의 accessToken과 refreshToken 쿠키
     ├── security/AuthenticatedAccount.java   인증된 계정(id, role). AccountRole: consumer·company·operator
     └── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
+
+src/test/java/com/naeilmarket/rocket/        main과 같은 패키지에 둡니다. API(HTTP) 테스트는 기능의 controller/,
+                                             단위 테스트는 대상 클래스의 패키지, 여러 곳이 쓰는 도우미는 support/·기능 폴더 바로 아래
 ```
 
 ## 다음 단계
