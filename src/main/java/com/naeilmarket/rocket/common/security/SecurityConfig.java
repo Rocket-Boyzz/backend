@@ -1,6 +1,7 @@
 package com.naeilmarket.rocket.common.security;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import jakarta.servlet.DispatcherType;
@@ -15,6 +16,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -35,6 +37,7 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.common.web.RequestIdFilter;
 
 /**
  * 인증 설정(ADR-008, ADR 2026-10-29-jwt-auth).
@@ -149,11 +152,54 @@ public class SecurityConfig {
 		};
 	}
 
+	/**
+	 * GlobalExceptionHandler를 거쳐 공통 오류 형식으로 응답한다. 처리하지 못하면(예: 이 설정만 쓰는 테스트처럼
+	 * 해당 ControllerAdvice가 없는 구성) 같은 형식을 직접 쓴다. sendError로 넘기면 /error 페이지가 다른 형식으로 응답한다.
+	 */
 	private static void respond(HandlerExceptionResolver exceptionResolver, HttpServletRequest request,
 			HttpServletResponse response, ErrorCode code) throws IOException {
 		if (exceptionResolver.resolveException(request, response, null, new BusinessException(code)) == null) {
-			response.sendError(code.status().value());
+			writeError(request, response, code);
 		}
+	}
+
+	/**
+	 * 공통 오류 형식 {@code { "error": { code, message, requestId, details: {} } }}를 직접 쓴다.
+	 * 문자열은 ErrorCode 이름·메시지와 서버가 만든 requestId뿐이지만 JSON 이스케이프를 거친다.
+	 */
+	static void writeError(HttpServletRequest request, HttpServletResponse response, ErrorCode code)
+			throws IOException {
+		if (response.isCommitted()) {
+			return;
+		}
+		response.resetBuffer();
+		response.setStatus(code.status().value());
+		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+		response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+		String requestId = RequestIdFilter.currentRequestId(request);
+		String body = "{\"error\":{\"code\":" + jsonString(code.name()) + ",\"message\":" + jsonString(code.message())
+				+ ",\"requestId\":" + ((requestId != null) ? jsonString(requestId) : "null") + ",\"details\":{}}}";
+		response.getWriter().write(body);
+		response.flushBuffer();
+	}
+
+	private static String jsonString(String value) {
+		StringBuilder json = new StringBuilder(value.length() + 2).append('"');
+		for (char c : value.toCharArray()) {
+			switch (c) {
+				case '"' -> json.append("\\\"");
+				case '\\' -> json.append("\\\\");
+				default -> {
+					if (c < 0x20) {
+						json.append(String.format("\\u%04x", (int) c));
+					}
+					else {
+						json.append(c);
+					}
+				}
+			}
+		}
+		return json.append('"').toString();
 	}
 
 }
