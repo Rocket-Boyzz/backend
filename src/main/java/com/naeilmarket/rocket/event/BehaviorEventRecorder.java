@@ -21,6 +21,20 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
  *
  * <p>
  * 오류의 {@code details}에는 문제가 된 이벤트 id 목록을 {@value #EVENT_IDS_DETAIL} 키에 문자열 배열로 담는다.
+ *
+ * <p>
+ * 부르는 쪽 조건:
+ * <ul>
+ * <li>격리 수준: 동시 중복 판정은 READ COMMITTED(PostgreSQL 기본값)를 전제로 한다. 다른 트랜잭션이 막 커밋한 행을
+ * 다시 읽어 비교하기 때문이다.</li>
+ * <li>전파: REQUIRED라 바깥 트랜잭션이 있으면 합류한다. 거부하면 바깥 트랜잭션도 rollback-only가 되고, 새로 넣은 행의
+ * 잠금은 바깥 트랜잭션이 끝날 때까지 유지되어 같은 id를 보낸 다른 요청이 그동안 기다린다.</li>
+ * <li>DB 제약: 외래 키(consumerId·productId·categoryId·virtualOrderId)와 CHECK(presentedPrice &gt; 0, quantity
+ * 1~99, virtual_purchase일 때만 quantity·virtualOrderId가 있음)는 검사하지 않는다. 어기면 업무 오류가 아니라
+ * {@link org.springframework.dao.DataIntegrityViolationException}이 난다. 상품·카테고리·가상 주문이 있는지는 부르는
+ * 쪽이 먼저 확인한다.</li>
+ * <li>소유: virtualOrderId가 그 소비자의 주문인지도 부르는 쪽이 확인한다.</li>
+ * </ul>
  */
 public interface BehaviorEventRecorder {
 
