@@ -113,8 +113,7 @@ final class ReceivedEventParser {
 				|| hasPurchaseFields) {
 			return Optional.empty();
 		}
-		return Optional.of(new ReceivedEvent(id, type.get(), productId.get(), presentedPrice.get(), null, null,
-				occurredAt.get()));
+		return Optional.of(new ReceivedEvent(id, type.get(), productId.get(), presentedPrice.get(), occurredAt.get()));
 	}
 
 	// 키가 없거나 JSON null.

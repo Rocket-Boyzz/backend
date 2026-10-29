@@ -7,13 +7,10 @@ import com.naeilmarket.rocket.consumer.Consumer;
 
 /**
  * 클라이언트가 보낸 이벤트 한 건에서 읽은 값({@link ReceivedEventParser}가 검사를 마친 것). 서버가 채우는 값
- * (consumerId·ageGroup·gender·categoryId·receivedAt)은 없다.
- *
- * @param quantity 가상 구매일 때만 1~99, 그 밖에는 {@code null}
- * @param virtualOrderId 가상 구매일 때만 있고, 그 밖에는 {@code null}
+ * (consumerId·ageGroup·gender·categoryId·receivedAt)은 없다. 가상 구매는 받지 않으므로(ADR-028) quantity·virtualOrderId도
+ * 없다.
  */
-record ReceivedEvent(UUID id, BehaviorEventType eventType, UUID productId, int presentedPrice, Integer quantity,
-		UUID virtualOrderId, Instant occurredAt) {
+record ReceivedEvent(UUID id, BehaviorEventType eventType, UUID productId, int presentedPrice, Instant occurredAt) {
 
 	/**
 	 * 서버 값을 채워 저장할 이벤트로 만든다.
@@ -22,8 +19,7 @@ record ReceivedEvent(UUID id, BehaviorEventType eventType, UUID productId, int p
 	 */
 	NewBehaviorEvent toNew(Consumer consumer, int categoryId) {
 		return new NewBehaviorEvent(this.id, this.eventType, consumer.getId(), this.productId, categoryId,
-				consumer.getAgeGroup(), consumer.getGender(), this.presentedPrice, this.quantity, this.virtualOrderId,
-				this.occurredAt);
+				consumer.getAgeGroup(), consumer.getGender(), this.presentedPrice, null, null, this.occurredAt);
 	}
 
 }
