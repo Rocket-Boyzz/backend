@@ -126,7 +126,7 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 결정 기록: `docs/adr/2026-10-29-product-review-submit-approve.md`. 근거는 공통 ADR-012.
 
-진열 요청과 가상 주문은 `Idempotency-Key` 헤더를 받습니다. 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
+진열 요청과 가상 주문은 `Idempotency-Key` 헤더를 받습니다(가상 주문은 ROC-126에서 연결하며, 그 전까지는 헤더를 읽지 않습니다). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
 
 | 경우 | 응답 |
 |---|---|
@@ -317,6 +317,8 @@ src/main/java/com/naeilmarket/rocket/
 │                                            진열 요청·운영자 심사 목록·상세·승인(ProductReviewService,
 │                                            OperatorProductReviewController), 심사 엔티티(ProductReview)
 ├── shopping/                                장보기 상품 목록·상세 API(ShoppingProductController). 엔티티 없이 조회 전용 SQL(ShoppingProductQuery)로 읽고, 응답에 기업 정보를 넣지 않는다
+├── virtualorder/                            가상 주문 저장 API(VirtualOrderController)·서비스, orderNo 일별 순번(VirtualOrderNumberGenerator),
+│                                            엔티티 없이 JDBC로 저장(VirtualOrderStore). 실제 결제 없음. 구매 이벤트 기록은 ROC-117(공통 ADR-028)
 └── common/
     ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
     ├── error/BusinessException.java         업무 규칙 위반 예외
