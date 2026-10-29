@@ -59,6 +59,12 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/operators/login` | 운영자 로그인. 200 `{ accessToken, tokenType, operator: { id, loginId } }` + refreshToken 쿠키 |
 | `POST http://localhost:8080/api/v1/auth/refresh` | refreshToken 쿠키로 accessToken 재발급. 200 `{ accessToken, tokenType }` |
 | `POST http://localhost:8080/api/v1/auth/logout` | refreshToken 쿠키 삭제. 204 |
+| `POST http://localhost:8080/api/v1/product-drafts` | 등록 건 생성(기업, `{ entryPath: analysis\|direct }`). 201 `{ id, entryPath, status, latestProductRevisionId, productId, createdAt }` |
+| `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
+| `GET http://localhost:8080/api/v1/product-drafts/{productDraftId}` | 자사 등록 건 상세(기업). 200 `{ id, entryPath, status, productId, latestRevision, latestProductCheck, reviews, updatedAt }` |
+| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck, createdAt }`. `productCheck`는 문구 검사(ROC-129) 전까지 null |
+
+상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에 있습니다.
 
 테스트:
 
@@ -176,6 +182,10 @@ src/main/java/com/naeilmarket/rocket/
 ├── company/                                 기업 계정 엔티티, 가입·로그인 API(CompanyController)·서비스, 사업자등록번호 형식·마스킹
 ├── operator/                                운영자 계정 엔티티, 로그인 API(OperatorController)·서비스
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(TokenRefreshService)
+├── category/                                카테고리 엔티티(읽기 전용)
+├── productimage/                            상품 이미지 엔티티(읽기 전용, 업로드는 ROC-121)
+├── productdraft/                            상품 등록 건 API(ProductDraftController)·서비스, 등록 건·수정본 엔티티,
+│                                            문구 검사·심사 엔티티(상세 조회용 읽기), 목록 커서(ProductDraftCursor, 임시)
 └── common/
     ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
     ├── error/BusinessException.java         업무 규칙 위반 예외

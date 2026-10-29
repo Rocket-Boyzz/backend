@@ -44,7 +44,14 @@ public enum ErrorCode {
 	// 역할·소유 확인 (API 명세서 §3·§13, 각 API 오류 표). 메시지·details에 다른 기업·소비자의 데이터를 넣지 않는다.
 	FORBIDDEN_COMPANY(HttpStatus.FORBIDDEN, "다른 기업의 데이터에는 접근할 수 없습니다."),
 	CONSUMER_ONLY(HttpStatus.FORBIDDEN, "소비자 계정만 이용할 수 있습니다."),
-	FORBIDDEN_ORDER(HttpStatus.FORBIDDEN, "다른 소비자의 주문에는 접근할 수 없습니다.");
+	FORBIDDEN_ORDER(HttpStatus.FORBIDDEN, "다른 소비자의 주문에는 접근할 수 없습니다."),
+
+	// 상품 등록 건·수정본 (API 명세서 §6). 다른 기업의 등록 건은 FORBIDDEN_COMPANY.
+	INVALID_ENTRY_PATH(HttpStatus.BAD_REQUEST, "등록 경로 값이 올바르지 않습니다."),
+	DRAFT_NOT_FOUND(HttpStatus.NOT_FOUND, "등록 건을 찾을 수 없습니다."),
+	REQUIRED_FIELD_MISSING(HttpStatus.BAD_REQUEST, "필수 항목을 모두 입력해 주세요."),
+	INVALID_TEST_PRICE(HttpStatus.BAD_REQUEST, "테스트 가격은 100원 이상이어야 합니다."),
+	TOO_MANY_KEYWORDS(HttpStatus.BAD_REQUEST, "키워드는 최대 10개까지 입력할 수 있습니다.");
 
 	private final HttpStatus status;
 
