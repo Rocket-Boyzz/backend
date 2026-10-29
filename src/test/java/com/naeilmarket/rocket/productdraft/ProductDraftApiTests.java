@@ -366,6 +366,84 @@ class ProductDraftApiTests {
 		assertThat(fieldNames(result)).containsExactly("categoryId", "mainProductImageId");
 	}
 
+	@ParameterizedTest(name = "price={0}")
+	@ValueSource(strings = { "100.9", "100.0", "1e2", "1E3", "\"100\"", "\"\"", "true", "[100]", "{\"v\":100}",
+			"3000000000" })
+	@DisplayName("테스트 가격이 정수가 아니면(소수·지수 표기·문자열 등) 잘라 저장하지 않고 400 INVALID_INPUT(price)이다")
+	void priceMustBeInteger(String rawPrice) throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+
+		MvcResult result = saveRevisionRaw(f.companyId(), draftId, rawRevision(f, "price", rawPrice)).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_INPUT);
+		assertThat(fieldNames(result)).containsExactly("price");
+		assertThat(countRevisions(draftId)).isZero();
+	}
+
+	@ParameterizedTest(name = "categoryId={0}")
+	@ValueSource(strings = { "LEAF.0", "LEAF.5", "1e1", "\"LEAF\"", "false" })
+	@DisplayName("카테고리 ID가 정수가 아니면(소수·지수 표기·문자열 등) 400 INVALID_INPUT(categoryId)이다")
+	void categoryIdMustBeInteger(String rawCategoryId) throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+		String raw = rawCategoryId.replace("LEAF", String.valueOf(f.leafCategoryId()));
+
+		MvcResult result = saveRevisionRaw(f.companyId(), draftId, rawRevision(f, "categoryId", raw)).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_INPUT);
+		assertThat(fieldNames(result)).containsExactly("categoryId");
+		assertThat(countRevisions(draftId)).isZero();
+	}
+
+	@Test
+	@DisplayName("가격·카테고리가 둘 다 정수가 아니면 두 항목을 함께 주고, JSON null은 형식 오류가 아니라 누락이다")
+	void nonIntegerPriceAndCategoryTogether() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+
+		String both = rawRevision(f, "price", "99.5").replace(
+				"\"categoryId\":" + f.leafCategoryId(), "\"categoryId\":\"" + f.leafCategoryId() + "\"");
+		MvcResult result = saveRevisionRaw(f.companyId(), draftId, both).andReturn();
+		assertError(result, 400, ErrorCode.INVALID_INPUT);
+		assertThat(fieldNames(result)).containsExactly("categoryId", "price");
+
+		MvcResult nulls = saveRevisionRaw(f.companyId(), draftId,
+				rawRevision(f, "price", "null").replace("\"categoryId\":" + f.leafCategoryId(), "\"categoryId\":null"))
+			.andReturn();
+		assertError(nulls, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+		assertThat(fieldNames(nulls)).containsExactly("categoryId", "price");
+	}
+
+	@Test
+	@DisplayName("다른 기업 등록 건에 정수가 아닌 가격을 보내도 소유 확인이 먼저라 403 FORBIDDEN_COMPANY다")
+	void ownershipBeforePriceTypeCheck() throws Exception {
+		Fixture a = fixture();
+		UUID draftOfA = createDraft(a.companyId());
+		Fixture b = fixture();
+
+		assertError(saveRevisionRaw(b.companyId(), draftOfA, rawRevision(b, "price", "\"abc\"")).andReturn(), 403,
+				ErrorCode.FORBIDDEN_COMPANY);
+	}
+
+	@Test
+	@DisplayName("해석할 수 없는 본문은 소유 확인 전에 400 INVALID_INPUT(details 없음)이고 등록 건 데이터가 응답에 없다")
+	void unreadableBodyIsRejectedBeforeOwnership() throws Exception {
+		Fixture a = fixture();
+		UUID draftOfA = createDraft(a.companyId());
+		Map<String, Object> saved = validRevision(a);
+		saved.put("name", "기업A-비공개-상품명");
+		saveRevision(a.companyId(), draftOfA, saved).andExpect(status().isCreated());
+		Fixture b = fixture();
+
+		for (String rawBody : new String[] { "{\"name\":", rawRevision(b, "keywords", "{\"a\":1}") }) {
+			MvcResult result = saveRevisionRaw(b.companyId(), draftOfA, rawBody).andReturn();
+			assertError(result, 400, ErrorCode.INVALID_INPUT);
+			assertThat(body(result)).contains("\"details\":{}").doesNotContain("기업A-비공개-상품명");
+		}
+		assertThat(countRevisions(draftOfA)).isEqualTo(1);
+	}
+
 	@Test
 	@DisplayName("소개문(description)은 비워도 저장되고 null로 남는다")
 	void descriptionIsOptional() throws Exception {
@@ -582,6 +660,66 @@ class ProductDraftApiTests {
 		String cursorOfB = JsonPath.read(body(list(companyB, "size=1").andReturn()), "$.nextCursor");
 
 		assertThat(itemIds(list(companyA, "cursor=" + cursorOfB).andReturn())).containsExactly(ownA.toString());
+	}
+
+	@Test
+	@DisplayName("updatedAt이 같은 등록 건 3건을 size=1로 끝까지 넘기면 id 내림차순으로 빠짐·반복 없이 나온다")
+	void pagesThroughTiedUpdatedAt() throws Exception {
+		UUID companyId = insertCompany();
+		Instant same = Instant.parse("2026-10-05T00:00:00.123456Z");
+		List<String> ids = new ArrayList<>();
+		for (int i = 0; i < 3; i++) {
+			ids.add(insertDraft(companyId, "draft", same).toString());
+		}
+		ids.sort(java.util.Comparator.reverseOrder());
+
+		assertThat(walkPages(companyId, 1)).containsExactlyElementsOf(ids);
+	}
+
+	@Test
+	@DisplayName("API로 만든 등록 건(DB 시계 마이크로초)을 size=1로 끝까지 넘기면 만든 역순으로 빠짐·반복 없이 나온다")
+	void pagesThroughApiCreatedDrafts() throws Exception {
+		Fixture f = fixture();
+		List<String> created = new ArrayList<>();
+		for (int i = 0; i < 5; i++) {
+			created.add(0, createDraft(f.companyId()).toString());
+		}
+		// 수정본을 저장하면 updatedAt이 바뀌어 맨 앞으로 온다.
+		saveRevision(f.companyId(), UUID.fromString(created.get(4)), validRevision(f)).andExpect(status().isCreated());
+		List<String> expected = new ArrayList<>(created.subList(0, 4));
+		expected.add(0, created.get(4));
+
+		assertThat(walkPages(f.companyId(), 1)).containsExactlyElementsOf(expected);
+		assertThat(walkPages(f.companyId(), 2)).containsExactlyElementsOf(expected);
+	}
+
+	@ParameterizedTest(name = "updatedAt={0}")
+	@ValueSource(strings = { "+10000-01-01T00:00:00Z", "+294277-01-01T00:00:00Z", "0000-12-31T23:59:59Z",
+			"-0001-01-01T00:00:00Z", "-4714-11-24T00:00:00Z", "2026-10-01T00:00:00.123456789Z" })
+	@DisplayName("커서 시각이 연도 1~9999 밖이거나 마이크로초보다 정밀하면 500이 아니라 400 INVALID_INPUT(cursor)이다")
+	void cursorTimeOutOfRange(String updatedAt) throws Exception {
+		UUID companyId = insertCompany();
+		insertDraft(companyId, "draft", Instant.parse("2026-10-06T00:00:00Z"));
+
+		MvcResult result = list(companyId, "cursor=" + craftCursor(updatedAt, UUID.randomUUID())).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_INPUT);
+		assertThat(fieldNames(result)).containsExactly("cursor");
+	}
+
+	@Test
+	@DisplayName("커서 시각 범위의 양 끝(0001년·9999년)은 받아들인다")
+	void cursorTimeBoundaries() throws Exception {
+		UUID companyId = insertCompany();
+		UUID draftId = insertDraft(companyId, "draft", Instant.parse("2026-10-06T00:00:00Z"));
+		UUID maxId = UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff");
+
+		assertThat(itemIds(list(companyId, "cursor=" + craftCursor("9999-12-31T23:59:59.999999Z", maxId))
+			.andExpect(status().isOk())
+			.andReturn())).containsExactly(draftId.toString());
+		assertThat(itemIds(list(companyId, "cursor=" + craftCursor("0001-01-01T00:00:00Z", maxId))
+			.andExpect(status().isOk())
+			.andReturn())).isEmpty();
 	}
 
 	// ===== 상세 =====
@@ -841,6 +979,49 @@ class ProductDraftApiTests {
 		return this.mvc.perform(as(post(DRAFTS + "/" + draftId + "/revisions"), companyId, AccountRole.COMPANY)
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(JSON.writeValueAsString(body)));
+	}
+
+	/**
+	 * 정상 본문에서 한 필드만 JSON 원문(raw) 그대로 바꾼다. Map으로 만들면 100.9·1e2 같은 표기가 유지되지 않아 문자열로 바꾼다.
+	 */
+	private String rawRevision(Fixture f, String fieldName, String rawValue) {
+		Map<String, Object> body = validRevision(f);
+		body.put(fieldName, "__RAW__");
+		return JSON.writeValueAsString(body).replace("\"__RAW__\"", rawValue);
+	}
+
+	private org.springframework.test.web.servlet.ResultActions saveRevisionRaw(UUID companyId, UUID draftId,
+			String rawBody) throws Exception {
+		return this.mvc.perform(as(post(DRAFTS + "/" + draftId + "/revisions"), companyId, AccountRole.COMPANY)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(rawBody));
+	}
+
+	/**
+	 * 첫 페이지부터 nextCursor가 null이 될 때까지 넘기며 id를 모은다. 반복이 생겨 끝나지 않는 경우를 막으려고 횟수를 제한한다.
+	 */
+	private List<String> walkPages(UUID companyId, int size) throws Exception {
+		List<String> ids = new ArrayList<>();
+		String cursor = null;
+		for (int page = 0; page < 50; page++) {
+			String query = "size=" + size + ((cursor != null) ? "&cursor=" + cursor : "");
+			MvcResult result = list(companyId, query).andExpect(status().isOk()).andReturn();
+			List<String> pageIds = itemIds(result);
+			assertThat(pageIds.size()).isLessThanOrEqualTo(size);
+			ids.addAll(pageIds);
+			cursor = JsonPath.read(body(result), "$.nextCursor");
+			if (cursor == null) {
+				return ids;
+			}
+		}
+		throw new AssertionError("50페이지를 넘겨도 끝나지 않았다: " + ids);
+	}
+
+	private static String craftCursor(String updatedAt, UUID id) {
+		String json = "{\"updatedAt\":\"" + updatedAt + "\",\"id\":\"" + id + "\"}";
+		return java.util.Base64.getUrlEncoder()
+			.withoutPadding()
+			.encodeToString(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
 	}
 
 	private org.springframework.test.web.servlet.ResultActions list(UUID companyId, String query) throws Exception {
