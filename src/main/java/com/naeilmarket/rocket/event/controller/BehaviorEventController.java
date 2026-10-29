@@ -9,9 +9,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
-import com.naeilmarket.rocket.event.dto.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.dto.EventBatchRequest;
 import com.naeilmarket.rocket.event.dto.EventBatchResponse;
+import com.naeilmarket.rocket.event.persistence.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.service.BehaviorEventService;
 
 /**

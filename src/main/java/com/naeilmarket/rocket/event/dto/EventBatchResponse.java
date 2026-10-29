@@ -3,7 +3,7 @@ package com.naeilmarket.rocket.event.dto;
 import java.util.List;
 import java.util.UUID;
 
-import com.naeilmarket.rocket.event.dto.BehaviorEventRecordResult;
+import com.naeilmarket.rocket.event.persistence.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.persistence.BehaviorEventRecorder;
 
 /**

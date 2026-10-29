@@ -17,7 +17,6 @@ import tools.jackson.databind.JsonNode;
 
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
-import com.naeilmarket.rocket.event.dto.ReceivedEvent;
 import com.naeilmarket.rocket.event.entity.BehaviorEventType;
 import com.naeilmarket.rocket.event.persistence.BehaviorEventRecorder;
 
@@ -41,7 +40,7 @@ import com.naeilmarket.rocket.event.persistence.BehaviorEventRecorder;
  * 위치(0부터)를 {@value #EVENT_INDEXES_DETAIL}에 담는다. 위치로 담을 이벤트가 없으면 {@value #EVENT_INDEXES_DETAIL}
  * 키를 넣지 않는다.
  */
-public final class ReceivedEventParser {
+final class ReceivedEventParser {
 
 	/**
 	 * 오류 {@code details}에서 id를 읽을 수 없는 이벤트의 묶음 안 위치(0부터, 정수 배열)의 키.

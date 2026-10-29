@@ -12,8 +12,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.naeilmarket.rocket.contentcheck.dto.ContentHit;
-
 /**
  * 금지어 매칭 규칙(ADR 2026-10-29-content-check)을 확인한다. DB·Spring 없이 돈다.
  */

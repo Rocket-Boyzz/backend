@@ -19,7 +19,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.naeilmarket.rocket.event.dto.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.entity.NewBehaviorEvent;
 
 /**

@@ -153,7 +153,8 @@ public class ProductReviewService {
 	}
 
 	/**
-	 * 진열 요청 본 단계(호출한 쪽 트랜잭션 안). 패키지 범위는 첫 단계를 건너뛴 경우(방어 코드)를 테스트하려는 것이다.
+	 * 진열 요청 본 단계(호출한 쪽 트랜잭션 안). 첫 단계를 건너뛴 경우(방어 코드)를 테스트에서 직접 부르려고 public이다(ROC-152로 테스트가 controller 패키지로 옮겨 감).
+	 * 업무 코드에서는 첫 단계를 거치는 {@link #submit}만 부른다.
 	 */
 	public Submitted doSubmit(AuthenticatedAccount account, UUID productDraftId,
 			Supplier<String> idempotencyKeyHeader) {

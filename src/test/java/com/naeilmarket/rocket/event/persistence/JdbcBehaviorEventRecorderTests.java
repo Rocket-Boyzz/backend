@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.consumer.entity.AgeGroup;
 import com.naeilmarket.rocket.consumer.entity.Gender;
-import com.naeilmarket.rocket.event.dto.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.entity.BehaviorEventType;
 import com.naeilmarket.rocket.event.entity.NewBehaviorEvent;
 import org.junit.jupiter.api.BeforeEach;

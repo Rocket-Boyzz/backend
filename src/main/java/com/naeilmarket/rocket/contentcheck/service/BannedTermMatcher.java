@@ -6,8 +6,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-import com.naeilmarket.rocket.contentcheck.dto.ContentHit;
-
 /**
  * 금지어 목록으로 문구에서 걸린 표현과 위치를 찾는다(ADR 2026-10-29-content-check). 상태가 없어 여러 요청이 함께 쓴다.
  *

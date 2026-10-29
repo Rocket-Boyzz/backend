@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.contentcheck.dto;
+package com.naeilmarket.rocket.contentcheck.service;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

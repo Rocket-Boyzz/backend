@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.persistence.UniqueConstraints;
-import com.naeilmarket.rocket.consumer.controller.ConsumerController;
 import com.naeilmarket.rocket.consumer.entity.AgeGroup;
 import com.naeilmarket.rocket.consumer.entity.Consumer;
 import com.naeilmarket.rocket.consumer.entity.ConsumerIdentity;
@@ -23,7 +22,7 @@ import com.naeilmarket.rocket.consumer.persistence.ConsumerRepository;
  * 소셜 로그인으로 처음 온 소비자의 가입. OAuth 확인 뒤 받은 provider·providerUid와 프로필 입력
  * (닉네임·연령대·성별)으로 consumer와 consumerIdentity를 한 트랜잭션에서 만든다. 서버에 임시 저장하지 않는다(ADR-005).
  *
- * <p>HTTP 엔드포인트는 PUT /api/v1/consumers/me/profile(가입용 토큰으로 호출, {@link ConsumerController})이다.
+ * <p>HTTP 엔드포인트는 PUT /api/v1/consumers/me/profile(가입용 토큰으로 호출, {@link com.naeilmarket.rocket.consumer.controller.ConsumerController})이다.
  */
 @Service
 public class ConsumerSignupService {

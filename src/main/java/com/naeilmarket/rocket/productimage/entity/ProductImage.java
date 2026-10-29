@@ -14,11 +14,9 @@ import org.hibernate.annotations.Generated;
 
 import org.springframework.data.domain.Persistable;
 
-import com.naeilmarket.rocket.productimage.service.ProductImageService;
-
 /**
  * 상품 이미지("productImage"). 파일은 오브젝트 저장소에 두고 DB에는 경로·형식·크기만 둔다(ADR-020).
- * 기업 업로드는 {@link ProductImageService}가 만든다. 한 번 저장한 행은 고치지 않는다(모든 컬럼 updatable=false).
+ * 기업 업로드는 {@link com.naeilmarket.rocket.productimage.service.ProductImageService}가 만든다. 한 번 저장한 행은 고치지 않는다(모든 컬럼 updatable=false).
  * {@code @Immutable}(읽기 전용 엔티티)이면 INSERT 뒤 DB가 매긴 createdAt을 읽어 오지 못해(Hibernate 잠금 오류) 쓰지 않는다.
  *
  * <p>

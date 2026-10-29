@@ -3,7 +3,6 @@ package com.naeilmarket.rocket.event.persistence;
 import java.util.List;
 
 import com.naeilmarket.rocket.common.error.ErrorCode;
-import com.naeilmarket.rocket.event.dto.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.entity.NewBehaviorEvent;
 
 /**

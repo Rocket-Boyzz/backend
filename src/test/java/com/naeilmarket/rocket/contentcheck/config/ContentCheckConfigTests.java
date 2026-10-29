@@ -8,9 +8,9 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import com.naeilmarket.rocket.contentcheck.service.BannedTermMatcher;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 금지어 목록 위치 설정({@code rocket.content-check.banned-terms-location})과 기동 규칙을 확인한다.

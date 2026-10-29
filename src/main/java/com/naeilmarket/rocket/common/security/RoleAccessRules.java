@@ -9,7 +9,6 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
-import com.naeilmarket.rocket.common.config.SecurityConfig;
 import com.naeilmarket.rocket.common.error.ErrorCode;
 
 /**

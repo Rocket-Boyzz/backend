@@ -1,7 +1,5 @@
 package com.naeilmarket.rocket.event.dto;
 
-import java.util.UUID;
-
 import tools.jackson.databind.JsonNode;
 
 /**

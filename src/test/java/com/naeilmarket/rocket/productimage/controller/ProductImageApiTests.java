@@ -42,7 +42,6 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
-import com.naeilmarket.rocket.productimage.InMemoryImageStorage;
 import com.naeilmarket.rocket.productimage.TestImages;
 import com.naeilmarket.rocket.productimage.service.ImageFormat;
 

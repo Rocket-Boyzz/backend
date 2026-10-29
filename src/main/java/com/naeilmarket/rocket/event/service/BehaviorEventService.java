@@ -19,9 +19,8 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.consumer.entity.Consumer;
 import com.naeilmarket.rocket.consumer.persistence.ConsumerRepository;
-import com.naeilmarket.rocket.event.dto.BehaviorEventRecordResult;
-import com.naeilmarket.rocket.event.dto.ReceivedEvent;
 import com.naeilmarket.rocket.event.entity.NewBehaviorEvent;
+import com.naeilmarket.rocket.event.persistence.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.persistence.BehaviorEventRecorder;
 
 /**

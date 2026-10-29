@@ -156,7 +156,7 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 	Outcome outcome = idempotency.execute(account, IdempotentRequestType.VIRTUAL_ORDER, key, hash,
 			() -> doCreate(target, body).getId());  // 재생이면 실행하지 않음. 업무 조건·생성은 여기서, 기존 행을 새로 잠그지 않음
 	// 재생이어도 현재 상태로 만들지 않고 처음 응답과 같은 값으로 만든다.
-	// 예: 진열 요청은 그 사이 승인됐어도 status를 언제나 "pending"으로 준다(ProductDraftController.SubmitResponse).
+	// 예: 진열 요청은 그 사이 승인됐어도 status를 언제나 "pending"으로 준다(productdraft/dto/SubmitResponse).
 	return firstResponseOf(outcome.resourceId());
 }
 ```
@@ -300,6 +300,8 @@ src/main/java/com/naeilmarket/rocket/
 │
 │   기능 폴더마다 같은 계층 폴더를 둡니다(해당 클래스가 있는 것만).
 │   요청 흐름: controller(dto) → service(dto) → persistence → DB, entity는 JPA 엔티티·도메인 enum·값 객체
+│   목록·조회 전용 SQL(ProductDraftListQuery·ShoppingProductQuery)은 응답 모양 그대로 dto를 돌려준다. dto는 화면과 주고받는 타입만 두고,
+│   Service·persistence 안에서만 쓰는 결과 값은 그 계층에 둔다(예: ContentHit, ReceivedEvent, BehaviorEventRecordResult)
 │     controller/   REST API      dto/          요청·응답 record      entity/   엔티티·enum
 │     persistence/  Repository·조회 SQL·커서    service/  업무 로직    config/   설정(@Configuration·Properties)
 │
@@ -330,13 +332,13 @@ src/main/java/com/naeilmarket/rocket/
 │   ├── persistence/                         Repository들, 목록 조회 SQL(ProductDraftListQuery·ProductReviewListQuery), 목록 커서(ProductDraftCursor, 임시)
 │   └── service/                             등록 건·수정본(ProductDraftService), 수정본 문구 검사(ProductCheckService),
 │                                            진열 요청·심사 목록·상세·승인(ProductReviewService)
-├── contentcheck/                            금지어 목록 읽기(config/ContentCheckConfig, rocket.content-check.*)·매칭(service/BannedTermMatcher), 검사 결과(dto/ContentHit)
+├── contentcheck/                            금지어 목록 읽기(config/ContentCheckConfig, rocket.content-check.*)·매칭과 검사 결과(service/BannedTermMatcher, ContentHit)
 ├── event/                                   행동 이벤트 수집
-│   ├── controller/ · dto/                   BehaviorEventController, 묶음 요청·응답, 받은 이벤트(ReceivedEvent)
+│   ├── controller/ · dto/                   BehaviorEventController, 묶음 요청·응답(EventBatchRequest·EventBatchResponse)
 │   ├── entity/                              BehaviorEventType, NewBehaviorEvent(저장할 행)
-│   ├── persistence/                         묶음 저장·id 중복 판정(BehaviorEventRecorder, JDBC 구현)
-│   └── service/                             소비자 상태·상품 확인, 서버 값 채우기(BehaviorEventService), 필수값 검사(ReceivedEventParser)
-├── shopping/                                장보기 상품 목록·상세 API(controller/ShoppingProductController). 엔티티 없이 조회 전용 SQL
+│   ├── persistence/                         묶음 저장·id 중복 판정(BehaviorEventRecorder, JDBC 구현, 결과 BehaviorEventRecordResult)
+│   └── service/                             소비자 상태·상품 확인, 서버 값 채우기(BehaviorEventService), 필수값 검사(ReceivedEventParser → ReceivedEvent)
+├── shopping/                                장보기 상품 목록·상세 API(controller/ShoppingProductController)·service/ShoppingProductService. 엔티티 없이 조회 전용 SQL
 │                                            (persistence/ShoppingProductQuery)로 읽고, 응답(dto)에 기업 정보를 넣지 않는다
 └── common/
     ├── config/SecurityConfig.java           Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)

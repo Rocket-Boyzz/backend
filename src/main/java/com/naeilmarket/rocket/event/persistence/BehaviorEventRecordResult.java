@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.event.dto;
+package com.naeilmarket.rocket.event.persistence;
 
 import java.util.List;
 import java.util.UUID;

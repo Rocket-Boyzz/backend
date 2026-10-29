@@ -12,8 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.naeilmarket.rocket.contentcheck.dto.ContentHit;
 import com.naeilmarket.rocket.contentcheck.service.BannedTermMatcher;
+import com.naeilmarket.rocket.contentcheck.service.ContentHit;
 import com.naeilmarket.rocket.productdraft.entity.ProductCheck;
 import com.naeilmarket.rocket.productdraft.entity.ProductRevision;
 import com.naeilmarket.rocket.productdraft.persistence.ProductCheckRepository;

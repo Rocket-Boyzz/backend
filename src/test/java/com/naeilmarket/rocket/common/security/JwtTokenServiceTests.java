@@ -32,10 +32,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtException;
 
+import com.naeilmarket.rocket.common.config.JwtProperties;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
-import com.naeilmarket.rocket.common.config.JwtProperties;
 
 /**
  * 토큰 용도(typ)별 발급·검증, 만료, 서명 불일치를 단위로 확인한다.

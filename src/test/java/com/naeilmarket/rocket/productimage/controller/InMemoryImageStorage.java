@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.productimage;
+package com.naeilmarket.rocket.productimage.controller;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,17 +16,17 @@ import com.naeilmarket.rocket.productimage.storage.ImageStorageException;
 /**
  * 테스트용 메모리 저장소. 저장·삭제 호출을 기록하고, {@link #failPuts}로 업로드 실패를 흉내 낸다.
  */
-public class InMemoryImageStorage implements ImageStorage {
+class InMemoryImageStorage implements ImageStorage {
 
-	public static final String PUBLIC_BASE_URL = "https://cdn.test/media";
+	static final String PUBLIC_BASE_URL = "https://cdn.test/media";
 
-	public final Map<String, StoredFile> files = new ConcurrentHashMap<>();
+	final Map<String, StoredFile> files = new ConcurrentHashMap<>();
 
-	public final List<String> putKeys = new CopyOnWriteArrayList<>();
+	final List<String> putKeys = new CopyOnWriteArrayList<>();
 
-	public final List<String> deletedKeys = new CopyOnWriteArrayList<>();
+	final List<String> deletedKeys = new CopyOnWriteArrayList<>();
 
-	public volatile boolean failPuts;
+	volatile boolean failPuts;
 
 	@Override
 	public void put(String key, InputStreamSource content, long length, String contentType) {
@@ -57,14 +57,14 @@ public class InMemoryImageStorage implements ImageStorage {
 		return PUBLIC_BASE_URL + "/" + key;
 	}
 
-	public void reset() {
+	void reset() {
 		this.files.clear();
 		this.putKeys.clear();
 		this.deletedKeys.clear();
 		this.failPuts = false;
 	}
 
-	public record StoredFile(byte[] bytes, String contentType) {
+	record StoredFile(byte[] bytes, String contentType) {
 	}
 
 }
