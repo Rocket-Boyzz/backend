@@ -23,6 +23,7 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.productdraft.ProductDraftService.DraftDetail;
 import com.naeilmarket.rocket.productdraft.ProductDraftService.DraftPage;
 import com.naeilmarket.rocket.productdraft.ProductDraftService.RevisionInput;
+import com.naeilmarket.rocket.productdraft.ProductDraftService.SavedRevision;
 import com.naeilmarket.rocket.productdraft.ProductReviewService.Submitted;
 
 /**
@@ -68,8 +69,8 @@ public class ProductDraftController {
 	@PostMapping("/{productDraftId}/revisions")
 	public ResponseEntity<RevisionSavedResponse> saveRevision(@PathVariable UUID productDraftId,
 			@RequestBody(required = false) RevisionInput request, @AuthenticationPrincipal AuthenticatedAccount account) {
-		ProductRevision revision = this.service.saveRevision(account, productDraftId, request);
-		return ResponseEntity.status(HttpStatus.CREATED).body(RevisionSavedResponse.from(revision));
+		SavedRevision saved = this.service.saveRevision(account, productDraftId, request);
+		return ResponseEntity.status(HttpStatus.CREATED).body(RevisionSavedResponse.from(saved));
 	}
 
 	// Idempotency-Key 헤더는 여기서 읽지 않고 서비스가 소유 확인 뒤에 읽는다. @RequestHeader로 받으면 헤더 누락·거부된 값의
@@ -109,13 +110,15 @@ public class ProductDraftController {
 	}
 
 	/**
-	 * 수정본 저장 응답. {@code productCheck}는 문구 검사(ROC-129)를 붙이기 전까지 항상 {@code null}이다.
+	 * 수정본 저장 응답. {@code productCheck}는 이번 저장 때 실행한 문구 검사 결과다(금지어가 있으면 {@code fail}이어도 201).
 	 */
 	public record RevisionSavedResponse(UUID id, int revisionNo, ProductCheckResponse productCheck,
 			Instant createdAt) {
 
-		static RevisionSavedResponse from(ProductRevision revision) {
-			return new RevisionSavedResponse(revision.getId(), revision.getRevisionNo(), null, revision.getCreatedAt());
+		static RevisionSavedResponse from(SavedRevision saved) {
+			ProductRevision revision = saved.revision();
+			return new RevisionSavedResponse(revision.getId(), revision.getRevisionNo(),
+					ProductCheckResponse.from(saved.check()), revision.getCreatedAt());
 		}
 
 	}

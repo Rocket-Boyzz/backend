@@ -179,20 +179,105 @@ class ProductDraftApiTests {
 	}
 
 	@Test
-	@DisplayName("수정본 저장 응답은 201 id·revisionNo·productCheck(null)·createdAt이다")
+	@DisplayName("수정본 저장 응답은 201 id·revisionNo·productCheck·createdAt이고, 금지어가 없으면 productCheck는 pass·hits []이며 검사 행이 남는다")
 	void revisionResponseShape() throws Exception {
 		Fixture f = fixture();
 		UUID draftId = createDraft(f.companyId());
 
-		saveRevision(f.companyId(), draftId, validRevision(f)).andExpect(status().isCreated())
+		MvcResult result = saveRevision(f.companyId(), draftId, validRevision(f)).andExpect(status().isCreated())
 			.andExpect(jsonPath("$.length()").value(4))
 			.andExpect(jsonPath("$.id").isString())
 			.andExpect(jsonPath("$.revisionNo").value(1))
-			.andExpect(jsonPath("$.productCheck").isEmpty())
-			.andExpect(jsonPath("$.createdAt").value(org.hamcrest.Matchers.matchesPattern(ISO_UTC)));
-		assertThat(this.jdbc.queryForObject("select count(*) from \"productCheck\" pc join \"productRevision\" r"
-				+ " on r.id = pc.\"productRevisionId\" where r.\"productDraftId\" = ?", Integer.class, draftId))
-			.isZero();
+			.andExpect(jsonPath("$.productCheck.length()").value(3))
+			.andExpect(jsonPath("$.productCheck.result").value("pass"))
+			.andExpect(jsonPath("$.productCheck.hits").isArray())
+			.andExpect(jsonPath("$.productCheck.hits.length()").value(0))
+			.andExpect(jsonPath("$.productCheck.checkedAt").value(org.hamcrest.Matchers.matchesPattern(ISO_UTC)))
+			.andExpect(jsonPath("$.createdAt").value(org.hamcrest.Matchers.matchesPattern(ISO_UTC)))
+			.andReturn();
+
+		UUID revisionId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+		List<Map<String, Object>> rows = this.jdbc.queryForList(
+				"select result, hits::text as hits, \"checkedAt\" from \"productCheck\" where \"productRevisionId\" = ?",
+				revisionId);
+		assertThat(rows).singleElement().satisfies((row) -> {
+			assertThat(row).containsEntry("result", "pass").containsEntry("hits", "[]");
+			assertThat(((Timestamp) row.get("checkedAt")).toInstant())
+				.isEqualTo(Instant.parse(JsonPath.read(body(result), "$.productCheck.checkedAt")));
+		});
+	}
+
+	@Test
+	@DisplayName("금지어가 있어도 수정본은 201로 저장되고 productCheck는 fail, hits는 필드·start 순의 text·field·start·end다(DB 행도 같다)")
+	void revisionWithBannedTermsIsSavedAsFail() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+		Map<String, Object> revision = validRevision(f);
+		revision.put("name", "신라면 맛 컵");
+		revision.put("companyDescription", "cj 제일 스타일, CJK 폰트");
+		revision.put("description", "진짜 신 라 면 맛");
+		revision.put("keywords", List.of("간식", "농심"));
+
+		MvcResult result = saveRevision(f.companyId(), draftId, revision).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.revisionNo").value(1))
+			.andExpect(jsonPath("$.productCheck.result").value("fail"))
+			.andExpect(jsonPath("$.productCheck.hits.length()").value(4))
+			.andExpect(jsonPath("$.productCheck.hits[0].length()").value(4))
+			.andExpect(jsonPath("$.productCheck.hits[0].text").value("신라면"))
+			.andExpect(jsonPath("$.productCheck.hits[0].field").value("name"))
+			.andExpect(jsonPath("$.productCheck.hits[0].start").value(0))
+			.andExpect(jsonPath("$.productCheck.hits[0].end").value(3))
+			.andExpect(jsonPath("$.productCheck.hits[1].text").value("cj"))
+			.andExpect(jsonPath("$.productCheck.hits[1].field").value("companyDescription"))
+			.andExpect(jsonPath("$.productCheck.hits[1].start").value(0))
+			.andExpect(jsonPath("$.productCheck.hits[1].end").value(2))
+			.andExpect(jsonPath("$.productCheck.hits[2].text").value("신 라 면"))
+			.andExpect(jsonPath("$.productCheck.hits[2].field").value("description"))
+			.andExpect(jsonPath("$.productCheck.hits[2].start").value(3))
+			.andExpect(jsonPath("$.productCheck.hits[2].end").value(8))
+			.andExpect(jsonPath("$.productCheck.hits[3].text").value("농심"))
+			.andExpect(jsonPath("$.productCheck.hits[3].field").value("keywords[1]"))
+			.andExpect(jsonPath("$.productCheck.hits[3].start").value(0))
+			.andExpect(jsonPath("$.productCheck.hits[3].end").value(2))
+			.andReturn();
+
+		UUID revisionId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+		assertThat(countRevisions(draftId)).isEqualTo(1);
+		Map<String, Object> row = this.jdbc.queryForMap(
+				"select result, hits::text as hits from \"productCheck\" where \"productRevisionId\" = ?", revisionId);
+		assertThat(row).containsEntry("result", "fail");
+		String hits = (String) row.get("hits");
+		assertThat(JsonPath.<List<String>>read(hits, "$[*].field")).containsExactly("name", "companyDescription",
+				"description", "keywords[1]");
+		assertThat(JsonPath.<List<Integer>>read(hits, "$[*].start")).containsExactly(0, 0, 3, 0);
+		assertThat(JsonPath.<List<Integer>>read(hits, "$[*].end")).containsExactly(3, 2, 8, 2);
+		assertThat(JsonPath.<List<String>>read(hits, "$[*].text")).containsExactly("신라면", "cj", "신 라 면", "농심");
+
+		detail(f.companyId(), draftId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.latestProductCheck.result").value("fail"))
+			.andExpect(jsonPath("$.latestProductCheck.hits.length()").value(4))
+			.andExpect(jsonPath("$.latestProductCheck.hits[3].field").value("keywords[1]"));
+	}
+
+	@Test
+	@DisplayName("고친 수정본을 다시 저장하면 새 수정본의 검사가 pass이고 상세 latestProductCheck도 pass다")
+	void fixedRevisionPasses() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+		Map<String, Object> banned = validRevision(f);
+		banned.put("unitLabel", "농심 120g");
+		saveRevision(f.companyId(), draftId, banned).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.productCheck.result").value("fail"))
+			.andExpect(jsonPath("$.productCheck.hits[0].field").value("unitLabel"));
+
+		saveRevision(f.companyId(), draftId, validRevision(f)).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.revisionNo").value(2))
+			.andExpect(jsonPath("$.productCheck.result").value("pass"));
+
+		detail(f.companyId(), draftId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.latestRevision.revisionNo").value(2))
+			.andExpect(jsonPath("$.latestProductCheck.result").value("pass"))
+			.andExpect(jsonPath("$.latestProductCheck.hits.length()").value(0));
 	}
 
 	@Test
@@ -478,7 +563,7 @@ class ProductDraftApiTests {
 			for (int i = 0; i < threads; i++) {
 				Callable<Integer> save = () -> {
 					start.await();
-					return this.service.saveRevision(account, draftId, input).getRevisionNo();
+					return this.service.saveRevision(account, draftId, input).revision().getRevisionNo();
 				};
 				results.add(pool.submit(save));
 			}
@@ -747,6 +832,8 @@ class ProductDraftApiTests {
 		UUID newerReview = insertReview(draftId, revision2, "rejected", "가격 표기를 확인해 주세요.",
 				submitted.plus(1, ChronoUnit.HOURS));
 		this.jdbc.update("update \"productDraft\" set status = 'rejected' where id = ?", draftId);
+		// 저장 API가 남긴 검사 행(지금 시각)을 지우고 정해 둔 시각의 검사로 최신 검사 고르기를 확인한다.
+		this.jdbc.update("delete from \"productCheck\" where \"productRevisionId\" in (?, ?)", revision1, revision2);
 		insertCheck(revision1, "fail", Instant.parse("2026-10-21T00:00:00Z"));
 		insertCheck(revision2, "fail", Instant.parse("2026-10-21T00:00:00Z"));
 		insertCheck(revision2, "pass", Instant.parse("2026-10-21T00:30:00Z"));
@@ -799,11 +886,16 @@ class ProductDraftApiTests {
 	}
 
 	@Test
-	@DisplayName("문구 검사 결과가 없으면 latestProductCheck는 null이다")
+	@DisplayName("문구 검사 결과가 없으면(ROC-129 이전에 저장된 수정본) latestProductCheck는 null이다")
 	void detailWithoutCheck() throws Exception {
 		Fixture f = fixture();
 		UUID draftId = createDraft(f.companyId());
 		saveRevision(f.companyId(), draftId, validRevision(f)).andExpect(status().isCreated());
+		// 검사 행이 없는 옛 수정본을 흉내 낸다.
+		this.jdbc.update("""
+				delete from "productCheck" where "productRevisionId" in
+				  (select id from "productRevision" where "productDraftId" = ?)
+				""", draftId);
 
 		detail(f.companyId(), draftId).andExpect(status().isOk())
 			.andExpect(jsonPath("$.latestRevision.revisionNo").value(1))
