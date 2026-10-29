@@ -34,11 +34,22 @@ final class RoleAccessRules {
 	private static final String OPERATOR = AccountRole.OPERATOR.name();
 
 	/**
+	 * 가입용 토큰(signupToken)으로 인증된 주체의 권한 이름({@code ROLE_SIGNUP}). 계정 역할이 아니라 가입 완료 경로에서만 쓴다.
+	 */
+	static final String SIGNUP = "SIGNUP";
+
+	/**
 	 * 소비자만 쓰는 가상 주문(#27~29)·행동 이벤트(#30). 기업·운영자가 부르면 {@code CONSUMER_ONLY}로 거부한다(명세 오류 표).
 	 * 기업·운영자의 행동은 이벤트로 기록하지 않는다.
 	 */
 	static final RequestMatcher CONSUMER_ONLY_PATHS = new OrRequestMatcher(path("/virtual-orders/**"),
 			path("/events/**"));
+
+	/**
+	 * 가입 완료(#2). 이 경로에서만 가입용 토큰을 인증 수단으로 받는다(SecurityConfig, ADR 2026-10-29-oauth-social-login).
+	 * 소비자 accessToken도 통과시켜 컨트롤러가 409 CONFLICT(이미 가입)로 응답한다.
+	 */
+	static final RequestMatcher SIGNUP_PROFILE_PATH = path(HttpMethod.PUT, "/consumers/me/profile");
 
 	/** 내 계정 조회(#3)·프로필 저장(#2). */
 	static final RequestMatcher CONSUMER_PATHS = path("/consumers/me/**");
@@ -67,6 +78,8 @@ final class RoleAccessRules {
 			AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry authorize) {
 		authorize.requestMatchers(CONSUMER_ONLY_PATHS)
 			.hasRole(CONSUMER)
+			.requestMatchers(SIGNUP_PROFILE_PATH)
+			.hasAnyRole(CONSUMER, SIGNUP)
 			.requestMatchers(CONSUMER_PATHS)
 			.hasRole(CONSUMER)
 			.requestMatchers(SHOPPING_PATHS)
