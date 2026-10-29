@@ -79,6 +79,8 @@ public class VirtualOrderService {
 		}
 
 		// DB(timestamptz)가 마이크로초까지 저장하므로 응답과 저장 값이 같도록 미리 자른다.
+		// 시각을 orderNo 잠금 전에 정하므로 동시 주문에서는 orderNo 순서와 createdAt 순서가 뒤집힐 수 있다. 의도한 차이다
+		// (docs/adr/2026-10-29-virtual-order-api.md). 같은 시각에서 orderNo 날짜를 정하므로 둘의 KST 날짜는 항상 같다.
 		Instant createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
 		String orderNo = this.orderNumbers.next(createdAt);
 		UUID orderId = this.store.insertOrder(orderNo, account.id(), request.purchasePath(), totalAmount,
