@@ -28,7 +28,7 @@ Feature: 행동 이벤트 수집
     Then 저장된 이벤트의 연령대는 20대이고 성별은 여다
 
   # 설계 기법: 경계값 (전송 횟수 1, 2, 3)
-  @TC-EVT-003 @P0 @FR-030 @AC-08 @BE @DB @API @todo
+  @TC-EVT-003 @P0 @FR-030 @AC-08 @BE @DB @API
   Scenario Outline: 같은 이벤트 ID를 여러 번 보내도 1건만 저장된다
     When C1이 이벤트 ID가 같은 상품 A 상세 조회 이벤트를 <전송 횟수>번 보내면
     Then 그 이벤트 ID로 저장된 이벤트는 1건이다
@@ -40,13 +40,13 @@ Feature: 행동 이벤트 수집
       | 2         | 1         |
       | 3         | 2         |
 
-  @TC-EVT-003 @P0 @FR-030 @AC-08 @BE @DB @API @todo
+  @TC-EVT-003 @P0 @FR-030 @AC-08 @BE @DB @API
   Scenario: 한 묶음 안에 같은 이벤트 ID가 두 번 있어도 1건만 저장된다
     When C1이 같은 이벤트 ID를 두 번 담은 이벤트 묶음을 한 번 보내면
     Then 그 이벤트 ID로 저장된 이벤트는 1건이다
     And 응답의 저장 건수는 1이고 중복 건수는 1이다
 
-  @TC-EVT-003 @P0 @FR-030 @AC-08 @BE @DB @API @todo
+  @TC-EVT-003 @P0 @FR-030 @AC-08 @BE @DB @API
   Scenario: 중복으로 다시 보낸 이벤트는 처음 저장된 값을 바꾸지 않는다
     Given C1이 이벤트 ID E1로 상품 A 상세 조회 이벤트를 보냈고
     When C1이 이벤트 ID E1로 발생 시각만 다른 이벤트를 다시 보내면
