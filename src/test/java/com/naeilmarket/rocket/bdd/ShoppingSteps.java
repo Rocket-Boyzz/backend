@@ -154,10 +154,14 @@ public class ShoppingSteps {
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(body);
 		this.orderingConsumer = consumer;
-		// MockMvc는 이 스레드에서 요청을 처리하므로, 기록 중 이 스레드의 송신은 서버가 주문을 처리하며 보낸 것이다.
+		// 요청 전후로 모든 스레드의 송신을 기록한다. 요청이 실패해도 기록은 멈춘다.
 		OutboundSocketWrites recorder = OutboundSocketWrites.start(dbEndpoint());
-		this.orderResult = this.mvc.perform(request).andReturn();
-		this.outboundWrites = recorder.stop();
+		try {
+			this.orderResult = this.mvc.perform(request).andReturn();
+		}
+		finally {
+			this.outboundWrites = recorder.stop();
+		}
 	}
 
 	@Then("가상 주문이 {int}건 만들어지고 주문 항목에 상품 {word}, {amount}원, 수량 {int}가 저장된다")
@@ -175,9 +179,9 @@ public class ShoppingSteps {
 	}
 
 	/**
-	 * 결제 연동 코드가 없다는 사실에 기대지 않고, 주문을 처리하는 동안 DB 말고 바깥으로 나간 송신이 실제로 없었는지 본다.
-	 * 결제 요청이든 아니든 바깥 송신은 모두 센다. 송신 수는 요청 수와 같지 않아서 0건만 확인할 수 있으므로 값을 매개변수로
-	 * 받지 않는다.
+	 * 결제 연동 코드가 없다는 사실에 기대지 않고, 주문 요청 전후로 어느 스레드에서든 DB 말고 바깥으로 나간 송신이 실제로
+	 * 없었는지 본다. 결제 요청이든 아니든 바깥 송신은 모두 센다. 송신 수는 요청 수와 같지 않아서 0건만 확인할 수 있으므로
+	 * 값을 매개변수로 받지 않는다.
 	 */
 	@Then("외부 결제 요청은 0건이다")
 	public void noOutboundRequest() {
@@ -203,7 +207,8 @@ public class ShoppingSteps {
 
 	private UUID insertActiveConsumer() {
 		return this.jdbc.queryForObject("""
-				insert into consumer (nickname, "ageGroup", gender, status) values (?, '20대', '여', 'active') returning id""",
+				insert into consumer (nickname, "ageGroup", gender, status)
+				values (?, '20대', '여', 'active') returning id""",
 				UUID.class, "소비자-" + UUID.randomUUID());
 	}
 
