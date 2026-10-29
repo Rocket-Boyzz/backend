@@ -46,13 +46,13 @@ public class ConsumerSignupService {
 	public Consumer signUp(String provider, String providerUid, String nickname, String ageGroup, String gender) {
 		OAuthProvider oauthProvider = OAuthProvider.fromCode(provider)
 			.orElseThrow(() -> new BusinessException(ErrorCode.UNSUPPORTED_PROVIDER));
+		// providerUid는 서버가 OAuth 확인 뒤 가입용 토큰에 담는 값이라 사용자가 고칠 수 없다.
+		// 비었으면 입력 오류가 아니라 서버 내부 오류(500)로 본다. 메시지에 원문 값을 넣지 않는다.
 		if (isBlank(providerUid)) {
-			throw invalidField("providerUid", "로그인 수단 ID가 없습니다.");
+			throw new IllegalArgumentException("providerUid must not be blank");
 		}
-		if (isBlank(nickname)) {
-			throw invalidField("nickname", "닉네임을 입력해 주세요.");
-		}
-		// 둘 중 하나라도 없으면 필수 선택 안내와 수집 목적(집계 단위로만 사용)을 보낸다(FR-001, 03 8장).
+		// 연령대·성별을 닉네임보다 먼저 검사해 필수 선택 안내와 수집 목적(집계 단위로만 사용)이 먼저 나가게 한다
+		// (FR-001, 03 8장).
 		if (isBlank(ageGroup) || isBlank(gender)) {
 			throw new BusinessException(ErrorCode.PROFILE_REQUIRED);
 		}
@@ -60,6 +60,9 @@ public class ConsumerSignupService {
 			.orElseThrow(() -> new BusinessException(ErrorCode.INVALID_PROFILE_VALUE));
 		Gender validGender = Gender.fromLabel(gender)
 			.orElseThrow(() -> new BusinessException(ErrorCode.INVALID_PROFILE_VALUE));
+		if (isBlank(nickname)) {
+			throw invalidField("nickname", "닉네임을 입력해 주세요.");
+		}
 		String trimmedNickname = nickname.strip();
 
 		// 같은 provider + providerUid는 가입이 아니라 기존 계정 로그인 대상이다.

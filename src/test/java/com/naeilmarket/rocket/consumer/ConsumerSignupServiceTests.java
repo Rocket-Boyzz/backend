@@ -91,6 +91,9 @@ class ConsumerSignupServiceTests {
 		Consumer consumer = this.service.signUp("kakao", uniqueUid(), "  " + nickname + " ", "20대", "여");
 
 		assertThat(consumer.getNickname()).isEqualTo(nickname);
+		assertThat(this.jdbc.queryForObject("select nickname from consumer where id = ?", String.class,
+				consumer.getId()))
+			.isEqualTo(nickname);
 	}
 
 	@ParameterizedTest
@@ -153,6 +156,43 @@ class ConsumerSignupServiceTests {
 			.isInstanceOfSatisfying(BusinessException.class,
 					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UNSUPPORTED_PROVIDER));
 		assertNoConsumer(nickname);
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = { "  " })
+	@DisplayName("providerUid가 비었으면 입력 오류가 아니라 서버 내부 오류(IllegalArgumentException)로 본다")
+	void rejectsBlankProviderUidAsServerError(String providerUid) {
+		String nickname = uniqueNickname();
+
+		assertThatThrownBy(() -> this.service.signUp("kakao", providerUid, nickname, "20대", "여"))
+			.isExactlyInstanceOf(IllegalArgumentException.class)
+			.hasMessage("providerUid must not be blank");
+		assertNoConsumer(nickname);
+	}
+
+	@Test
+	@DisplayName("연령대·성별 누락은 닉네임 공백보다 먼저 PROFILE_REQUIRED로 알린다")
+	void reportsMissingProfileBeforeBlankNickname() {
+		assertThatThrownBy(() -> this.service.signUp("kakao", uniqueUid(), " ", null, "여"))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.PROFILE_REQUIRED));
+	}
+
+	@Test
+	@DisplayName("허용 값이 아닌 연령대·성별은 닉네임 공백보다 먼저 INVALID_PROFILE_VALUE로 알린다")
+	void reportsInvalidProfileBeforeBlankNickname() {
+		assertThatThrownBy(() -> this.service.signUp("kakao", uniqueUid(), "", "50대+", "여"))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_PROFILE_VALUE));
+	}
+
+	@Test
+	@DisplayName("제공자 확인이 프로필 검사보다 먼저다")
+	void reportsUnsupportedProviderFirst() {
+		assertThatThrownBy(() -> this.service.signUp("apple", uniqueUid(), "", null, null))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UNSUPPORTED_PROVIDER));
 	}
 
 	@Test
