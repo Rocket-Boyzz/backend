@@ -39,13 +39,19 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import tools.jackson.databind.node.IntNode;
+
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AccountRole;
+import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -74,6 +80,9 @@ class VirtualOrderApiTests {
 
 	@Autowired
 	private JwtTokenService tokens;
+
+	@Autowired
+	private VirtualOrderService service;
 
 	// ===== 저장 =====
 
@@ -290,6 +299,21 @@ class VirtualOrderApiTests {
 			.andReturn();
 
 		assertError(result, 403, "CONSUMER_ONLY");
+		assertThat(countOrders(accountId)).isZero();
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = AccountRole.class, names = { "COMPANY", "OPERATOR" })
+	@DisplayName("경로 규칙을 거치지 않고 서비스를 불러도 기업·운영자는 403 FORBIDDEN(Ownership 이중 확인)이다")
+	void serviceRejectsNonConsumer(AccountRole role) {
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		UUID accountId = UUID.randomUUID();
+		VirtualOrderRequest request = new VirtualOrderRequest("direct",
+				List.of(new VirtualOrderRequest.Item(productId.toString(), IntNode.valueOf(1))), null);
+
+		assertThatExceptionOfType(BusinessException.class)
+			.isThrownBy(() -> this.service.place(new AuthenticatedAccount(accountId, role), request))
+			.satisfies((ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
 		assertThat(countOrders(accountId)).isZero();
 	}
 

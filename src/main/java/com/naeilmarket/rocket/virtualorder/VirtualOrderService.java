@@ -14,8 +14,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
-import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
+import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.consumer.Consumer;
 import com.naeilmarket.rocket.consumer.ConsumerRepository;
 import com.naeilmarket.rocket.virtualorder.VirtualOrderRequestValidator.OrderLine;
@@ -51,9 +51,10 @@ public class VirtualOrderService {
 	 * 주문을 저장하고 저장한 주문을 돌려준다.
 	 * @param account 토큰의 계정. 주문자는 항상 이 계정이다
 	 * @param request 요청 본문
-	 * @throws BusinessException 소비자가 아니면 {@code FORBIDDEN}, 소비자 계정이 없으면 {@code UNAUTHORIZED},
-	 * 탈퇴한 소비자면 {@code ACCOUNT_WITHDRAWN}, 본문 형식 오류면 {@code INVALID_INPUT}, 수량이 1~99 밖이면
-	 * {@code INVALID_QUANTITY}, 없거나 진열 중이 아닌 상품이 있으면 {@code PRODUCT_NOT_LISTED}
+	 * @throws BusinessException 소비자가 아니면 {@code FORBIDDEN}(경로 규칙을 거치면 그 전에 {@code CONSUMER_ONLY}),
+	 * 소비자 계정이 없으면 {@code UNAUTHORIZED}, 탈퇴한 소비자면 {@code ACCOUNT_WITHDRAWN}, 본문 형식 오류면
+	 * {@code INVALID_INPUT}, 수량이 1~99 밖이면 {@code INVALID_QUANTITY}, 없거나 진열 중이 아닌 상품이 있으면
+	 * {@code PRODUCT_NOT_LISTED}
 	 */
 	@Transactional
 	public VirtualOrderResponse place(AuthenticatedAccount account, VirtualOrderRequest request) {
@@ -92,11 +93,10 @@ public class VirtualOrderService {
 	 * 계정 상태를 다시 본다. 계정이 없으면 토큰 갱신(TokenRefreshService)과 같이 401로 둔다.
 	 */
 	private void checkConsumer(AuthenticatedAccount account) {
-		// 역할별 경로 규칙은 ROC-110에서 붙인다. 그 전까지 기업·운영자는 여기서 막는다.
-		if (account.role() != AccountRole.CONSUMER) {
-			throw new BusinessException(ErrorCode.FORBIDDEN);
-		}
-		Consumer consumer = this.consumers.findById(account.id())
+		// 기업·운영자는 경로 규칙(RoleAccessRules)이 먼저 403 CONSUMER_ONLY로 막는다. 여기는 규칙이 빠졌을 때를 대비한
+		// 이중 확인이다(공통 FORBIDDEN).
+		UUID consumerId = Ownership.requireConsumer(account);
+		Consumer consumer = this.consumers.findById(consumerId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
 		if (consumer.isWithdrawn()) {
 			throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
