@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·121·129·132, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·129·132, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -24,7 +24,8 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | 마이그레이션 도구 | 문서에 없음 | Flyway, `src/main/resources/db/migration` | #41 |
 | consumer 생성 시점 | NOT NULL(ageGroup·gender·nickname) | NOT NULL 유지, 프로필 입력 때 consumer·consumerIdentity를 함께 생성 | consumer-signup-flow · #42 |
 | productImage.storageKey | "오브젝트 저장소 경로" | `product-images/{imageId}.{jpg\|png\|webp}`(기업 ID 미포함) | product-image-upload · #48 |
-| productCheck 설명 | "규칙 세부는 확인 중" | 금지어 목록·매칭 규칙 확정(목록은 예시, 팀 검토 필요) | content-check · (ROC-129 PR) |
+| productCheck 설명 | "규칙 세부는 확인 중" | 금지어 목록·매칭 규칙 확정(목록은 예시, 팀 검토 필요) | content-check · #50 |
+| consumerIdentity 저장 값 | provider·providerUid | 그대로. 제공자에서 고유 ID(카카오 `id`, 네이버 `response.id`, Google `sub`)만 읽고 이메일·이름·제공자 토큰은 저장하지 않음 | oauth-social-login · #54 |
 
 ### 백엔드 API 명세서 (3440715, 초안)
 
@@ -34,19 +35,25 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §3 Idempotency-Key | 저장 위치·길이·다른 요청 처리 없음 | 공용 표에 저장, 헤더 255바이트, 같은 키 다른 요청 409 `CONFLICT`, 재요청은 처음 응답 재생 | product-review-submit-approve · #49 |
 | §3 페이지네이션 | cursor·size만, 기본 크기·정렬 미정 | 등록 건·심사 목록에만 임시 규칙(base64url 커서, 기본 20·최대 100) — 공통 규칙은 ROC-14 | product-draft-api · #47 |
 | §3·§13 권한 오류 | 역할 불일치 코드 규칙 없음 | 역할 불일치 403 `FORBIDDEN`(주문·이벤트는 `CONSUMER_ONLY`), 남의 자원 `FORBIDDEN_COMPANY`·`FORBIDDEN_ORDER` | role-access-rules · #46 |
-| §4 소셜 로그인 | 신규면 ageGroup·gender null인 consumer 응답 | 신규면 `signupToken`(10분)만 주고 프로필 입력 때 계정 생성(엔드포인트 연결은 ROC-119) | consumer-signup-flow · jwt-auth |
+| §4 소셜 로그인 | 신규면 ageGroup·gender null인 consumer 응답 | 신규면 `signupToken`(10분)만 주고 프로필 입력 때 계정 생성 | consumer-signup-flow · jwt-auth · #42 |
+| §4 `POST /consumers/oauth/{provider}` 요청·응답 | "요청 본문은 소셜 로그인 흐름이 정해지면 채움" | 본문 `{ code, redirectUri, state }`(인가 코드를 백엔드가 client secret으로 교환, `state`는 네이버만 쓰고 서버는 확인 안 함). 기존 회원 200 `{ accessToken, tokenType, consumer, isNew: false, profileComplete: true }` + refreshToken 쿠키, 신규 200 `{ signupToken, isNew: true, profileComplete: false }`. 같은 provider + providerUid만 같은 계정(다른 제공자 연결 API 없음). `redirectUri`는 `OAUTH_ALLOWED_REDIRECT_URIS`와 정확히 같아야 함 | oauth-social-login · #54 |
+| §4 `POST /consumers/oauth/{provider}` 오류 | 400 `UNSUPPORTED_PROVIDER`, 403 `ACCOUNT_WITHDRAWN`, 409 `NICKNAME_TAKEN` | `UNSUPPORTED_PROVIDER`에 키 미설정 포함, 400 `INVALID_INPUT`(code·redirectUri·네이버 state 누락, 허용 안 된 redirectUri, 제공자가 거부한 인가 코드), 제공자 장애 500 `INTERNAL_ERROR`(502 코드 없음, 후보 `OAUTH_PROVIDER_FAILED`), `NICKNAME_TAKEN`은 `PUT /consumers/me/profile`로 옮김 | oauth-social-login · #54 |
+| §4 `PUT /consumers/me/profile` | "연령대·성별 저장", 400 `PROFILE_REQUIRED`·`INVALID_PROFILE_VALUE` | 가입 완료 전용. `Authorization: Bearer {signupToken}`(이 경로만 signupToken 허용), 요청에 `nickname` 추가, 200 응답에 `accessToken`·`tokenType` + refreshToken 쿠키. 추가 오류: 닉네임 공백 400 `INVALID_INPUT`, 401 `UNAUTHORIZED`, 기업·운영자 403 `FORBIDDEN`, 재가입·같은 signupToken 재사용·가입한 소비자의 accessToken 409 `CONFLICT`, 409 `NICKNAME_TAKEN`. 프로필 수정은 구현 안 함 | oauth-social-login · #54 |
+| §4 `GET /consumers/me` | `PUT /consumers/me/profile` 성공 응답과 같음 | 200 `{ id, nickname, ageGroup, gender, profileComplete: true }`(토큰 없음). 401 `UNAUTHORIZED`(토큰 없음·계정 없음, signupToken도 401), 403 `FORBIDDEN`(기업·운영자), 403 `ACCOUNT_WITHDRAWN` | oauth-social-login · #54 |
 | §4 JWT | 만료·갱신 미정 | access 30분, refresh 14일 HttpOnly 쿠키(`Path=/api/v1/auth`), **새 경로** `POST /auth/refresh`, `POST /auth/logout` 204 + 쿠키 삭제 | jwt-auth · #43 |
 | §4 가입·로그인 오류 | 일부 경우 코드 없음 | 재가입 409 `CONFLICT`, 닉네임 공백 `INVALID_INPUT`, 해시 대기 초과 429 `TOO_MANY_REQUESTS` | signup-validation-rules · jwt-auth |
 | §6 수정본 저장 | 명세 밖 입력 오류 코드 없음 | 없는·세부 아닌 카테고리, 없는·다른 기업 이미지 → 400 `INVALID_INPUT` + fields | product-draft-api · #47 |
 | §6 문구 검사 | 규칙 미정 | 대상 필드·대소문자·공백 무시 매칭, `hits[{text, field, start, end}]`, 저장은 201·차단은 진열 요청 | content-check |
 | §6 이미지 업로드 | 파트 이름·판정 방식 없음 | 파트 `file`, 파일 내용으로 형식 판정, `details.allowedTypes`·`maxBytes`, 비 multipart 415 | product-image-upload · #48 |
 | §6 진열 요청 | 확인 순서·재요청 규칙 없음 | 404→403→헤더→재생→상태 409→`NO_REVISION`→`REQUIRED_FIELD_MISSING`→`CONTENT_CHECK_FAILED`, 반려된 등록 건 409 `CONFLICT`(승인된 등록 건은 아래 `PRODUCT_LISTED`) | product-review-submit-approve · content-check |
-| §6 수정본 저장·진열 요청 `PRODUCT_LISTED` | 수정본 저장 409 `PRODUCT_LISTED`(범위·순서 없음), `REVIEW_PENDING`은 확인 필요, 진열 요청 오류 표에 없음 | 승인된 등록 건(상품을 내린 것 포함)은 수정본 저장 409 `PRODUCT_LISTED`(404→403→409→입력 검증), 진열 요청도 409 `PRODUCT_LISTED`(같은 키 재생이 먼저), `REVIEW_PENDING`은 넣지 않음(대기 중 저장 허용) | listed-product-edit-lock · (ROC-132 PR) |
+| §6 수정본 저장·진열 요청 `PRODUCT_LISTED` | 수정본 저장 409 `PRODUCT_LISTED`(범위·순서 없음), `REVIEW_PENDING`은 확인 필요, 진열 요청 오류 표에 없음 | 승인된 등록 건(상품을 내린 것 포함)은 수정본 저장 409 `PRODUCT_LISTED`(404→403→409→입력 검증), 진열 요청도 409 `PRODUCT_LISTED`(같은 키 재생이 먼저), `REVIEW_PENDING`은 넣지 않음(대기 중 저장 허용) | listed-product-edit-lock · #52 |
 | §7 운영자 심사 | 상세 응답 예시 없음 | 상세 모양 정함, 없는 심사 404 `NOT_FOUND`, 재승인 409 `CONFLICT` | product-review-submit-approve · #49 |
 | §14 결정 필요 | JWT·소셜 로그인 흐름·페이지네이션 등 | 위 항목으로 정함(페이지네이션은 임시) | 위 ADR들 |
 
 ### 공통 ADR (4390926)
-- ADR-008: 만료 시간·갱신 방식이 정해졌다(jwt-auth).
+- ADR-008: 만료 시간·갱신 방식이 정해졌다(jwt-auth). 소셜 로그인도 서버 세션 없이 인가 코드 전달 + JWT로 맞췄다(oauth-social-login).
+- ADR-009: 소셜 로그인 리다이렉트 흐름(인가 코드 전달, 프론트가 state 확인)과 계정 연결 범위(같은 제공자만)가 정해졌다(oauth-social-login).
+- ADR-018: 제공자 키는 환경변수(`KAKAO_*`·`NAVER_*`·`GOOGLE_*`, `OAUTH_ALLOWED_REDIRECT_URIS`)로 받고, 제공자 응답에서는 고유 ID만 읽는다(oauth-social-login).
 - ADR-011: 405·406·415 처리와 새 오류 코드들(모두 제안 이름)이 생겼다. 공통 오류 코드 목록은 ROC-14에서 확정한다.
 - ADR-020: 형식 판정 방식·storageKey·저장소 추상화가 정해졌다(product-image-upload).
 
@@ -57,8 +64,8 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 ## 영향
 - 바뀌는 것: 없음(기록만). 코드·동작은 각 Task PR에 있다.
 - 수정해야 할 문서: 위 표의 Confluence 데이터 스키마·백엔드 API 명세서·공통 ADR 해당 절. 명세 담당자나 ROC-14에서 옮긴다.
-- 후속 작업: ROC-14(공통 오류 코드·페이지네이션), ROC-119(소셜 로그인 엔드포인트), frontend 연동(쿠키 credentials, `error.code` 분기, 가입 흐름).
+- 후속 작업: ROC-14(공통 오류 코드·페이지네이션, 제공자 장애 502 코드), frontend 연동(쿠키 credentials, `error.code` 분기, 가입 흐름, `/oauth/callback/{provider}` 화면과 state 확인), 배포(제공자 앱에 운영 Redirect URI 등록, Google·네이버 앱 정식 전환).
 
 ## 확인 필요
 - 이 목록을 Confluence에 옮길 담당자와 시점.
-- 다른 파트에도 영향이 있는 결정(가입 흐름, JWT, Idempotency-Key, 권한 오류 코드)을 Confluence 공통 ADR로 올릴지.
+- 다른 파트에도 영향이 있는 결정(가입 흐름, 소셜 로그인 흐름, JWT, Idempotency-Key, 권한 오류 코드)을 Confluence 공통 ADR로 올릴지.
