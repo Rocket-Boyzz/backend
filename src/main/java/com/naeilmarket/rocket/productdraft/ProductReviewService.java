@@ -12,7 +12,9 @@ import java.util.function.Supplier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
@@ -20,6 +22,7 @@ import com.naeilmarket.rocket.common.idempotency.IdempotencyService;
 import com.naeilmarket.rocket.common.idempotency.IdempotencyService.Outcome;
 import com.naeilmarket.rocket.common.idempotency.IdempotentRequestType;
 import com.naeilmarket.rocket.common.persistence.UniqueConstraints;
+import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.company.Company;
@@ -27,6 +30,8 @@ import com.naeilmarket.rocket.company.CompanyRepository;
 import com.naeilmarket.rocket.product.Product;
 import com.naeilmarket.rocket.product.ProductRepository;
 import com.naeilmarket.rocket.productdraft.ProductReviewListQuery.Row;
+import com.naeilmarket.rocket.productimage.ProductImage;
+import com.naeilmarket.rocket.productimage.ProductImageRepository;
 
 /**
  * 진열 요청(기업)과 운영자 심사 목록·상세·승인(API 명세서 §6·§7, ADR-009·ADR-012, ADR
@@ -37,8 +42,9 @@ import com.naeilmarket.rocket.productdraft.ProductReviewListQuery.Row;
  * <ul>
  * <li>테스트 상품은 운영자 승인 때만 진열 상품(product)이 생긴다(BR-002, AC-07). 승인 전 등록 건에는 product 행이 없다.</li>
  * <li>진열 상품에는 회사명·사업자등록번호를 옮기지 않는다(BR-003). 소유 기업 ID만 남는다.</li>
- * <li>진열 요청 확인 순서: 등록 건 없음(404) → 다른 기업(403) → Idempotency-Key 헤더(400) → 같은 키 재생 → 상태 조건.</li>
- * <li>최신 수정본의 문구 검사 pass 조건(400 {@code CONTENT_CHECK_FAILED})은 ROC-129에서 붙인다. 지금은 검사하지 않는다.</li>
+ * <li>진열 요청 확인 순서: 등록 건 없음(404) → 다른 기업(403) → Idempotency-Key 헤더(400) → 같은 키 재생 → 상태 조건(409) →
+ * 수정본 없음(400 {@code NO_REVISION}) → 필수 정보·대표 이미지(400 {@code REQUIRED_FIELD_MISSING}) → 최신 수정본의 최신 문구 검사가
+ * pass가 아님(400 {@code CONTENT_CHECK_FAILED}, ADR-017·AC-06, ADR 2026-10-29-content-check).</li>
  * <li>반려와 반려된 등록 건의 재요청은 ROC-130에서 붙인다.</li>
  * </ul>
  */
@@ -67,12 +73,19 @@ public class ProductReviewService {
 
 	private final IdempotencyService idempotency;
 
+	private final ProductCheckService checkService;
+
+	private final ProductImageRepository images;
+
+	private final TransactionTemplate transactions;
+
 	private final JdbcTemplate jdbc;
 
 	public ProductReviewService(ProductDraftRepository drafts, ProductRevisionRepository revisions,
 			ProductReviewRepository reviews, ProductCheckRepository checks, ProductReviewListQuery listQuery,
 			ProductRepository products, CompanyRepository companies, IdempotencyService idempotency,
-			JdbcTemplate jdbc) {
+			ProductCheckService checkService, ProductImageRepository images,
+			PlatformTransactionManager transactionManager, JdbcTemplate jdbc) {
 		this.drafts = drafts;
 		this.revisions = revisions;
 		this.reviews = reviews;
@@ -81,6 +94,9 @@ public class ProductReviewService {
 		this.products = products;
 		this.companies = companies;
 		this.idempotency = idempotency;
+		this.checkService = checkService;
+		this.images = images;
+		this.transactions = new TransactionTemplate(transactionManager);
 		this.jdbc = jdbc;
 	}
 
@@ -90,10 +106,40 @@ public class ProductReviewService {
 	 * @param idempotencyKeyHeader {@link IdempotencyService#header}. 소유 확인 뒤에 읽는다
 	 * @throws BusinessException 404 {@code DRAFT_NOT_FOUND}, 403 {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_INPUT}(헤더),
 	 * 409 {@code CONFLICT}(같은 키로 다른 등록 건, 승인·반려된 등록 건), 409 {@code REVIEW_ALREADY_PENDING}, 400
-	 * {@code NO_REVISION}
+	 * {@code NO_REVISION}, 400 {@code REQUIRED_FIELD_MISSING}, 400 {@code CONTENT_CHECK_FAILED}
 	 */
-	@Transactional
 	public Submitted submit(AuthenticatedAccount account, UUID productDraftId,
+			Supplier<String> idempotencyKeyHeader) {
+		// 검사 행이 없는 최신 수정본(ROC-129 이전에 저장된 것)은 먼저 검사해 결과 행을 따로 커밋한다. 진열 요청이 실패(fail)로
+		// 롤백돼도 검사 기록은 남는다. 같은 트랜잭션 안에서 새 트랜잭션(REQUIRES_NEW)을 열면 연결을 두 개 잡아 풀이 고갈될 수 있어
+		// 차례로 실행한다.
+		this.transactions.executeWithoutResult((status) -> checkLatestRevisionIfUnchecked(account, productDraftId));
+		return Objects.requireNonNull(
+				this.transactions.execute((status) -> doSubmit(account, productDraftId, idempotencyKeyHeader)));
+	}
+
+	/**
+	 * 자사 등록 건의 최신 수정본에 문구 검사 행이 없으면 검사해 남긴다. 없는 등록 건·다른 기업의 등록 건이면 아무것도 하지 않는다(그 오류는
+	 * 이어지는 진열 요청 단계가 404·403으로 응답한다).
+	 */
+	private void checkLatestRevisionIfUnchecked(AuthenticatedAccount account, UUID productDraftId) {
+		// 같은 등록 건의 진열 요청과 줄을 세워 검사 행이 겹쳐 생기지 않게 한다.
+		ProductDraft draft = this.drafts.findByIdForUpdate(productDraftId).orElse(null);
+		if (draft == null || !isOwnCompany(account, draft) || draft.getLatestProductRevisionId() == null) {
+			return;
+		}
+		UUID revisionId = draft.getLatestProductRevisionId();
+		if (this.checks.findFirstByProductRevisionIdOrderByCheckedAtDescIdDesc(revisionId).isPresent()) {
+			return;
+		}
+		this.checkService.checkAndSave(this.revisions.findById(revisionId).orElseThrow());
+	}
+
+	private static boolean isOwnCompany(AuthenticatedAccount account, ProductDraft draft) {
+		return account != null && account.role() == AccountRole.COMPANY && account.id().equals(draft.getCompanyId());
+	}
+
+	private Submitted doSubmit(AuthenticatedAccount account, UUID productDraftId,
 			Supplier<String> idempotencyKeyHeader) {
 		// 행 잠금으로 읽어 같은 등록 건의 진열 요청을 줄 세운다. 뒤의 요청은 앞의 요청이 커밋한 상태를 본다.
 		ProductDraft draft = this.drafts.findByIdForUpdate(productDraftId)
@@ -252,8 +298,16 @@ public class ProductReviewService {
 		if (draft.getLatestProductRevisionId() == null) {
 			throw new BusinessException(ErrorCode.NO_REVISION);
 		}
-		// 필수 정보·대표 이미지는 수정본 저장 때 이미 강제된다. 최신 수정본의 최신 문구 검사가 pass인지(AC-06,
-		// CONTENT_CHECK_FAILED)는 문구 검사(ROC-129)를 붙일 때 여기서 확인한다. 지금은 검사하지 않는다.
+		ProductRevision revision = this.revisions.findById(draft.getLatestProductRevisionId()).orElseThrow();
+		requireSubmittableContent(draft, revision);
+		// 보통은 수정본 저장 때나 submit 첫 단계에서 남긴 검사가 있다. 없으면(직접 호출 등) 여기서 검사한다.
+		ProductCheck check = this.checks.findFirstByProductRevisionIdOrderByCheckedAtDescIdDesc(revision.getId())
+			.orElseGet(() -> this.checkService.checkAndSave(revision));
+		if (!check.isPass()) {
+			// 업무 오류라 멱등 기록도 롤백된다. 고친 수정본을 저장한 뒤 같은 키로 다시 요청하면 다시 실행한다.
+			throw new BusinessException(ErrorCode.CONTENT_CHECK_FAILED, ErrorCode.CONTENT_CHECK_FAILED.message(),
+					Map.of("hits", check.getHits()));
+		}
 
 		Instant now = databaseNow();
 		ProductReview review;
@@ -270,6 +324,35 @@ public class ProductReviewService {
 		}
 		draft.submitted(now);
 		return review.getId();
+	}
+
+	/**
+	 * 필수 정보·대표 이미지를 한 번 더 확인한다(AC-06, FR-017·BR-017). 수정본 저장 때 이미 강제하지만, 저장 뒤 바뀐 데이터나 다른
+	 * 경로로 들어온 수정본으로 진열 요청되지 않게 막는다. 빠진 항목을 모두 {@code details.fields}에 담는다.
+	 */
+	private void requireSubmittableContent(ProductDraft draft, ProductRevision revision) {
+		List<Map<String, String>> missing = new ArrayList<>();
+		if (isBlank(revision.getName())) {
+			missing.add(field("name", "상품명을 입력해 주세요."));
+		}
+		if (isBlank(revision.getUnitLabel())) {
+			missing.add(field("unitLabel", "용량/구성을 입력해 주세요."));
+		}
+		if (isBlank(revision.getCompanyDescription())) {
+			missing.add(field("companyDescription", "상품 설명을 입력해 주세요."));
+		}
+		// 이미지 행이 없거나 이 등록 건 기업이 올린 이미지가 아니면(운영 제작 이미지 포함) 유효한 대표 이미지가 없는 것으로 본다.
+		boolean hasOwnImage = this.images.findById(revision.getMainProductImageId())
+			.map(ProductImage::getCompanyId)
+			.filter(draft.getCompanyId()::equals)
+			.isPresent();
+		if (!hasOwnImage) {
+			missing.add(field("mainProductImageId", "대표 이미지를 선택해 주세요."));
+		}
+		if (!missing.isEmpty()) {
+			throw new BusinessException(ErrorCode.REQUIRED_FIELD_MISSING, ErrorCode.REQUIRED_FIELD_MISSING.message(),
+					Map.of("fields", missing));
+		}
 	}
 
 	/**
