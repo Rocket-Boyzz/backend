@@ -30,9 +30,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.security.PasswordHasher;
+import com.naeilmarket.rocket.common.web.RequestIdFilter;
 
 import static com.naeilmarket.rocket.support.RefreshCookieAssertions.assertNoCookieSet;
 import static com.naeilmarket.rocket.support.RefreshCookieAssertions.assertRefreshCookieIssued;
@@ -40,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -177,6 +181,27 @@ class CompanyLoginApiTests {
 
 		login(company.loginId(), "wrong-password").andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.error.code").value("INVALID_CREDENTIALS"));
+	}
+
+	@Test
+	@DisplayName("해시 계산 대기 상한을 넘으면 429 TOO_MANY_REQUESTS 공통 오류 형식이다")
+	void hashWaitLimitReturnsTooManyRequests() throws Exception {
+		TestCompany company = insertCompany("active");
+		doThrow(new BusinessException(ErrorCode.TOO_MANY_REQUESTS)).when(this.passwordHasher)
+			.matchesOrDummy(anyString(), anyString());
+
+		MvcResult result = login(company.loginId(), PASSWORD).andExpect(status().isTooManyRequests())
+			.andExpect(jsonPath("$.error.code").value("TOO_MANY_REQUESTS"))
+			.andExpect(jsonPath("$.error.message").value("요청이 많아 잠시 후 다시 시도해 주세요."))
+			.andExpect(jsonPath("$.error.details").isMap())
+			.andReturn();
+
+		assertThat(result.getResponse().getContentType()).startsWith("application/json");
+		String requestId = result.getResponse().getHeader(RequestIdFilter.HEADER);
+		assertThat(requestId).startsWith("req_");
+		assertThat(JsonPath.<String>read(result.getResponse().getContentAsString(), "$.error.requestId"))
+			.isEqualTo(requestId);
+		assertNoCookieSet(result.getResponse());
 	}
 
 	@ParameterizedTest

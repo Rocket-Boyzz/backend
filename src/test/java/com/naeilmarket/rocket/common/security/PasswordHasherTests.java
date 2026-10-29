@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.common.security;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -14,6 +15,9 @@ import org.junit.jupiter.api.Test;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -23,11 +27,14 @@ class PasswordHasherTests {
 
 	private static final int CALLERS = 6;
 
+	// 동시 수 제한만 볼 때는 대기 상한에 걸리지 않게 넉넉히 둔다.
+	private static final Duration LONG_WAIT = Duration.ofSeconds(30);
+
 	@Test
 	@DisplayName("동시에 계산하는 해시 수가 설정값을 넘지 않고, 나머지는 기다렸다가 모두 끝난다")
 	void limitsConcurrentHashing() throws Exception {
 		BlockingEncoder encoder = new BlockingEncoder();
-		PasswordHasher hasher = new PasswordHasher(encoder, MAX_CONCURRENT);
+		PasswordHasher hasher = new PasswordHasher(encoder, MAX_CONCURRENT, LONG_WAIT);
 		ExecutorService executor = Executors.newFixedThreadPool(CALLERS);
 		try {
 			List<Future<?>> results = new ArrayList<>();
@@ -58,7 +65,62 @@ class PasswordHasherTests {
 	@Test
 	@DisplayName("동시 수 설정이 1보다 작으면 시작하지 않는다")
 	void rejectsInvalidLimit() {
-		assertThatThrownBy(() -> new PasswordHasher(new BlockingEncoder(), 0))
+		assertThatThrownBy(() -> new PasswordHasher(new BlockingEncoder(), 0, LONG_WAIT))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test
+	@DisplayName("자리를 대기 상한 안에 얻지 못하면 TOO_MANY_REQUESTS로 거부하고, 자리가 나면 다시 계산한다")
+	void rejectsWhenWaitLimitExceeded() throws Exception {
+		CountDownLatch entered = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		PasswordEncoder holdingEncoder = new PasswordEncoder() {
+
+			@Override
+			public String encode(CharSequence rawPassword) {
+				entered.countDown();
+				try {
+					release.await(5, TimeUnit.SECONDS);
+				}
+				catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+				}
+				return "hash";
+			}
+
+			@Override
+			public boolean matches(CharSequence rawPassword, String encodedPassword) {
+				return true;
+			}
+
+		};
+		Duration maxWait = Duration.ofMillis(200);
+		PasswordHasher hasher = new PasswordHasher(holdingEncoder, 1, maxWait);
+		ExecutorService executor = Executors.newSingleThreadExecutor();
+		try {
+			Future<String> first = executor.submit(() -> hasher.encode("password"));
+			assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+
+			long started = System.nanoTime();
+			assertThatThrownBy(() -> hasher.matches("password", "hash")).isInstanceOf(BusinessException.class)
+				.extracting((ex) -> ((BusinessException) ex).getErrorCode())
+				.isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
+			assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(maxWait);
+
+			release.countDown();
+			assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo("hash");
+			assertThat(hasher.matches("password", "hash")).isTrue();
+		}
+		finally {
+			release.countDown();
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
+	@DisplayName("대기 상한이 0 이하이면 시작하지 않는다")
+	void rejectsInvalidWait() {
+		assertThatThrownBy(() -> new PasswordHasher(new BlockingEncoder(), 1, Duration.ZERO))
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
@@ -66,7 +128,7 @@ class PasswordHasherTests {
 	@DisplayName("계정이 없어 해시가 없어도 더미 해시와 비교하고 false를 돌려준다")
 	void comparesWithDummyHashWhenAccountMissing() {
 		RecordingEncoder encoder = new RecordingEncoder();
-		PasswordHasher hasher = new PasswordHasher(encoder, MAX_CONCURRENT);
+		PasswordHasher hasher = new PasswordHasher(encoder, MAX_CONCURRENT, LONG_WAIT);
 
 		assertThat(hasher.matchesOrDummy("password", null)).isFalse();
 		assertThat(hasher.matchesOrDummy("password", null)).isFalse();
@@ -80,7 +142,7 @@ class PasswordHasherTests {
 	@DisplayName("해시가 있으면 그 해시와 비교한 결과를 돌려준다")
 	void comparesWithStoredHash() {
 		RecordingEncoder encoder = new RecordingEncoder();
-		PasswordHasher hasher = new PasswordHasher(encoder, MAX_CONCURRENT);
+		PasswordHasher hasher = new PasswordHasher(encoder, MAX_CONCURRENT, LONG_WAIT);
 
 		assertThat(hasher.matchesOrDummy("password", RecordingEncoder.STORED_HASH)).isTrue();
 		assertThat(encoder.encodeCalls.get()).isZero();
