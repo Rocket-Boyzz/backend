@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.naeilmarket.rocket.productimage.storage.ImageStorage;
 import com.naeilmarket.rocket.shopping.dto.ShoppingProductDetail;
 import com.naeilmarket.rocket.shopping.dto.ShoppingProductItem;
 
@@ -25,8 +26,11 @@ public class ShoppingProductQuery {
 
 	private final NamedParameterJdbcTemplate jdbc;
 
-	ShoppingProductQuery(NamedParameterJdbcTemplate jdbc) {
+	private final ImageStorage imageStorage;
+
+	ShoppingProductQuery(NamedParameterJdbcTemplate jdbc, ImageStorage imageStorage) {
 		this.jdbc = jdbc;
+		this.imageStorage = imageStorage;
 	}
 
 	/**
@@ -38,33 +42,33 @@ public class ShoppingProductQuery {
 	 */
 	public List<ListedRow> findListed(Integer categoryId, String keyword, ShoppingProductCursor after, int limit) {
 		StringBuilder sql = new StringBuilder("""
-				select id, "productType", "categoryId", name, price, "unitLabel", "listedAt"
-				from product
-				where status = 'listed'""");
+				select p.id, p."productType", p."categoryId", p.name, p.price, p."unitLabel", p."listedAt", i."storageKey"
+				from product p join "productImage" i on i.id = p."mainProductImageId"
+				where p.status = 'listed'""");
 		MapSqlParameterSource params = new MapSqlParameterSource();
 		if (categoryId != null) {
-			sql.append(" and \"categoryId\" = :categoryId");
+			sql.append(" and p.\"categoryId\" = :categoryId");
 			params.addValue("categoryId", categoryId);
 		}
 		if (keyword != null) {
 			// 부분 일치라 GIN(keywords) 인덱스는 쓰지 못한다. 검색어의 %·_·\는 글자 그대로 찾도록 이스케이프한다.
-			sql.append(" and exists (select 1 from unnest(keywords) as k(keyword)"
+			sql.append(" and exists (select 1 from unnest(p.keywords) as k(keyword)"
 					+ " where k.keyword ilike :keywordPattern escape '" + LIKE_ESCAPE + "')");
 			params.addValue("keywordPattern", "%" + escapeLike(keyword) + "%");
 		}
 		if (after != null) {
-			sql.append(" and (\"listedAt\", id) < (:afterListedAt, :afterId)");
+			sql.append(" and (p.\"listedAt\", p.id) < (:afterListedAt, :afterId)");
 			params.addValue("afterListedAt", OffsetDateTime.ofInstant(after.listedAt(), ZoneOffset.UTC))
 				.addValue("afterId", after.id());
 		}
-		sql.append(" order by \"listedAt\" desc, id desc limit :limit");
+		sql.append(" order by p.\"listedAt\" desc, p.id desc limit :limit");
 		params.addValue("limit", limit);
 
 		return this.jdbc.query(sql.toString(), params,
 				(rs, rowNum) -> new ListedRow(
 						new ShoppingProductItem(rs.getObject("id", UUID.class), rs.getString("productType"),
 								rs.getInt("categoryId"), rs.getString("name"), rs.getInt("price"),
-								rs.getString("unitLabel"), null),
+								rs.getString("unitLabel"), imageUrl(rs.getString("storageKey"))),
 						rs.getObject("listedAt", OffsetDateTime.class).toInstant()));
 	}
 
@@ -73,16 +77,25 @@ public class ShoppingProductQuery {
 	 */
 	public Optional<ShoppingProductDetail> findListedDetail(UUID productId) {
 		String sql = """
-				select id, "productType", "categoryId", name, price, "unitLabel", description
-				from product
-				where id = :id and status = 'listed'""";
+				select p.id, p."productType", p."categoryId", p.name, p.price, p."unitLabel", p.description, i."storageKey"
+				from product p join "productImage" i on i.id = p."mainProductImageId"
+				where p.id = :id and p.status = 'listed'""";
 		return this.jdbc
 			.query(sql, new MapSqlParameterSource("id", productId),
 					(rs, rowNum) -> new ShoppingProductDetail(rs.getObject("id", UUID.class),
 							rs.getString("productType"), rs.getInt("categoryId"), rs.getString("name"),
-							rs.getInt("price"), rs.getString("unitLabel"), rs.getString("description"), null))
+							rs.getInt("price"), rs.getString("unitLabel"), rs.getString("description"),
+							imageUrl(rs.getString("storageKey"))))
 			.stream()
 			.findFirst();
+	}
+
+	/**
+	 * 대표 이미지 공개 주소. 이미지 업로드 응답과 같은 규칙(rocket.storage.public-base-url + "/" + storageKey)을
+	 * 저장소 구현에서 그대로 쓴다. 주소는 DB에 두지 않고 응답할 때 만든다.
+	 */
+	private String imageUrl(String storageKey) {
+		return this.imageStorage.publicUrl(storageKey);
 	}
 
 	private static String escapeLike(String value) {

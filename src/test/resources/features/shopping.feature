@@ -5,7 +5,7 @@ Feature: 가상 구매와 주문 내역
   Background:
     Given 진열 중인 상품 A의 가격은 3,000원이다
 
-  @TC-SHOP-016 @P0 @BR-001 @AC-08 @BE @todo
+  @TC-SHOP-016 @P0 @BR-001 @AC-08 @BE
   Scenario: 가상 구매를 완료해도 실제 결제는 일어나지 않는다
     Given 소비자 C1이 로그인해 있고
     When C1이 상품 A를 2개 바로 구매하면

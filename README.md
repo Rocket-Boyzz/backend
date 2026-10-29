@@ -79,7 +79,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}` | 운영자 심사 상세(운영자). 200 `{ id, status, submittedAt, reviewedAt, reason, company, productDraftId, revision, mainProductImage, latestProductCheck, history }` |
 | `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/approve` | 승인(운영자). 진열 상품을 만든다. 200 `{ productReviewId, status, productDraftStatus, productId, listedAt }`. 반려는 ROC-130 |
 | `POST http://localhost:8080/api/v1/product-images` | 대표 이미지 업로드(기업, `multipart/form-data` 파트 `file` 1개). 201 `{ id, imageType: upload, mimeType, byteSize, url, createdAt }`. JPG·PNG·WebP(내용·최소 구조로 판정), 최대 5MB |
-| `GET http://localhost:8080/api/v1/products?categoryId=&keyword=&cursor=&size=` | 장보기 상품 목록(소비자·운영자). 200 `{ items: [{ id, productType, categoryId, name, price, unitLabel, imageUrl }], nextCursor }`. `status = listed`만, `listedAt`·`id` 내림차순, `size` 기본 20(1~100) |
+| `GET http://localhost:8080/api/v1/products?categoryId=&keyword=&cursor=&size=` | 장보기 상품 목록(소비자·운영자). 200 `{ items: [{ id, productType, categoryId, name, price, unitLabel, imageUrl }], nextCursor }`. `status = listed`만, `listedAt`·`id` 내림차순, `size` 기본 20(1~100). `imageUrl` = `rocket.storage.public-base-url` + "/" + 대표 이미지 storageKey. 기업 토큰은 403 `FORBIDDEN` |
 | `GET http://localhost:8080/api/v1/products/{productId}` | 장보기 상품 상세(소비자·운영자). 200 목록 항목 + `description`. 없거나 진열 중이 아니면 404 `PRODUCT_NOT_FOUND` |
 | `POST http://localhost:8080/api/v1/events` | 행동 이벤트 묶음 수집(소비자, `{ events: [{ id, eventType, productId, presentedPrice, occurredAt }] }`). `eventType`은 impression·product_view·cart_add만 받음. virtual_purchase는 가상 주문 API가 주문 저장과 같은 트랜잭션에서 기록하므로 여기서는 거절하고, `quantity`·`virtualOrderId`도 받지 않음(ADR-028). 202 `{ saved, duplicates }`: 이미 저장된 id와 같은 묶음에서 두 번째 이후로 나온 id는 내용을 비교하지 않고 duplicates(ADR-026). consumerId·ageGroup·gender·categoryId·receivedAt은 서버가 채우고 보내도 무시. 필수값·형식이 틀리거나(occurredAt은 시간대가 있는 ISO 8601, UTC 연도 0001~9999) virtual_purchase·없는 상품이 있으면 400 `INVALID_EVENT`(`details.eventIds`, id를 읽을 수 없는 이벤트는 `details.eventIndexes`)로 묶음 전체를 저장하지 않음. UUID는 대문자도 받지만 응답의 `saved`·`duplicates`·`details.eventIds`에는 소문자 표준형으로 돌려줌. 탈퇴 소비자 403 `ACCOUNT_WITHDRAWN`, 토큰의 소비자 행이 없으면 401 `UNAUTHORIZED` |
 
@@ -126,7 +126,7 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 결정 기록: `docs/adr/2026-10-29-product-review-submit-approve.md`. 근거는 공통 ADR-012.
 
-진열 요청과 가상 주문은 `Idempotency-Key` 헤더를 받습니다. 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
+진열 요청과 가상 주문은 `Idempotency-Key` 헤더를 받습니다(가상 주문은 ROC-126에서 연결하며, 그 전까지는 헤더를 읽지 않습니다). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
 
 | 경우 | 응답 |
 |---|---|
@@ -340,6 +340,10 @@ src/main/java/com/naeilmarket/rocket/
 │   └── service/                             소비자 상태·상품 확인, 서버 값 채우기(BehaviorEventService), 필수값 검사(ReceivedEventParser → ReceivedEvent)
 ├── shopping/                                장보기 상품 목록·상세 API(controller/ShoppingProductController)·service/ShoppingProductService. 엔티티 없이 조회 전용 SQL
 │                                            (persistence/ShoppingProductQuery)로 읽고, 응답(dto)에 기업 정보를 넣지 않는다
+├── virtualorder/                            가상 주문 저장. 실제 결제 없음, 구매 이벤트 기록은 ROC-117(공통 ADR-028)
+│   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse
+│   ├── persistence/                         엔티티 없이 JDBC로 저장(VirtualOrderStore), orderNo 일별 순번(VirtualOrderNumberGenerator)
+│   └── service/                             VirtualOrderService, 요청 검사(VirtualOrderRequestValidator)
 └── common/
     ├── config/SecurityConfig.java           Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
     ├── config/PasswordHashConfig.java       scrypt PasswordEncoder

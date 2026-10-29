@@ -44,11 +44,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>
  * 카테고리·이미지·상품은 테스트마다 새로 넣는다. 다른 테스트가 넣은 상품과 섞이지 않도록 목록은 그 테스트의 카테고리나 고유 키워드로
  * 좁혀 보거나, 필터 없이 볼 때는 nextCursor를 따라 끝까지 읽어 확인한다.
+ *
+ * <p>
+ * 이미지 공개 주소 앞부분은 끝에 {@code /}를 붙여 설정해, 응답의 imageUrl이 설정값과 storageKey를 {@code /} 하나로 잇는지 본다.
  */
-@SpringBootTest
+@SpringBootTest(properties = "rocket.storage.public-base-url=" + ShoppingProductApiTests.IMAGE_BASE_URL + "/")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class ShoppingProductApiTests {
+
+	static final String IMAGE_BASE_URL = "https://cdn.test.example/images";
 
 	private static final String PRODUCTS = "/api/v1/products";
 
@@ -425,7 +430,22 @@ class ShoppingProductApiTests {
 			.andExpect(jsonPath("$.price").value(3_500))
 			.andExpect(jsonPath("$.unitLabel").value("500g"))
 			.andExpect(jsonPath("$.description").value("상품 설명"))
-			.andExpect(jsonPath("$.imageUrl").isEmpty());
+			.andExpect(jsonPath("$.imageUrl").value(expectedImageUrl(productId)));
+	}
+
+	@Test
+	@DisplayName("목록·상세의 imageUrl은 설정한 공개 주소 앞부분 + / + 대표 이미지 storageKey다")
+	void imageUrlIsPublicBaseUrlPlusStorageKey() throws Exception {
+		int categoryId = insertCategory();
+		UUID productId = product(categoryId).insert();
+		String storageKey = storageKeyOf(productId);
+
+		this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(categoryId))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items[0].imageUrl").value(IMAGE_BASE_URL + "/" + storageKey));
+		this.mvc.perform(asConsumer(get(PRODUCTS + "/" + productId)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.imageUrl").value(IMAGE_BASE_URL + "/" + storageKey));
 	}
 
 	@Test
@@ -511,6 +531,27 @@ class ShoppingProductApiTests {
 		assertProductNotFound(this.mvc.perform(as(get(PRODUCTS + "/" + hidden), AccountRole.OPERATOR)).andReturn());
 	}
 
+	@Test
+	@DisplayName("ROC-111: 기업 토큰으로 목록·상세를 부르면 403 FORBIDDEN이고 상품 정보를 주지 않는다")
+	void companyIsForbidden() throws Exception {
+		int categoryId = insertCategory();
+		String name = "기업에게 안 보이는 상품-" + UUID.randomUUID();
+		UUID productId = product(categoryId).name(name).insert();
+
+		MvcResult list = this.mvc
+			.perform(as(get(PRODUCTS).param("categoryId", String.valueOf(categoryId)), AccountRole.COMPANY))
+			.andReturn();
+		MvcResult detail = this.mvc.perform(as(get(PRODUCTS + "/" + productId), AccountRole.COMPANY)).andReturn();
+
+		for (MvcResult result : List.of(list, detail)) {
+			assertThat(result.getResponse().getStatus()).isEqualTo(403);
+			String body = body(result);
+			assertThat((String) JsonPath.read(body, "$.error.code")).isEqualTo("FORBIDDEN");
+			assertThat((String) JsonPath.read(body, "$.error.requestId")).startsWith("req_");
+			assertThat(body).doesNotContain("\"items\"").doesNotContain(productId.toString()).doesNotContain(name);
+		}
+	}
+
 	// ===== 응답 필드: 기업 정보 없음 =====
 
 	@Test
@@ -532,12 +573,13 @@ class ShoppingProductApiTests {
 			.andExpect(jsonPath("$.items[0].name").value("테스트 상품"))
 			.andExpect(jsonPath("$.items[0].price").value(3_500))
 			.andExpect(jsonPath("$.items[0].unitLabel").value("500g"))
-			.andExpect(jsonPath("$.items[0].imageUrl").isEmpty())
+			.andExpect(jsonPath("$.items[0].imageUrl").value(expectedImageUrl(productId)))
 			.andReturn();
 		MvcResult detail = this.mvc.perform(asConsumer(get(PRODUCTS + "/" + productId)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.length()").value(8))
 			.andExpect(jsonPath("$.productType").value("upcoming"))
+			.andExpect(jsonPath("$.imageUrl").value(expectedImageUrl(productId)))
 			.andReturn();
 
 		for (MvcResult result : List.of(list, detail)) {
@@ -620,6 +662,17 @@ class ShoppingProductApiTests {
 		return ids;
 	}
 
+	/** 상품 대표 이미지의 storageKey(product.mainProductImageId → productImage). */
+	private String storageKeyOf(UUID productId) {
+		return this.jdbc.queryForObject("""
+				select i."storageKey" from product p join "productImage" i on i.id = p."mainProductImageId"
+				where p.id = ?""", String.class, productId);
+	}
+
+	private String expectedImageUrl(UUID productId) {
+		return IMAGE_BASE_URL + "/" + storageKeyOf(productId);
+	}
+
 	private static String body(MvcResult result) throws Exception {
 		return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
 	}
@@ -640,7 +693,7 @@ class ShoppingProductApiTests {
 		return this.jdbc.queryForObject("""
 				insert into "productImage" ("companyId", "imageType", "storageKey", "mimeType", "byteSize")
 				values (?, ?, ?, 'image/png', 1) returning id""", UUID.class, companyId,
-				(companyId != null) ? "upload" : "internal", "test/" + UUID.randomUUID() + ".png");
+				(companyId != null) ? "upload" : "internal", "product-images/" + UUID.randomUUID() + ".png");
 	}
 
 	private UUID insertCompany(String name) {
