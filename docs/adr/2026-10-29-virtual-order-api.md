@@ -1,6 +1,6 @@
 # 가상 주문 API는 주문 저장만 하고, orderNo는 KST 날짜별 순번을 advisory lock으로 만든다
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → 2026-10-29-virtual-order-purchase-event.md: 구현의 `product` 읽기 컬럼에 `categoryId` 추가, 구매 이벤트 기록 구현)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: 문주현
