@@ -32,6 +32,10 @@
    | `DB_URL` | 애플리케이션 JDBC URL |
    | `DB_USERNAME`, `DB_PASSWORD` | DB 계정. compose가 같은 값으로 계정을 만듭니다 |
    | `JWT_SECRET` | JWT 서명 키(HS256). 32바이트 이상. 예: `openssl rand -base64 48` 결과 |
+   | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | 카카오 로그인 REST API 키·Client Secret. 비우면 카카오 로그인은 400 `UNSUPPORTED_PROVIDER` |
+   | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 네이버 로그인 Client ID·Secret. 비우면 네이버 로그인 비활성 |
+   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth 클라이언트 ID·시크릿. 비우면 Google 로그인 비활성 |
+   | `OAUTH_ALLOWED_REDIRECT_URIS` | 프론트 소셜 로그인 콜백 주소(쉼표 구분, 정확히 같은 문자열만 허용). 비우면 소셜 로그인 요청을 모두 400으로 거부 |
    | `STORAGE_TYPE` | 이미지 저장소 `local`(비우면 기본, `build/local-storage` 폴더) 또는 `s3` |
    | `IMAGE_PUBLIC_BASE_URL` | 이미지 공개 주소 앞부분(예: CloudFront 주소). 응답 `url` = 이 값 + `/` + storageKey. `local`에서는 비워도 됩니다 |
    | `S3_BUCKET`, `S3_REGION` | `s3`일 때 버킷 이름과 리전(예: `ap-northeast-2`) |
@@ -49,7 +53,7 @@
    ./gradlew bootRun
    ```
 
-배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 이미지 저장소는 `STORAGE_TYPE=s3`·`S3_BUCKET`·`S3_REGION`·`IMAGE_PUBLIC_BASE_URL`)를 넣습니다. S3 자격 증명은 IAM 역할을 권장합니다. `s3`인데 버킷·리전·공개 주소가 비어 있으면 기동하지 않습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
+배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 소셜 로그인 키·`OAUTH_ALLOWED_REDIRECT_URIS`, 이미지 저장소는 `STORAGE_TYPE=s3`·`S3_BUCKET`·`S3_REGION`·`IMAGE_PUBLIC_BASE_URL`)를 넣습니다. 소셜 로그인 키는 없어도 기동하고, 키가 없는 제공자만 쓸 수 없습니다. S3 자격 증명은 IAM 역할을 권장합니다. `s3`인데 버킷·리전·공개 주소가 비어 있으면 기동하지 않습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
 
 DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼륨까지 지운 뒤 다시 띄웁니다.
 
@@ -63,6 +67,9 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/operators/login` | 운영자 로그인. 200 `{ accessToken, tokenType, operator: { id, loginId } }` + refreshToken 쿠키 |
 | `POST http://localhost:8080/api/v1/auth/refresh` | refreshToken 쿠키로 accessToken 재발급. 200 `{ accessToken, tokenType }` |
 | `POST http://localhost:8080/api/v1/auth/logout` | refreshToken 쿠키 삭제. 204 |
+| `POST http://localhost:8080/api/v1/consumers/oauth/{provider}` | 소비자 소셜 로그인(kakao·naver·google, `{ code, redirectUri, state }`). 기존 소비자 200 `{ accessToken, tokenType, consumer: { id, nickname, ageGroup, gender }, isNew: false, profileComplete: true }` + refreshToken 쿠키, 처음 온 소비자 200 `{ signupToken, isNew: true, profileComplete: false }` |
+| `PUT http://localhost:8080/api/v1/consumers/me/profile` | 가입 완료(`Authorization: Bearer {signupToken}`, `{ nickname, ageGroup, gender }`). 200 `{ id, nickname, ageGroup, gender, profileComplete: true, accessToken, tokenType }` + refreshToken 쿠키 |
+| `GET http://localhost:8080/api/v1/consumers/me` | 내 계정(소비자). 200 `{ id, nickname, ageGroup, gender, profileComplete: true }` |
 | `POST http://localhost:8080/api/v1/product-drafts` | 등록 건 생성(기업, `{ entryPath: analysis\|direct }`). 201 `{ id, entryPath, status, latestProductRevisionId, productId, createdAt }` |
 | `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/product-drafts/{productDraftId}` | 자사 등록 건 상세(기업). 200 `{ id, entryPath, status, productId, latestRevision, latestProductCheck, reviews, updatedAt }` |
@@ -74,6 +81,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/product-images` | 대표 이미지 업로드(기업, `multipart/form-data` 파트 `file` 1개). 201 `{ id, imageType: upload, mimeType, byteSize, url, createdAt }`. JPG·PNG·WebP(내용·최소 구조로 판정), 최대 5MB |
 | `GET http://localhost:8080/api/v1/products?categoryId=&keyword=&cursor=&size=` | 장보기 상품 목록(소비자·운영자). 200 `{ items: [{ id, productType, categoryId, name, price, unitLabel, imageUrl }], nextCursor }`. `status = listed`만, `listedAt`·`id` 내림차순, `size` 기본 20(1~100) |
 | `GET http://localhost:8080/api/v1/products/{productId}` | 장보기 상품 상세(소비자·운영자). 200 목록 항목 + `description`. 없거나 진열 중이 아니면 404 `PRODUCT_NOT_FOUND` |
+| `POST http://localhost:8080/api/v1/events` | 행동 이벤트 묶음 수집(소비자, `{ events: [{ id, eventType, productId, presentedPrice, occurredAt }] }`). `eventType`은 impression·product_view·cart_add만 받음. virtual_purchase는 가상 주문 API가 주문 저장과 같은 트랜잭션에서 기록하므로 여기서는 거절하고, `quantity`·`virtualOrderId`도 받지 않음(ADR-028). 202 `{ saved, duplicates }`: 이미 저장된 id와 같은 묶음에서 두 번째 이후로 나온 id는 내용을 비교하지 않고 duplicates(ADR-026). consumerId·ageGroup·gender·categoryId·receivedAt은 서버가 채우고 보내도 무시. 필수값·형식이 틀리거나(occurredAt은 시간대가 있는 ISO 8601, UTC 연도 0001~9999) virtual_purchase·없는 상품이 있으면 400 `INVALID_EVENT`(`details.eventIds`, id를 읽을 수 없는 이벤트는 `details.eventIndexes`)로 묶음 전체를 저장하지 않음. UUID는 대문자도 받지만 응답의 `saved`·`duplicates`·`details.eventIds`에는 소문자 표준형으로 돌려줌. 탈퇴 소비자 403 `ACCOUNT_WITHDRAWN`, 토큰의 소비자 행이 없으면 401 `UNAUTHORIZED` |
 
 상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에, 진열 중 수정·재심사 차단(`PRODUCT_LISTED`)은 `docs/adr/2026-10-29-listed-product-edit-lock.md`에, 장보기 상품 목록·상세의 노출 범위·필터·페이지네이션은 `docs/adr/2026-10-29-shopping-product-api.md`에 있습니다.
 
@@ -173,7 +181,8 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 결정 기록: `docs/adr/2026-10-29-jwt-auth.md`.
 
-- 위 표의 가입·로그인·갱신·로그아웃, 샘플 API, `/actuator/health`와 아직 구현 전인 `POST /api/v1/consumers/oauth/{provider}`·`POST /api/v1/companies/bizno-check`만 인증 없이 부릅니다. 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
+- 위 표의 가입·로그인·갱신·로그아웃(소셜 로그인 포함), 샘플 API, `/actuator/health`와 아직 구현 전인 `POST /api/v1/companies/bizno-check`만 인증 없이 부릅니다. 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
+- 예외: 가입 완료 `PUT /api/v1/consumers/me/profile`만 가입용 토큰(signupToken, 10분)도 받습니다. signupToken을 다른 경로에 보내면 401입니다. 이미 가입한 소비자의 accessToken으로 부르면 409 `CONFLICT`입니다.
 - accessToken은 30분, refreshToken은 14일입니다(`rocket.jwt.*`). refreshToken은 HttpOnly·Secure·SameSite=Lax 쿠키(Path=`/api/v1/auth`)로만 주고, 갱신 때는 accessToken만 새로 줍니다.
 - 토큰이 없거나 만료·잘못됐으면 401 `UNAUTHORIZED`(공통 오류 형식)입니다.
 - 컨트롤러에서 로그인한 계정은 `@AuthenticationPrincipal AuthenticatedAccount account`로 받습니다(`id`, `role`). 역할·소유 확인은 아래 「권한」을 따릅니다.
@@ -190,7 +199,8 @@ Spring Security가 컨트롤러보다 먼저 역할을 거릅니다. 아직 구�
 | 경로 | 비회원 | 소비자 | 기업 | 운영자 | 역할이 맞지 않을 때 |
 |---|---|---|---|---|---|
 | `POST /consumers/oauth/{provider}`, `POST /companies/bizno-check`, `POST /companies`, `POST /companies/login`, `POST /operators/login`, `POST /auth/refresh`, `POST /auth/logout` | 가능 | 가능 | 가능 | 가능 | - (공개 경로, 토큰을 읽지 않음) |
-| `/consumers/me/**` (#2·3) | 401 | 가능 | 403 | 403 | `FORBIDDEN` |
+| `PUT /consumers/me/profile` (#2, 가입 완료) | 401 | 가능(가입용 토큰, 이미 가입한 소비자는 409) | 403 | 403 | `FORBIDDEN` |
+| `/consumers/me/**` (#3) | 401 | 가능 | 403 | 403 | `FORBIDDEN` |
 | `GET /categories` (#9) | 401 | 가능 | 가능 | 가능 | - |
 | `/categories/*/price-stats/**` (#10) | 401 | 403 | 가능 | 403 | `FORBIDDEN` |
 | `/idea-analyses/**`, `/product-images/**`, `/product-drafts/**`, `/intro-drafts/**` (#11~18) | 401 | 403 | 가능 | 403 | `FORBIDDEN` |
@@ -235,6 +245,21 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 - 없는 자원은 각 API의 404 코드, 있지만 남의 것이면 403입니다(명세 오류 표).
 - **`Ownership` 호출은 관례로만 강제됩니다.** 경로 규칙과 달리 빠뜨려도 빌드·기존 테스트가 잡지 못합니다. 그래서 기업·소비자 소유 자원을 다루는 기능 API는 완료 기준에 "다른 기업(소비자)의 토큰으로 요청하면 403(`FORBIDDEN_COMPANY`·`FORBIDDEN_ORDER`)이고 응답 본문에 상대 데이터가 없다"는 API 테스트를 넣습니다(예: `RoleAccessApiTests.companyCannotReadOtherCompanyProduct`).
 
+## 소비자 소셜 로그인
+
+결정 기록: `docs/adr/2026-10-29-oauth-social-login.md`(흐름·제공자 엔드포인트 출처·오류 처리), `docs/adr/2026-10-29-consumer-signup-flow.md`.
+
+1. 프론트가 제공자 로그인으로 보내고(state 생성·확인은 프론트), 콜백에서 받은 `code`를 `POST /api/v1/consumers/oauth/{provider}`로 보냅니다. `redirectUri`는 인가 요청에 쓴 값이고 `OAUTH_ALLOWED_REDIRECT_URIS`에 있어야 합니다. 네이버는 `state`도 보냅니다.
+2. 백엔드가 client secret으로 제공자 토큰을 받고 사용자 정보 API에서 고유 ID만 읽습니다(카카오 `id`, 네이버 `response.id`, Google `sub`). 제공자 토큰은 저장하지 않고, 이메일·이름 등은 읽지 않습니다.
+3. 같은 provider + 고유 ID의 계정이 있으면 로그인(탈퇴 계정 403 `ACCOUNT_WITHDRAWN`), 없으면 `signupToken`을 줍니다. 다른 제공자는 별도 계정입니다.
+4. 프로필 입력 화면에서 `PUT /api/v1/consumers/me/profile`(Bearer signupToken)로 가입을 마치면 accessToken과 refreshToken 쿠키를 받습니다.
+
+| 상황 | 응답 |
+|---|---|
+| 지원하지 않거나 키가 설정되지 않은 제공자 | 400 `UNSUPPORTED_PROVIDER` |
+| `code`·`redirectUri` 누락, 허용되지 않은 `redirectUri`, 네이버 `state` 누락, 제공자가 인가 코드를 거부 | 400 `INVALID_INPUT`(`details.fields`) |
+| 제공자 장애(연결·제한 시간 초과·5xx·응답 형식 이상) | 500 `INTERNAL_ERROR`(공통 502 코드가 없어서. 재시도 없음, 연결 3초·읽기 5초) |
+
 ## 오류 응답
 
 모든 오류는 백엔드 API 명세서의 「공통 오류 형식」으로 나갑니다.
@@ -269,7 +294,9 @@ src/main/resources/content-check/
 src/main/java/com/naeilmarket/rocket/
 ├── RocketApplication.java
 ├── controller/HelloController.java        샘플 API (기능 API를 만들면 삭제)
-├── consumer/                                소비자 계정·로그인 수단 엔티티, 가입 서비스(ConsumerSignupService)
+├── consumer/                                소비자 계정·로그인 수단 엔티티, 가입 서비스(ConsumerSignupService),
+│                                            소셜 로그인·가입 완료·내 계정 API(ConsumerController)
+│   └── oauth/                               제공자 클라이언트(카카오·네이버·Google), 설정(rocket.oauth.*)
 ├── company/                                 기업 계정 엔티티, 가입·로그인 API(CompanyController)·서비스, 사업자등록번호 형식·마스킹
 ├── operator/                                운영자 계정 엔티티, 로그인 API(OperatorController)·서비스
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(TokenRefreshService)
@@ -278,6 +305,8 @@ src/main/java/com/naeilmarket/rocket/
 │   │                                        내용(매직 바이트·최소 구조)으로 형식 판정(ImageFormat), 최대 크기 설정(rocket.product-image.*)
 │   └── storage/                             저장소 추상화 ImageStorage, local(폴더)·s3(AWS SDK) 구현, rocket.storage.* 설정
 ├── product/                                 진열 상품 엔티티(Product, 승인 때 생성). 공개 상품 API는 ROC-111
+├── event/                                   행동 이벤트 수집 API(BehaviorEventController)·서비스(소비자 상태·상품 확인, 서버 값 채우기),
+│                                            이벤트 필수값 검사(ReceivedEventParser), 묶음 저장·id 중복 판정(BehaviorEventRecorder, JDBC 구현)
 ├── contentcheck/                            금지어 목록 읽기(ContentCheckConfig, rocket.content-check.*)·매칭(BannedTermMatcher)
 ├── productdraft/                            상품 등록 건 API(ProductDraftController)·서비스, 등록 건·수정본 엔티티,
 │                                            수정본 문구 검사(ProductCheckService)·검사 엔티티(ProductCheck), 목록 커서(ProductDraftCursor, 임시),
@@ -306,5 +335,4 @@ src/main/java/com/naeilmarket/rocket/
 
 설계 문서(데이터 스키마·아키텍처) 기준으로 다음 의존성이 더 필요합니다.
 
-- 소비자 OAuth 로그인(ROC-119)
 - Spring Data Redis(AI 작업 상태·중복 요청 방지), RestClient(AI 서버 호출)
