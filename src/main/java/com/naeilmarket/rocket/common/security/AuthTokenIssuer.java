@@ -6,6 +6,8 @@ import java.util.UUID;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
 
+import com.naeilmarket.rocket.common.config.JwtProperties;
+
 /**
  * 로그인·가입 성공 때 주는 토큰 묶음과 refreshToken 쿠키(ADR 2026-10-29-jwt-auth).
  *

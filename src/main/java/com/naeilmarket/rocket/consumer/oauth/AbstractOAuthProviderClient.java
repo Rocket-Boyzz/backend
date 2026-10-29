@@ -21,7 +21,7 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
-import com.naeilmarket.rocket.consumer.OAuthProvider;
+import com.naeilmarket.rocket.consumer.entity.OAuthProvider;
 
 /**
  * 제공자 공통 흐름: 인가 코드 → 제공자 access token(토큰 엔드포인트) → 고유 ID(사용자 정보 엔드포인트).

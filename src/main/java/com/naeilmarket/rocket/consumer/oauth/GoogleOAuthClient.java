@@ -6,7 +6,7 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 
-import com.naeilmarket.rocket.consumer.OAuthProvider;
+import com.naeilmarket.rocket.consumer.entity.OAuthProvider;
 
 /**
  * Google OAuth 2.0(OpenID Connect). 출처(2026-10-29 확인):
