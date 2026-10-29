@@ -1,0 +1,191 @@
+package com.naeilmarket.rocket.shopping;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import com.jayway.jsonpath.JsonPath;
+import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.security.AccountRole;
+import com.naeilmarket.rocket.common.security.JwtTokenService;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 공개 상품 목록·상세 API(API 명세서 §8)를 PostgreSQL 17(Testcontainers)까지 거쳐 확인한다.
+ *
+ * <p>
+ * 카테고리·이미지·상품은 테스트마다 새로 넣는다. 다른 테스트가 넣은 상품과 섞이지 않도록 목록은 그 테스트의 카테고리나 고유 키워드로
+ * 좁혀 보거나, 필터 없이 볼 때는 nextCursor를 따라 끝까지 읽어 확인한다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+class ShoppingProductApiTests {
+
+	private static final String PRODUCTS = "/api/v1/products";
+
+	@Autowired
+	private MockMvc mvc;
+
+	@Autowired
+	private JdbcTemplate jdbc;
+
+	@Autowired
+	private JwtTokenService tokens;
+
+	// ===== 목록: 진열 상태 =====
+
+	@Test
+	@DisplayName("목록에는 status가 listed인 상품만 나오고 hidden 상품은 빠진다")
+	void listReturnsOnlyListedProducts() throws Exception {
+		int categoryId = insertCategory();
+		UUID listed = product(categoryId).insert();
+		UUID hidden = product(categoryId).status("hidden").insert();
+
+		List<String> ids = listAllIds("");
+
+		assertThat(ids).contains(listed.toString()).doesNotContain(hidden.toString());
+	}
+
+	// ===== 도우미 =====
+
+	private MockHttpServletRequestBuilder asConsumer(MockHttpServletRequestBuilder request) {
+		return as(request, AccountRole.CONSUMER);
+	}
+
+	private MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, AccountRole role) {
+		return request.header(HttpHeaders.AUTHORIZATION,
+				"Bearer " + this.tokens.issueAccessToken(UUID.randomUUID(), role));
+	}
+
+	/**
+	 * nextCursor를 따라 마지막 페이지까지 읽은 상품 ID. 다른 테스트가 넣은 상품도 함께 나온다.
+	 * @param query {@code size}·{@code cursor}를 뺀 쿼리 문자열(예: {@code keyword=abc}). 없으면 빈 문자열
+	 */
+	private List<String> listAllIds(String query) throws Exception {
+		List<String> ids = new ArrayList<>();
+		String cursor = null;
+		do {
+			String url = PRODUCTS + "?size=100" + (query.isEmpty() ? "" : "&" + query)
+					+ ((cursor != null) ? "&cursor=" + cursor : "");
+			MvcResult result = this.mvc.perform(asConsumer(get(url))).andExpect(status().isOk()).andReturn();
+			String body = body(result);
+			ids.addAll(JsonPath.read(body, "$.items[*].id"));
+			cursor = JsonPath.read(body, "$.nextCursor");
+		}
+		while (cursor != null);
+		return ids;
+	}
+
+	private static String body(MvcResult result) throws Exception {
+		return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+	}
+
+	/** 대분류(depth 1) 카테고리를 새로 넣는다. */
+	private int insertCategory() {
+		return insertCategory(null, 1);
+	}
+
+	private int insertCategory(Integer parentCategoryId, int depth) {
+		Integer id = this.jdbc.queryForObject(
+				"insert into category (\"parentCategoryId\", depth, name) values (?, ?, ?) returning id", Integer.class,
+				parentCategoryId, depth, "카테고리-" + UUID.randomUUID());
+		return id;
+	}
+
+	private UUID insertImage(UUID companyId) {
+		return this.jdbc.queryForObject("""
+				insert into "productImage" ("companyId", "imageType", "storageKey", "mimeType", "byteSize")
+				values (?, ?, ?, 'image/png', 1) returning id""", UUID.class, companyId,
+				(companyId != null) ? "upload" : "internal", "test/" + UUID.randomUUID() + ".png");
+	}
+
+	private ProductFixture product(int categoryId) {
+		return new ProductFixture(categoryId);
+	}
+
+	/**
+	 * 진열 상품 한 행. 기본값은 기존 상품(existing, 기업 없음)·listed·지금 시각이다.
+	 */
+	private final class ProductFixture {
+
+		private final int categoryId;
+
+		private String name = "상품-" + UUID.randomUUID();
+
+		private int price = 3_500;
+
+		private String unitLabel = "500g";
+
+		private String description = "상품 설명";
+
+		private String status = "listed";
+
+		private Instant listedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+		private String[] keywords = {};
+
+		private UUID id;
+
+		ProductFixture(int categoryId) {
+			this.categoryId = categoryId;
+		}
+
+		ProductFixture name(String name) {
+			this.name = name;
+			return this;
+		}
+
+		ProductFixture status(String status) {
+			this.status = status;
+			return this;
+		}
+
+		ProductFixture listedAt(Instant listedAt) {
+			this.listedAt = listedAt;
+			return this;
+		}
+
+		ProductFixture keywords(String... keywords) {
+			this.keywords = keywords;
+			return this;
+		}
+
+		ProductFixture id(UUID id) {
+			this.id = id;
+			return this;
+		}
+
+		UUID insert() {
+			UUID imageId = insertImage(null);
+			return ShoppingProductApiTests.this.jdbc.queryForObject("""
+					insert into product (id, "productType", "categoryId", name, price, "unitLabel", description, keywords,
+					  "mainProductImageId", status, "listedAt")
+					values (coalesce(?, gen_random_uuid()), 'existing', ?, ?, ?, ?, ?, cast(? as text[]), ?, ?, ?)
+					returning id""", UUID.class, this.id, this.categoryId, this.name, this.price, this.unitLabel,
+					this.description, this.keywords, imageId, this.status, Timestamp.from(this.listedAt));
+		}
+
+	}
+
+}
