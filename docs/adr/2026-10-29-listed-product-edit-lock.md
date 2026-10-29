@@ -14,7 +14,7 @@ ROC-113·ROC-114는 이 차단을 ROC-132로 미뤄, 지금까지는 승인된 �
 ## 결정
 
 ### 진열된 등록 건의 판단
-- 등록 건 `status`가 `approved`이거나 `productId`가 있으면 진열된 등록 건이다(`ProductDraft.isListed`). 둘 중 하나만 맞는 어긋난 데이터도 진열된 것으로 본다.
+- 등록 건 `status`가 `approved`이거나 `productId`가 있으면 진열된 등록 건이다(`ProductDraft.isListed`). `approved`는 DB CHECK로 `productId`가 있어야 하므로, `productId`가 있는데 `draft`·`pending`·`rejected`인 어긋난 데이터(직접 수정 등)도 진열된 것으로 본다(수정본 저장·진열 요청 모두 409).
 - **상품을 내려도(`product.status = hidden`) 등록 건은 `approved`로 남으므로 계속 막는다.** 내린 상품의 재진열·재심사는 하지 않는다(확인 필요).
 
 ### 수정본 저장 `POST /api/v1/product-drafts/{productDraftId}/revisions`
@@ -31,6 +31,7 @@ ROC-113·ROC-114는 이 차단을 ROC-132로 미뤄, 지금까지는 승인된 �
 - 반려된 등록 건은 ROC-130 범위라 기존 409 `CONFLICT`를 유지한다. 심사 대기는 기존 409 `REVIEW_ALREADY_PENDING`.
 - 확인 순서는 바뀌지 않는다: 404 → 403 → 헤더 400 → **같은 키 재생** → 상태 409(진열됨 `PRODUCT_LISTED` → 대기 `REVIEW_ALREADY_PENDING` → 반려 `CONFLICT`) → `NO_REVISION` → `REQUIRED_FIELD_MISSING` → `CONTENT_CHECK_FAILED`. 상태 검사는 `IdempotencyService.execute`의 작업 안이라 재생이 먼저다. **승인 전에 보낸 같은 키의 재요청은 승인 뒤에도 처음 응답(201, `status: pending`)을 재생한다**(ROC-114 규칙 그대로). 새 키로 보낸 요청만 409다.
 - 승인 API의 "이미 진열 상품(`productId`)이 있으면 409 `CONFLICT`"(방어 검사)는 그대로 둔다.
+- 진열 요청 첫 단계(검사 행이 없는 최신 수정본을 먼저 검사해 커밋, `2026-10-29-content-check.md`)는 진열된 등록 건이면 검사하지 않고 넘어간다. 이어지는 단계가 409로 막으므로, 막힐 요청이 검사 행을 남기지 않게 한다.
 
 ### 진열 상품(product) 자체
 - 진열 상품 내용을 고치는 API는 명세에 없고 만들지 않는다. `PATCH /company/products/{id}`는 `status = hidden`만 다루며 ROC-131 범위다.
@@ -40,7 +41,7 @@ ROC-113·ROC-114는 이 차단을 ROC-132로 미뤄, 지금까지는 승인된 �
 - **`REVIEW_PENDING`은 넣지 않는다.** 명세가 "확인 필요"라서다. 지금처럼 저장은 201이고, 승인은 심사 대상 수정본으로 진열한다(ROC-114). 대기 중 저장한 수정본은 진열 상품에 반영되지 않는다.
 
 ### 오류 코드 추가(`ErrorCode`, 공통 코드 뒤, 상품 등록 건·수정본 묶음)
-- `PRODUCT_LISTED`(409) "진열된 상품은 내용을 바꿀 수 없습니다." 이름은 명세 그대로, 메시지는 명세에 없어 정했다. 공통 `CONFLICT`보다 뒤라 `fromStatus(409)`는 그대로 `CONFLICT`다.
+- `PRODUCT_LISTED`(409) "승인된 상품은 내용을 바꾸거나 다시 진열 요청할 수 없습니다." 이름은 명세 그대로, 메시지는 명세에 없어 정했다. 공통 `CONFLICT`보다 뒤라 `fromStatus(409)`는 그대로 `CONFLICT`다.
 
 ## 고려한 대안
 - `REVIEW_PENDING` 도입(심사 대기 중 저장도 409): 명세가 "확인 필요"이고, 막으면 기업이 심사 중 발견한 오류를 초안으로라도 남길 수 없다. 승인은 이미 심사 대상 수정본으로 진열하므로 대기 중 저장이 진열 내용을 바꾸지 않는다. 팀 결정 전까지 넣지 않았다.
@@ -50,9 +51,9 @@ ROC-113·ROC-114는 이 차단을 ROC-132로 미뤄, 지금까지는 승인된 �
 - 잠금 없이 상태만 읽고 판단: 승인과 동시에 들어온 저장이 승인 커밋 직전의 `pending`을 읽고 승인 뒤에 새 수정본을 남길 수 있다. 수정본 번호 때문에 이미 잡던 등록 건 행 잠금 아래에서 판단했다.
 
 ## 영향
-- 바뀌는 것: backend `ErrorCode`(`PRODUCT_LISTED` 1개), `productdraft.ProductDraft`(`isListed`), `ProductDraftService.saveRevision`(409 확인), `ProductReviewService.createPendingReview`(승인된 등록 건 409 코드 변경), 테스트(`ListedProductEditLockApiTests` 추가, `ProductReviewApiTests`의 승인된 등록 건 재요청 기대값 `CONFLICT` → `PRODUCT_LISTED`), README(주소 표·「진열 상품 공개 규칙」).
+- 바뀌는 것: backend `ErrorCode`(`PRODUCT_LISTED` 1개), `productdraft.ProductDraft`(`isListed`), `ProductDraftService.saveRevision`(409 확인), `ProductReviewService`(승인된 등록 건 409 코드 변경, 진열 요청 첫 단계가 진열된 등록 건이면 검사하지 않음), 테스트(`ListedProductEditLockApiTests` 추가, `ProductReviewApiTests`의 승인된 등록 건 재요청 기대값 `CONFLICT` → `PRODUCT_LISTED`), README(주소 표·「진열 상품 공개 규칙」).
 - 마이그레이션은 바꾸지 않았다.
-- frontend: 수정본 저장·진열 요청 모두 `error.code === "PRODUCT_LISTED"`면 "진열된 상품은 내용을 바꿀 수 없음" 안내(편집 화면 잠금)를 쓴다. 진열 요청의 409 `CONFLICT`는 이제 같은 키 다른 요청·반려된 등록 건(ROC-130 전)만이다.
+- frontend: 수정본 저장·진열 요청 모두 `error.code === "PRODUCT_LISTED"`면 "승인된 상품은 내용을 바꾸거나 다시 진열 요청할 수 없음" 안내(편집 화면 잠금)를 쓴다. 진열 요청의 409 `CONFLICT`는 이제 같은 키 다른 요청·반려된 등록 건(ROC-130 전)만이다.
 - 수정해야 할 문서: 백엔드 API 명세서 §6 — 수정본 저장 오류 표의 `PRODUCT_LISTED` 범위(승인된 등록 건, 상품을 내린 경우 포함)와 확인 순서(404 → 403 → 409 → 입력 검증), 진열 요청(submit) 오류 표에 `PRODUCT_LISTED`(승인된 등록 건) 추가와 재생 우선. `2026-10-29-confluence-spec-gaps.md` 표에 한 줄 추가했다. 이 Task에서는 Confluence 원문을 고치지 않았다.
 - 이전 ADR과의 관계: `2026-10-29-product-review-submit-approve.md`의 "승인된 등록 건 재요청 409 `CONFLICT`"와 `2026-10-29-product-draft-api.md`의 "ROC-132 전까지 상태와 관계없이 저장"은 이 ADR로 바뀌었다(기존 파일은 그대로 둠).
 - 후속 작업: ROC-130(반려된 등록 건 재요청), ROC-131(상품 내리기 — 내려도 이 차단은 그대로).
