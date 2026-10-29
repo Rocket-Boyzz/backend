@@ -11,7 +11,7 @@
 | 빌드 | Gradle (Groovy DSL), wrapper 9.8.2 |
 | 패키지 | `com.naeilmarket.rocket` |
 | DB | PostgreSQL 17, 스키마는 Flyway 마이그레이션(`src/main/resources/db/migration`) |
-| 의존성 | Spring Web MVC, Validation, Spring Data JPA, Flyway, PostgreSQL JDBC, Actuator, DevTools, Testcontainers(테스트) |
+| 의존성 | Spring Web MVC, Validation, Spring Data JPA, Flyway, PostgreSQL JDBC, Actuator, DevTools, Spring Security Crypto·Bouncy Castle(scrypt 비밀번호 해시), Testcontainers(테스트) |
 
 ## 실행
 
@@ -53,6 +53,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/hello?name=장보기왕` | 샘플 API |
 | `POST http://localhost:8080/api/v1/hello` (`{"name":"장보기왕"}`) | 요청 본문 검증 샘플 |
 | `http://localhost:8080/actuator/health` | 상태 확인 |
+| `POST http://localhost:8080/api/v1/companies` | 기업 가입(비회원). 응답 `{ "company": { id, name, maskedBizRegNo } }` |
 
 테스트:
 
@@ -101,11 +102,16 @@ src/main/resources/db/migration/
 src/main/java/com/naeilmarket/rocket/
 ├── RocketApplication.java
 ├── controller/HelloController.java        샘플 API (기능 API를 만들면 삭제)
+├── consumer/                                소비자 계정·로그인 수단 엔티티, 가입 서비스(ConsumerSignupService)
+├── company/                                 기업 계정 엔티티, 가입 API(CompanyController)·서비스, 사업자등록번호 형식·마스킹
 └── common/
-    ├── error/ErrorCode.java                 공통 오류 코드와 HTTP 상태
+    ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
     ├── error/BusinessException.java         업무 규칙 위반 예외
     ├── error/ErrorResponse.java             { "error": { ... } } 응답 형식
     ├── error/GlobalExceptionHandler.java    예외 → 공통 오류 형식
+    ├── persistence/UniqueConstraints.java   UNIQUE 제약 위반 → 업무 오류 코드 변환용
+    ├── security/PasswordHashConfig.java     scrypt PasswordEncoder
+    ├── security/PasswordHasher.java         해시 계산·검증, 동시 계산 수 제한(rocket.password-hash.max-concurrent)
     └── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
 ```
 
@@ -115,4 +121,4 @@ src/main/java/com/naeilmarket/rocket/
 
 - Spring Security와 JWT(소비자·기업·운영자 역할 구분)
 - Spring Data Redis(AI 작업 상태·중복 요청 방지), RestClient(AI 서버 호출)
-- S3 업로드(AWS SDK), scrypt 비밀번호 해시(Bouncy Castle)
+- S3 업로드(AWS SDK)
