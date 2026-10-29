@@ -20,6 +20,8 @@ public class Company {
 
 	static final String STATUS_ACTIVE = "active";
 
+	static final String STATUS_SUSPENDED = "suspended";
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
@@ -88,6 +90,10 @@ public class Company {
 
 	public Instant getLastLoginAt() {
 		return this.lastLoginAt;
+	}
+
+	public boolean isSuspended() {
+		return STATUS_SUSPENDED.equals(this.status);
 	}
 
 	// 로그·예외 메시지에 사업자등록번호·비밀번호 해시가 섞이지 않게 한다(API 명세서 §13).

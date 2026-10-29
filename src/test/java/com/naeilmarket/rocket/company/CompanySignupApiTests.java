@@ -4,7 +4,10 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ThreadLocalRandom;
 
+import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.security.AccountRole;
+import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.security.PasswordHasher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,6 +32,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import static com.naeilmarket.rocket.support.RefreshCookieAssertions.assertRefreshCookieIssued;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.mockito.ArgumentMatchers.any;
@@ -65,6 +69,9 @@ class CompanySignupApiTests {
 	@Autowired
 	private PasswordEncoder passwordEncoder;
 
+	@Autowired
+	private JwtTokenService tokens;
+
 	@MockitoSpyBean
 	private CompanyRepository companies;
 
@@ -72,7 +79,7 @@ class CompanySignupApiTests {
 	private PasswordHasher passwordHasher;
 
 	@Test
-	@DisplayName("가입하면 201과 company 객체(id·name·maskedBizRegNo)만 돌려준다")
+	@DisplayName("가입하면 201과 accessToken·tokenType·company 객체(id·name·maskedBizRegNo)만 돌려준다")
 	void signUpReturnsCreatedCompany() throws Exception {
 		String bizRegNo = uniqueBizRegNo();
 
@@ -82,7 +89,28 @@ class CompanySignupApiTests {
 			.andExpect(jsonPath("$.company.maskedBizRegNo")
 				.value(bizRegNo.substring(0, 3) + "-" + bizRegNo.substring(3, 5) + "-*****"))
 			.andExpect(jsonPath("$.company.length()").value(3))
-			.andExpect(jsonPath("$.length()").value(1));
+			.andExpect(jsonPath("$.accessToken").isString())
+			.andExpect(jsonPath("$.tokenType").value("Bearer"))
+			.andExpect(jsonPath("$.length()").value(3));
+	}
+
+	@Test
+	@DisplayName("가입 직후 로그인 상태가 된다: 새 기업의 accessToken과 refreshToken 쿠키를 준다")
+	void signUpIssuesTokens() throws Exception {
+		MvcResult result = signUp("가온식품", uniqueBizRegNo(), uniqueLoginId(), PASSWORD, PASSWORD)
+			.andExpect(status().isCreated())
+			.andReturn();
+
+		String body = result.getResponse().getContentAsString();
+		String companyId = JsonPath.read(body, "$.company.id");
+		String accessToken = JsonPath.read(body, "$.accessToken");
+		assertThat(this.tokens.accessTokenDecoder().decode(accessToken).getSubject()).isEqualTo(companyId);
+		String refreshToken = assertRefreshCookieIssued(result.getResponse());
+		assertThat(this.tokens.verifyRefreshToken(refreshToken)).hasValueSatisfying((account) -> {
+			assertThat(account.id()).hasToString(companyId);
+			assertThat(account.role()).isEqualTo(AccountRole.COMPANY);
+		});
+		assertThat(body).doesNotContain(refreshToken);
 	}
 
 	@Test

@@ -4,9 +4,13 @@ import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+
+import com.naeilmarket.rocket.common.security.SecurityConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -15,7 +19,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+// 샘플 API는 공개 경로라 인증 없이 부른다. 보안 설정은 실제 것을 그대로 쓴다.
 @WebMvcTest(HelloController.class)
+@Import(SecurityConfig.class)
 class HelloControllerTests {
 
 	@Autowired
@@ -63,7 +69,9 @@ class HelloControllerTests {
 			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
 	}
 
+	// 공개 경로 밖이라 인증된 사용자로 부른다. 인증이 없으면 404 대신 401이 나간다.
 	@Test
+	@WithMockUser
 	void unknownPathReturnsNotFound() throws Exception {
 		this.mvc.perform(get("/api/v1/nothing-here"))
 			.andExpect(status().isNotFound())

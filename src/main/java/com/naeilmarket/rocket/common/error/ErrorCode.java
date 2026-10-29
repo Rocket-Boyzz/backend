@@ -16,6 +16,7 @@ public enum ErrorCode {
 	NOT_ACCEPTABLE(HttpStatus.NOT_ACCEPTABLE, "지원하지 않는 응답 형식입니다."),
 	CONFLICT(HttpStatus.CONFLICT, "현재 상태와 맞지 않는 요청입니다."),
 	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "지원하지 않는 요청 형식입니다."),
+	TOO_MANY_REQUESTS(HttpStatus.TOO_MANY_REQUESTS, "요청이 많아 잠시 후 다시 시도해 주세요."),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다."),
 
 	// 기능별 코드는 공통 코드 뒤에 둔다. fromStatus가 앞에서부터 찾으므로 같은 상태의 공통 코드가 먼저 나와야 한다.
@@ -33,7 +34,12 @@ public enum ErrorCode {
 	PASSWORD_TOO_SHORT(HttpStatus.BAD_REQUEST, "비밀번호는 8자 이상이어야 합니다."),
 	PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "비밀번호 확인이 일치하지 않습니다."),
 	LOGIN_ID_TAKEN(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다."),
-	BIZ_REG_NO_TAKEN(HttpStatus.CONFLICT, "이미 가입된 사업자등록번호입니다.");
+	BIZ_REG_NO_TAKEN(HttpStatus.CONFLICT, "이미 가입된 사업자등록번호입니다."),
+
+	// 로그인·토큰 갱신 (API 명세서 §4). 로그인 실패는 아이디와 비밀번호 중 어느 쪽이 틀렸는지 알려 주지 않는다.
+	INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 올바르지 않습니다."),
+	ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다."),
+	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다.");
 
 	private final HttpStatus status;
 

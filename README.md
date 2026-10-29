@@ -11,7 +11,7 @@
 | 빌드 | Gradle (Groovy DSL), wrapper 9.8.2 |
 | 패키지 | `com.naeilmarket.rocket` |
 | DB | PostgreSQL 17, 스키마는 Flyway 마이그레이션(`src/main/resources/db/migration`) |
-| 의존성 | Spring Web MVC, Validation, Spring Data JPA, Flyway, PostgreSQL JDBC, Actuator, DevTools, Spring Security Crypto·Bouncy Castle(scrypt 비밀번호 해시), Testcontainers(테스트) |
+| 의존성 | Spring Web MVC, Validation, Spring Data JPA, Flyway, PostgreSQL JDBC, Actuator, DevTools, Spring Security·OAuth2 Resource Server(JWT 인증, Nimbus), Spring Security Crypto·Bouncy Castle(scrypt 비밀번호 해시), Testcontainers(테스트) |
 
 ## 실행
 
@@ -31,6 +31,7 @@
    | `DB_PORT` | 호스트에 열 포트(비우면 5432) |
    | `DB_URL` | 애플리케이션 JDBC URL |
    | `DB_USERNAME`, `DB_PASSWORD` | DB 계정. compose가 같은 값으로 계정을 만듭니다 |
+   | `JWT_SECRET` | JWT 서명 키(HS256). 32바이트 이상. 예: `openssl rand -base64 48` 결과 |
 
 2. 로컬 PostgreSQL 17을 띄웁니다.
 
@@ -44,7 +45,7 @@
    ./gradlew bootRun
    ```
 
-배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`)를 넣습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류).
+배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`)를 넣습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
 
 DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼륨까지 지운 뒤 다시 띄웁니다.
 
@@ -53,7 +54,11 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/hello?name=장보기왕` | 샘플 API |
 | `POST http://localhost:8080/api/v1/hello` (`{"name":"장보기왕"}`) | 요청 본문 검증 샘플 |
 | `http://localhost:8080/actuator/health` | 상태 확인 |
-| `POST http://localhost:8080/api/v1/companies` | 기업 가입(비회원). 응답 `{ "company": { id, name, maskedBizRegNo } }` |
+| `POST http://localhost:8080/api/v1/companies` | 기업 가입(비회원). 201 `{ accessToken, tokenType, company: { id, name, maskedBizRegNo } }` + refreshToken 쿠키 |
+| `POST http://localhost:8080/api/v1/companies/login` | 기업 로그인(`{ loginId, password }`). 200, 응답은 가입과 같음 |
+| `POST http://localhost:8080/api/v1/operators/login` | 운영자 로그인. 200 `{ accessToken, tokenType, operator: { id, loginId } }` + refreshToken 쿠키 |
+| `POST http://localhost:8080/api/v1/auth/refresh` | refreshToken 쿠키로 accessToken 재발급. 200 `{ accessToken, tokenType }` |
+| `POST http://localhost:8080/api/v1/auth/logout` | refreshToken 쿠키 삭제. 204 |
 
 테스트:
 
@@ -71,6 +76,16 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
   - `@Table(name = "productDraft")`, `@JoinColumn(name = "companyId")`
 - DB 스키마를 바꾸면 Confluence 데이터 스키마 문서도 함께 고칩니다.
+
+## 인증
+
+결정 기록: `docs/adr/2026-10-29-jwt-auth.md`.
+
+- 위 표의 가입·로그인·갱신·로그아웃, 샘플 API, `/actuator/health`만 인증 없이 부릅니다. 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
+- accessToken은 30분, refreshToken은 14일입니다(`rocket.jwt.*`). refreshToken은 HttpOnly·Secure·SameSite=Lax 쿠키(Path=`/api/v1/auth`)로만 주고, 갱신 때는 accessToken만 새로 줍니다.
+- 토큰이 없거나 만료·잘못됐으면 401 `UNAUTHORIZED`(공통 오류 형식)입니다.
+- 컨트롤러에서 로그인한 계정은 `@AuthenticationPrincipal AuthenticatedAccount account`로 받습니다(`id`, `role`). 역할별 접근 제어는 ROC-110에서 붙입니다.
+- 테스트는 `src/test/resources/config/application.properties`의 테스트 전용 서명 키를 씁니다.
 
 ## 오류 응답
 
@@ -103,7 +118,9 @@ src/main/java/com/naeilmarket/rocket/
 ├── RocketApplication.java
 ├── controller/HelloController.java        샘플 API (기능 API를 만들면 삭제)
 ├── consumer/                                소비자 계정·로그인 수단 엔티티, 가입 서비스(ConsumerSignupService)
-├── company/                                 기업 계정 엔티티, 가입 API(CompanyController)·서비스, 사업자등록번호 형식·마스킹
+├── company/                                 기업 계정 엔티티, 가입·로그인 API(CompanyController)·서비스, 사업자등록번호 형식·마스킹
+├── operator/                                운영자 계정 엔티티, 로그인 API(OperatorController)·서비스
+├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(TokenRefreshService)
 └── common/
     ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
     ├── error/BusinessException.java         업무 규칙 위반 예외
@@ -111,7 +128,11 @@ src/main/java/com/naeilmarket/rocket/
     ├── error/GlobalExceptionHandler.java    예외 → 공통 오류 형식
     ├── persistence/UniqueConstraints.java   UNIQUE 제약 위반 → 업무 오류 코드 변환용
     ├── security/PasswordHashConfig.java     scrypt PasswordEncoder
-    ├── security/PasswordHasher.java         해시 계산·검증, 동시 계산 수 제한(rocket.password-hash.max-concurrent)
+    ├── security/PasswordHasher.java         해시 계산·검증, 동시 계산 수 제한(rocket.password-hash.max-concurrent)·대기 상한(max-wait, 넘으면 429), 로그인용 더미 해시 비교
+    ├── security/SecurityConfig.java         Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
+    ├── security/JwtTokenService.java        JWT 발급·검증(access·refresh·signup), JwtProperties(rocket.jwt.*)
+    ├── security/AuthTokenIssuer.java        로그인·가입 응답의 accessToken과 refreshToken 쿠키
+    ├── security/AuthenticatedAccount.java   인증된 계정(id, role). AccountRole: consumer·company·operator
     └── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
 ```
 
@@ -119,6 +140,6 @@ src/main/java/com/naeilmarket/rocket/
 
 설계 문서(데이터 스키마·아키텍처) 기준으로 다음 의존성이 더 필요합니다.
 
-- Spring Security와 JWT(소비자·기업·운영자 역할 구분)
+- 역할별 접근 제어(ROC-110), 소비자 OAuth 로그인(ROC-119)
 - Spring Data Redis(AI 작업 상태·중복 요청 방지), RestClient(AI 서버 호출)
 - S3 업로드(AWS SDK)
