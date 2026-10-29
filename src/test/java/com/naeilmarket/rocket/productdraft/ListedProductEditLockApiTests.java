@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -307,6 +308,47 @@ class ListedProductEditLockApiTests {
 		assertThat(draftRow(draftId)).containsEntry("status", "approved");
 	}
 
+	@Test
+	@DisplayName("검사 행 없는 최신 수정본을 가진 승인된 등록 건에 진열 요청하면 첫 단계가 검사하지 않고 409 PRODUCT_LISTED, productCheck 수가 그대로다")
+	void listedDraftSkipsPreSubmitCheck() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId());
+		UUID revisionId = addRevision(draftId, f, 1, REVIEWED_NAME);
+		UUID productId = insertProduct(f, revisionId);
+		this.jdbc.update("update \"productDraft\" set status = 'approved', \"productId\" = ? where id = ?", productId,
+				draftId);
+		assertThat(checksOfDraft(draftId)).isZero();
+
+		assertError(submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn(), 409,
+				ErrorCode.PRODUCT_LISTED);
+
+		assertThat(checksOfDraft(draftId)).isZero();
+		assertThat(reviewsOf(draftId)).isZero();
+	}
+
+	@Test
+	@DisplayName("status가 draft·pending이어도 productId가 있으면(어긋난 데이터) 진열된 것으로 보고 수정본 저장·진열 요청 모두 409 PRODUCT_LISTED다")
+	void productIdAloneMeansListed() throws Exception {
+		Fixture f = fixture();
+		for (String draftStatus : List.of("draft", "pending")) {
+			UUID draftId = insertDraft(f.companyId());
+			UUID revisionId = addRevision(draftId, f, 1, REVIEWED_NAME);
+			UUID productId = insertProduct(f, revisionId);
+			this.jdbc.update("update \"productDraft\" set status = ?, \"productId\" = ? where id = ?", draftStatus,
+					productId, draftId);
+
+			assertError(saveRevision(f.companyId(), draftId, validBody(f, "바꾼 이름")).andReturn(), 409,
+					ErrorCode.PRODUCT_LISTED);
+			assertError(submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn(), 409,
+					ErrorCode.PRODUCT_LISTED);
+
+			assertThat(revisionsOf(draftId)).isEqualTo(1);
+			assertThat(reviewsOf(draftId)).isZero();
+			assertThat(checksOfDraft(draftId)).isZero();
+			assertThat(draftRow(draftId)).containsEntry("status", draftStatus);
+		}
+	}
+
 	// ===== 도우미 =====
 
 	/** 수정본 1개로 진열 요청·승인까지 마친 등록 건. */
@@ -363,6 +405,15 @@ class ListedProductEditLockApiTests {
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
 		return revisionId;
+	}
+
+	/** 수정본 값으로 진열 상품 행을 직접 넣는다(승인 API를 거치지 않은 데이터). */
+	private UUID insertProduct(Fixture f, UUID revisionId) {
+		return this.jdbc.queryForObject("""
+				insert into product ("productType", "categoryId", "companyId", name, price, "unitLabel", description,
+				  keywords, "mainProductImageId", "publishedProductRevisionId")
+				values ('upcoming', ?, ?, ?, 3000, '120g', '기업이 쓴 상품 설명', array['그래놀라'], ?, ?) returning id
+				""", UUID.class, f.leafCategoryId(), f.companyId(), REVIEWED_NAME, f.imageId(), revisionId);
 	}
 
 	private static Map<String, Object> validBody(Fixture f, String name) {
@@ -437,30 +488,32 @@ class ListedProductEditLockApiTests {
 	}
 
 	/**
-	 * {@code first}를 바깥 트랜잭션 안에서 실행하고 커밋하지 않은 채(행 잠금을 쥔 채) {@code second}를 시작한다. {@code second}가
-	 * DB 잠금을 기다리는 것을 확인한 뒤 {@code first}를 커밋한다. 결과나 던진 예외를 [first, second] 순서로 돌려준다.
+	 * {@code first}를 바깥 트랜잭션 안에서 실행하고 커밋하지 않은 채(행 잠금을 쥔 채) {@code second}를 시작한다. {@code second}의 DB
+	 * 세션이 {@code first}의 세션에 막힌 것({@code pg_blocking_pids})을 확인한 뒤 {@code first}를 커밋한다. 결과나 던진 예외를
+	 * [first, second] 순서로 돌려준다.
 	 */
 	private List<Object> runHoldingFirst(Callable<Object> first, Callable<Object> second) throws Exception {
 		TransactionTemplate outer = new TransactionTemplate(this.transactionManager);
 		CountDownLatch firstDone = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
+		AtomicInteger firstPid = new AtomicInteger();
+		AtomicInteger secondPid = new AtomicInteger();
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		try {
+			// 서비스의 @Transactional은 바깥 트랜잭션에 참여하므로 pg_backend_pid()가 작업이 쓰는 연결의 세션이다.
 			Future<Object> firstFuture = pool.submit(() -> outer.execute((status) -> {
-				try {
-					Object result = first.call();
-					firstDone.countDown();
-					release.await(30, TimeUnit.SECONDS);
-					return result;
-				}
-				catch (Exception ex) {
-					firstDone.countDown();
-					throw new IllegalStateException(ex);
-				}
+				firstPid.set(backendPid());
+				Object result = call(first);
+				firstDone.countDown();
+				await(release);
+				return result;
 			}));
-			assertThat(firstDone.await(30, TimeUnit.SECONDS)).isTrue();
-			Future<Object> secondFuture = pool.submit(second);
-			awaitLockWait();
+			awaitOrFail(firstDone, firstFuture, "첫 작업");
+			Future<Object> secondFuture = pool.submit(() -> outer.execute((status) -> {
+				secondPid.set(backendPid());
+				return call(second);
+			}));
+			awaitBlocked(secondPid, firstPid.get(), firstFuture, secondFuture);
 			release.countDown();
 			return List.of(resultOf(firstFuture), resultOf(secondFuture));
 		}
@@ -470,20 +523,67 @@ class ListedProductEditLockApiTests {
 		}
 	}
 
-	/** 다른 연결이 행 잠금을 기다리기 시작할 때까지 기다린다(최대 10초). */
-	private void awaitLockWait() throws InterruptedException {
+	/** 첫 작업이 잠금을 쥔 채 멈출 때까지 기다린다. 그 전에 예외로 끝났으면 원래 원인으로 실패한다. */
+	private static void awaitOrFail(CountDownLatch latch, Future<Object> future, String name) throws Exception {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+		while (!latch.await(20, TimeUnit.MILLISECONDS)) {
+			failIfDone(future, name);
+			if (System.nanoTime() > deadline) {
+				throw new AssertionError(name + "이 30초 안에 끝나지 않았다");
+			}
+		}
+	}
+
+	/** 두 번째 작업의 세션이 첫 작업의 세션에 막힐 때까지 기다린다(최대 10초). 어느 작업이든 먼저 끝나면 그 결과로 실패한다. */
+	private void awaitBlocked(AtomicInteger secondPid, int firstPid, Future<Object> firstFuture,
+			Future<Object> secondFuture) throws Exception {
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
 		while (System.nanoTime() < deadline) {
-			Integer waiting = this.jdbc.queryForObject("""
-					select count(*) from pg_stat_activity
-					where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()
-					""", Integer.class);
-			if (waiting != null && waiting > 0) {
+			failIfDone(firstFuture, "첫 작업");
+			failIfDone(secondFuture, "두 번째 작업");
+			if (secondPid.get() != 0 && Boolean.TRUE.equals(this.jdbc.queryForObject(
+					"select cardinality(pg_blocking_pids(?)) > 0 and ? = any(pg_blocking_pids(?))", Boolean.class,
+					secondPid.get(), firstPid, secondPid.get()))) {
 				return;
 			}
 			Thread.sleep(20);
 		}
-		throw new AssertionError("두 번째 작업이 행 잠금을 기다리지 않았다");
+		throw new AssertionError("두 번째 작업의 세션이 첫 작업의 잠금에 막히지 않았다");
+	}
+
+	private static void failIfDone(Future<Object> future, String name) throws Exception {
+		if (future.isDone()) {
+			Object result = resultOf(future);
+			throw new AssertionError(name + "이 잠금 대기 확인 전에 끝났다: " + result,
+					(result instanceof Throwable cause) ? cause : null);
+		}
+	}
+
+	private int backendPid() {
+		Integer pid = this.jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+		return (pid != null) ? pid : 0;
+	}
+
+	private static Object call(Callable<Object> task) {
+		try {
+			return task.call();
+		}
+		catch (RuntimeException ex) {
+			throw ex;
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
+	private static void await(CountDownLatch latch) {
+		try {
+			latch.await(30, TimeUnit.SECONDS);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	private static Object resultOf(Future<Object> future) throws Exception {
