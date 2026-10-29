@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.bdd;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -154,14 +155,21 @@ public class ShoppingSteps {
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(body);
 		this.orderingConsumer = consumer;
-		// 요청 전후로 모든 스레드의 송신을 기록한다. 요청이 실패해도 기록은 멈춘다.
+		// 요청 전후로 모든 스레드의 송신을 기록한다. 요청이 실패해도 기록은 멈추고, 멈추다 난 오류가 요청 오류를 가리지 않게 한다.
 		OutboundSocketWrites recorder = OutboundSocketWrites.start(dbEndpoint());
 		try {
 			this.orderResult = this.mvc.perform(request).andReturn();
 		}
-		finally {
-			this.outboundWrites = recorder.stop();
+		catch (Exception ex) {
+			try {
+				recorder.stop();
+			}
+			catch (IOException stopFailure) {
+				ex.addSuppressed(stopFailure);
+			}
+			throw ex;
 		}
+		this.outboundWrites = recorder.stop();
 	}
 
 	@Then("가상 주문이 {int}건 만들어지고 주문 항목에 상품 {word}, {amount}원, 수량 {int}가 저장된다")
