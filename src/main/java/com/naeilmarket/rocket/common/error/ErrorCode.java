@@ -51,7 +51,13 @@ public enum ErrorCode {
 	DRAFT_NOT_FOUND(HttpStatus.NOT_FOUND, "등록 건을 찾을 수 없습니다."),
 	REQUIRED_FIELD_MISSING(HttpStatus.BAD_REQUEST, "필수 항목을 모두 입력해 주세요."),
 	INVALID_TEST_PRICE(HttpStatus.BAD_REQUEST, "테스트 가격은 100원 이상이어야 합니다."),
-	TOO_MANY_KEYWORDS(HttpStatus.BAD_REQUEST, "키워드는 최대 10개까지 입력할 수 있습니다.");
+	TOO_MANY_KEYWORDS(HttpStatus.BAD_REQUEST, "키워드는 최대 10개까지 입력할 수 있습니다."),
+
+	// 상품 이미지 업로드 (API 명세서 §6, ADR-020). 허용 형식·최대 크기는 details(allowedTypes·maxBytes)와 메시지로 함께 안내한다.
+	UNSUPPORTED_IMAGE_TYPE(HttpStatus.BAD_REQUEST, "JPG·PNG·WebP 형식의 이미지만 올릴 수 있습니다."),
+	IMAGE_TOO_LARGE(HttpStatus.BAD_REQUEST, "이미지 파일이 최대 크기를 넘었습니다."),
+	// 공통 502 코드가 없어 fromStatus(502)도 이 코드를 돌려준다. 502를 직접 내는 Spring MVC 예외는 지금 없다.
+	UPLOAD_FAILED(HttpStatus.BAD_GATEWAY, "이미지를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;
 
