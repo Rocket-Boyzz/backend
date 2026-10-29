@@ -287,6 +287,49 @@ class VirtualOrderApiTests {
 			.isEqualTo(2);
 	}
 
+	/**
+	 * 본문의 {@code LISTED}는 진열 중 상품, {@code HIDDEN}은 내린 상품으로 바꾼다. 진열 중 상품이 함께 있어도 이벤트가 없어야 한다.
+	 */
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("rejectedOrders")
+	@DisplayName("ROC-117: 주문이 거부되면 구매 이벤트도 남기지 않는다")
+	void rejectedOrderRecordsNoPurchaseEvent(String description, String consumerStatus, String bodyTemplate,
+			int status, String code) throws Exception {
+		UUID consumerId = insertConsumer(consumerStatus);
+		int categoryId = insertCategory();
+		UUID listed = insertProduct(categoryId, "보리차", 1_200, "listed");
+		UUID hidden = insertProduct(categoryId, "옥수수차", 1_500, "hidden");
+		String body = bodyTemplate.replace("LISTED", listed.toString())
+			.replace("HIDDEN", hidden.toString())
+			.replace("UNKNOWN", UUID.randomUUID().toString());
+
+		assertError(order(consumerId, body).andReturn(), status, code);
+
+		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"consumerId\" = ?",
+				Integer.class, consumerId))
+			.isZero();
+	}
+
+	static Stream<Arguments> rejectedOrders() {
+		String listedItem = "{\"productId\":\"LISTED\",\"quantity\":1}";
+		return Stream.of(
+				arguments("내린 상품 포함", "active",
+						"{\"purchasePath\":\"cart\",\"items\":[" + listedItem
+								+ ",{\"productId\":\"HIDDEN\",\"quantity\":1}]}",
+						400, "PRODUCT_NOT_LISTED"),
+				arguments("없는 상품 포함", "active",
+						"{\"purchasePath\":\"cart\",\"items\":[" + listedItem
+								+ ",{\"productId\":\"UNKNOWN\",\"quantity\":1}]}",
+						400, "PRODUCT_NOT_LISTED"),
+				arguments("수량 100", "active",
+						"{\"purchasePath\":\"direct\",\"items\":[{\"productId\":\"LISTED\",\"quantity\":100}]}", 400,
+						"INVALID_QUANTITY"),
+				arguments("본문 형식 오류", "active", "{\"purchasePath\":\"gift\",\"items\":[" + listedItem + "]}", 400,
+						"INVALID_INPUT"),
+				arguments("탈퇴한 소비자", "withdrawn", "{\"purchasePath\":\"direct\",\"items\":[" + listedItem + "]}",
+						403, "ACCOUNT_WITHDRAWN"));
+	}
+
 	private static void assertPurchaseEvent(Map<String, Object> event, UUID consumerId, UUID productId, int categoryId,
 			int presentedPrice, int quantity, UUID orderId, Instant createdAt) {
 		assertThat(event).containsEntry("eventType", "virtual_purchase")
