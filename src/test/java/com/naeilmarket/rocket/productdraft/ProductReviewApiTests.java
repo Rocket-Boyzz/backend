@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,11 +26,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
@@ -42,8 +47,10 @@ import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
 import com.naeilmarket.rocket.productdraft.ProductReviewService.Approved;
 import com.naeilmarket.rocket.productdraft.ProductReviewService.Submitted;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -66,6 +73,8 @@ class ProductReviewApiTests {
 
 	private static final String ISO_UTC = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$";
 
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
 	@Autowired
 	private MockMvc mvc;
 
@@ -77,6 +86,9 @@ class ProductReviewApiTests {
 
 	@Autowired
 	private ProductReviewService service;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
 
 	// ===== 진열 요청 =====
 
@@ -303,6 +315,219 @@ class ProductReviewApiTests {
 		addRevision(draftId, f, 1, "그래놀라바", null);
 		submit(f.companyId(), draftId, key).andExpect(status().isCreated());
 		assertThat(reviewsOf(draftId)).isEqualTo(1);
+	}
+
+	// ===== 진열 요청: 필수 정보·문구 검사 (ROC-129) =====
+
+	@Test
+	@DisplayName("최신 수정본의 최신 문구 검사가 fail이면 400 CONTENT_CHECK_FAILED, details.hits에 그 검사의 hits를 주고 심사·멱등 기록이 남지 않는다")
+	void submitBlockedWhenLatestCheckFails() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		saveRevisionApi(f, draftId, "신라면 맛 그래놀라", "농심 스타일").andExpect(status().isCreated())
+			.andExpect(jsonPath("$.productCheck.result").value("fail"));
+		String key = "submit-" + UUID.randomUUID();
+
+		MvcResult result = submit(f.companyId(), draftId, key).andReturn();
+
+		assertError(result, 400, ErrorCode.CONTENT_CHECK_FAILED);
+		String body = body(result);
+		assertThat(JsonPath.<Integer>read(body, "$.error.details.length()")).isEqualTo(1);
+		assertThat(JsonPath.<List<String>>read(body, "$.error.details.hits[*].text")).containsExactly("신라면", "농심");
+		assertThat(JsonPath.<List<String>>read(body, "$.error.details.hits[*].field")).containsExactly("name",
+				"companyDescription");
+		assertThat(JsonPath.<List<Integer>>read(body, "$.error.details.hits[*].start")).containsExactly(0, 0);
+		assertThat(JsonPath.<List<Integer>>read(body, "$.error.details.hits[*].end")).containsExactly(3, 2);
+		assertThat(reviewsOf(draftId)).isZero();
+		assertThat(draftRow(draftId)).containsEntry("status", "draft");
+		assertThat(this.jdbc.queryForObject("select count(*) from \"idempotencyRecord\" where \"accountId\" = ?",
+				Integer.class, f.companyId())).isZero();
+	}
+
+	@Test
+	@DisplayName("고친 수정본을 저장하면 같은 키로 다시 요청해도 201이고 심사 대상은 고친 수정본이다(실패한 요청은 기록이 롤백돼 다시 실행된다)")
+	void submitWithSameKeyAfterFix() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		saveRevisionApi(f, draftId, "신라면 맛 그래놀라", "기업이 쓴 상품 설명").andExpect(status().isCreated());
+		String key = "submit-" + UUID.randomUUID();
+		assertError(submit(f.companyId(), draftId, key).andReturn(), 400, ErrorCode.CONTENT_CHECK_FAILED);
+
+		UUID fixedRevision = UUID.fromString(JsonPath.read(
+				body(saveRevisionApi(f, draftId, "매콤 그래놀라", "기업이 쓴 상품 설명").andExpect(status().isCreated())
+					.andExpect(jsonPath("$.productCheck.result").value("pass"))
+					.andReturn()),
+				"$.id"));
+
+		MvcResult result = submit(f.companyId(), draftId, key).andExpect(status().isCreated()).andReturn();
+		UUID reviewId = UUID.fromString(JsonPath.read(body(result), "$.productReviewId"));
+		assertThat(this.jdbc.queryForObject("select \"productRevisionId\" from \"productReview\" where id = ?",
+				UUID.class, reviewId)).isEqualTo(fixedRevision);
+		assertThat(reviewsOf(draftId)).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("고친 수정본을 저장한 뒤 새 키로 요청해도 201이다")
+	void submitWithNewKeyAfterFix() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		saveRevisionApi(f, draftId, "그래놀라", "CJ 제일 스타일").andExpect(status().isCreated());
+		assertError(submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn(), 400,
+				ErrorCode.CONTENT_CHECK_FAILED);
+
+		saveRevisionApi(f, draftId, "그래놀라", "CJK 폰트처럼 바삭한 식감").andExpect(status().isCreated())
+			.andExpect(jsonPath("$.productCheck.result").value("pass"));
+
+		submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andExpect(status().isCreated());
+		assertThat(reviewsOf(draftId)).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("이전 수정본의 검사가 fail이어도 최신 수정본의 최신 검사가 pass면 201이다")
+	void onlyLatestRevisionCounts() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		saveRevisionApi(f, draftId, "농심 그래놀라", "기업이 쓴 상품 설명").andExpect(status().isCreated());
+		saveRevisionApi(f, draftId, "그래놀라", "기업이 쓴 상품 설명").andExpect(status().isCreated());
+
+		submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andExpect(status().isCreated());
+		assertThat(reviewsOf(draftId)).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("같은 수정본에 검사가 여러 번 있으면 가장 최근 검사로 판단한다")
+	void latestCheckOfRevisionCounts() throws Exception {
+		Fixture f = fixture();
+		Draft passedLater = draftWithRevision(f, "그래놀라바", null);
+		insertCheck(passedLater.revisionId(), "fail", Instant.parse("2026-10-20T00:00:00Z"));
+		insertCheck(passedLater.revisionId(), "pass", Instant.parse("2026-10-20T00:01:00Z"));
+		Draft failedLater = draftWithRevision(f, "그래놀라바", null);
+		insertCheck(failedLater.revisionId(), "pass", Instant.parse("2026-10-20T00:00:00Z"));
+		insertCheck(failedLater.revisionId(), "fail", Instant.parse("2026-10-20T00:01:00Z"));
+
+		submit(f.companyId(), passedLater.id(), "submit-" + UUID.randomUUID()).andExpect(status().isCreated());
+		assertError(submit(f.companyId(), failedLater.id(), "submit-" + UUID.randomUUID()).andReturn(), 400,
+				ErrorCode.CONTENT_CHECK_FAILED);
+	}
+
+	@Test
+	@DisplayName("검사 행이 없는 수정본(ROC-129 이전 저장)은 진열 요청 때 검사한다: 금지어가 있으면 400이어도 fail 검사 행이 남는다")
+	void uncheckedRevisionIsCheckedOnSubmit() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		UUID revisionId = insertRevisionRow(draftId, 1, "신 라 면 그래놀라", "120g", "기업이 쓴 상품 설명", f.imageId());
+		assertThat(checksOf(revisionId)).isZero();
+
+		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
+
+		assertError(result, 400, ErrorCode.CONTENT_CHECK_FAILED);
+		assertThat(JsonPath.<List<String>>read(body(result), "$.error.details.hits[*].text"))
+			.containsExactly("신 라 면");
+		assertThat(this.jdbc.queryForMap(
+				"select result, hits::text as hits from \"productCheck\" where \"productRevisionId\" = ?", revisionId))
+			.containsEntry("result", "fail");
+		assertThat(reviewsOf(draftId)).isZero();
+
+		// 다시 요청해도 검사 행을 새로 만들지 않고 남은 검사로 판단한다.
+		assertError(submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn(), 400,
+				ErrorCode.CONTENT_CHECK_FAILED);
+		assertThat(checksOf(revisionId)).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("검사 행이 없는 수정본에 금지어가 없으면 진열 요청 때 pass 검사 행을 남기고 201이다")
+	void uncheckedCleanRevisionPassesOnSubmit() throws Exception {
+		Fixture f = fixture();
+		Draft draft = draftWithRevision(f, "그래놀라바", null);
+		assertThat(checksOf(draft.revisionId())).isZero();
+
+		submit(f.companyId(), draft.id(), "submit-" + UUID.randomUUID()).andExpect(status().isCreated());
+
+		assertThat(this.jdbc.queryForObject("select result from \"productCheck\" where \"productRevisionId\" = ?",
+				String.class, draft.revisionId())).isEqualTo("pass");
+	}
+
+	@Test
+	@DisplayName("방어 코드: 첫 단계 뒤 검사 없는 수정본이 최신이 되면 진열 요청 트랜잭션에서 검사한다(fail이면 400이고 검사 행도 함께 롤백, pass면 행이 남고 심사가 생긴다)")
+	void submitStepChecksRevisionWithoutCheck() {
+		Fixture f = fixture();
+		AuthenticatedAccount account = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
+		ProductReviewService target = AopTestUtils.getTargetObject(this.service);
+		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
+		// 첫 단계(검사 행 남기기)를 건너뛰고 본 단계만 실행해, 두 단계 사이에 API 밖 경로로 최신 수정본이 바뀐 경우를 흉내 낸다.
+		UUID bannedDraft = insertDraft(f.companyId(), "draft");
+		UUID bannedRevision = insertRevisionRow(bannedDraft, 1, "농심 그래놀라", "120g", "기업이 쓴 상품 설명", f.imageId());
+
+		assertThatThrownBy(() -> transaction
+			.execute((status) -> target.doSubmit(account, bannedDraft, () -> "submit-" + UUID.randomUUID())))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONTENT_CHECK_FAILED));
+		assertThat(checksOf(bannedRevision)).isZero();
+		assertThat(reviewsOf(bannedDraft)).isZero();
+
+		Draft clean = draftWithRevision(f, "그래놀라바", null);
+		Submitted submitted = transaction
+			.execute((status) -> target.doSubmit(account, clean.id(), () -> "submit-" + UUID.randomUUID()));
+		assertThat(submitted).isNotNull();
+		assertThat(this.jdbc.queryForObject("select result from \"productCheck\" where \"productRevisionId\" = ?",
+				String.class, clean.revisionId())).isEqualTo("pass");
+		assertThat(reviewsOf(clean.id())).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("다른 기업의 진열 요청은 403이고, 검사 행이 없는 수정본이어도 검사 행을 만들지 않는다")
+	void otherCompanySubmitDoesNotCheck() throws Exception {
+		Fixture owner = fixture();
+		Fixture other = fixture();
+		Draft draft = draftWithRevision(owner, "그래놀라바", null);
+
+		assertError(submit(other.companyId(), draft.id(), "submit-" + UUID.randomUUID()).andReturn(), 403,
+				ErrorCode.FORBIDDEN_COMPANY);
+
+		assertThat(checksOf(draft.revisionId())).isZero();
+	}
+
+	@Test
+	@DisplayName("최신 수정본의 필수 텍스트가 비었으면 400 REQUIRED_FIELD_MISSING(빠진 항목 모두)이고 문구 검사보다 먼저다")
+	void requiredTextMissingOnSubmit() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		// 금지어가 있는 설명도 넣지만 필수값 확인이 먼저다.
+		insertRevisionRow(draftId, 1, "   ", "", "농심 스타일", f.imageId());
+
+		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
+
+		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+		assertThat(fieldNames(result)).containsExactly("name", "unitLabel");
+		assertThat(reviewsOf(draftId)).isZero();
+	}
+
+	@Test
+	@DisplayName("최신 수정본의 대표 이미지가 다른 기업 이미지면 400 REQUIRED_FIELD_MISSING(mainProductImageId)이다")
+	void otherCompanyImageOnSubmit() throws Exception {
+		Fixture f = fixture();
+		Fixture other = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		insertRevisionRow(draftId, 1, "그래놀라바", "120g", "기업이 쓴 상품 설명", other.imageId());
+
+		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
+
+		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+		assertThat(fieldNames(result)).containsExactly("mainProductImageId");
+		assertThat(body(result)).doesNotContain(other.imageId().toString());
+		assertThat(reviewsOf(draftId)).isZero();
+	}
+
+	@Test
+	@DisplayName("상태 조건(409)이 문구 검사보다 먼저다: 심사 대기 중이면 검사가 fail이어도 409 REVIEW_ALREADY_PENDING")
+	void statusConflictBeforeContentCheck() throws Exception {
+		Fixture f = fixture();
+		Draft draft = draftWithRevision(f, "그래놀라바", null);
+		insertCheck(draft.revisionId(), "fail", Instant.parse("2026-10-20T00:00:00Z"));
+		this.jdbc.update("update \"productDraft\" set status = 'pending' where id = ?", draft.id());
+
+		assertError(submit(f.companyId(), draft.id(), "submit-" + UUID.randomUUID()).andReturn(), 409,
+				ErrorCode.REVIEW_ALREADY_PENDING);
 	}
 
 	@Test
@@ -753,11 +978,13 @@ class ProductReviewApiTests {
 	}
 
 	@Test
-	@DisplayName("문구 검사가 없고 다른 심사도 없으면 latestProductCheck는 null, history는 빈 목록이다")
+	@DisplayName("심사 대상 수정본에 문구 검사가 없으면 latestProductCheck는 null, 다른 심사가 없으면 history는 빈 목록이다")
 	void detailWithoutCheckAndHistory() throws Exception {
 		Fixture f = fixture();
 		Draft draft = draftWithRevision(f, "그래놀라바", null);
 		UUID reviewId = submittedReviewId(f, draft);
+		// 진열 요청이 남긴 검사 행을 지워 검사가 없는 수정본을 흉내 낸다.
+		this.jdbc.update("delete from \"productCheck\" where \"productRevisionId\" = ?", draft.revisionId());
 
 		detail(reviewId).andExpect(status().isOk())
 			.andExpect(jsonPath("$.latestProductCheck").isEmpty())
@@ -820,6 +1047,45 @@ class ProductReviewApiTests {
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
 		return revisionId;
+	}
+
+	/**
+	 * 검증을 거치지 않은 수정본 행을 넣고 최신 수정본으로 둔다(ROC-129 이전에 저장됐거나 저장 뒤 바뀐 데이터). 검사 행은 만들지 않는다.
+	 */
+	private UUID insertRevisionRow(UUID draftId, int revisionNo, String name, String unitLabel,
+			String companyDescription, UUID imageId) {
+		int top = insertCategory(1, null);
+		int leaf = insertCategory(3, insertCategory(2, top));
+		UUID revisionId = this.jdbc.queryForObject("""
+				insert into "productRevision"
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "companyDescription",
+				   keywords, "mainProductImageId")
+				values (?, ?, ?, ?, 3000, ?, ?, array['그래놀라'], ?) returning id
+				""", UUID.class, draftId, revisionNo, name, leaf, unitLabel, companyDescription, imageId);
+		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
+				draftId);
+		return revisionId;
+	}
+
+	/** 수정본 저장 API(문구 검사 포함)로 저장한다. */
+	private ResultActions saveRevisionApi(Fixture f, UUID draftId, String name, String companyDescription)
+			throws Exception {
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("name", name);
+		body.put("categoryId", f.leafCategoryId());
+		body.put("price", 3000);
+		body.put("unitLabel", "120g");
+		body.put("companyDescription", companyDescription);
+		body.put("keywords", List.of("그래놀라"));
+		body.put("mainProductImageId", f.imageId().toString());
+		return this.mvc.perform(as(post(DRAFTS + "/" + draftId + "/revisions"), f.companyId(), AccountRole.COMPANY)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(JSON.writeValueAsString(body)));
+	}
+
+	private int checksOf(UUID revisionId) {
+		return this.jdbc.queryForObject("select count(*) from \"productCheck\" where \"productRevisionId\" = ?",
+				Integer.class, revisionId);
 	}
 
 	private Draft draftWithRevision(Fixture f, String name, String description) {

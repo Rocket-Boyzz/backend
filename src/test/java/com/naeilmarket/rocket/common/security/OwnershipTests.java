@@ -72,6 +72,17 @@ class OwnershipTests {
 	}
 
 	@Test
+	@DisplayName("isOwnedBy는 requireOwnedBy가 통과시키는 경우에만 true다")
+	void isOwnedByMatchesRequireOwnedBy() {
+		assertThat(Ownership.isOwnedBy(company(COMPANY_A), COMPANY_A)).isTrue();
+		assertThat(Ownership.isOwnedBy(company(COMPANY_A), COMPANY_B)).isFalse();
+		assertThat(Ownership.isOwnedBy(company(COMPANY_A), null)).isFalse();
+		assertThat(Ownership.isOwnedBy(new AuthenticatedAccount(COMPANY_A, AccountRole.OPERATOR), COMPANY_A)).isFalse();
+		assertThat(Ownership.isOwnedBy(new AuthenticatedAccount(COMPANY_A, AccountRole.CONSUMER), COMPANY_A)).isFalse();
+		assertThat(Ownership.isOwnedBy(null, COMPANY_A)).isFalse();
+	}
+
+	@Test
 	@DisplayName("소비자 계정이면 소비자 ID를 돌려주고, 다른 역할은 403 FORBIDDEN이다")
 	void requireConsumer() {
 		assertThat(Ownership.requireConsumer(consumer(CONSUMER_A))).isEqualTo(CONSUMER_A);
