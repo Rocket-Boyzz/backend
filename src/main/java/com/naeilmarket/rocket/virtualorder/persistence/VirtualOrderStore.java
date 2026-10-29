@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.virtualorder;
+package com.naeilmarket.rocket.virtualorder.persistence;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -12,11 +12,13 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
 
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
+
 /**
  * 가상 주문을 SQL로 읽고 쓴다. 상품은 엔티티 없이 주문에 필요한 컬럼(id·name·price)만 읽는다.
  */
 @Repository
-class VirtualOrderStore {
+public class VirtualOrderStore {
 
 	private final NamedParameterJdbcTemplate jdbc;
 
@@ -27,7 +29,7 @@ class VirtualOrderStore {
 	/**
 	 * 진열 중(status = 'listed')인 상품만 읽는다. 없거나 내린 상품은 결과에서 빠진다.
 	 */
-	List<ListedProduct> findListedProducts(Collection<UUID> productIds) {
+	public List<ListedProduct> findListedProducts(Collection<UUID> productIds) {
 		String sql = """
 				select id, name, price
 				from product
@@ -40,7 +42,7 @@ class VirtualOrderStore {
 	/**
 	 * 주문 한 행을 넣고 만든 주문 ID를 돌려준다.
 	 */
-	UUID insertOrder(String orderNo, UUID consumerId, String purchasePath, int totalAmount, String payLabel,
+	public UUID insertOrder(String orderNo, UUID consumerId, String purchasePath, int totalAmount, String payLabel,
 			Instant createdAt) {
 		String sql = """
 				insert into "virtualOrder" ("orderNo", "consumerId", "purchasePath", "totalAmount", "payLabel",
@@ -59,7 +61,7 @@ class VirtualOrderStore {
 	/**
 	 * 주문 항목을 넣는다. 상품명·가격은 주문 당시 값을 그대로 복사한다.
 	 */
-	void insertItems(UUID orderId, List<VirtualOrderResponse.Item> items) {
+	public void insertItems(UUID orderId, List<VirtualOrderResponse.Item> items) {
 		String sql = """
 				insert into "virtualOrderItem" ("virtualOrderId", "productId", quantity, "presentedPrice", "productName")
 				values (:orderId, :productId, :quantity, :presentedPrice, :productName)""";
@@ -73,7 +75,7 @@ class VirtualOrderStore {
 		this.jdbc.batchUpdate(sql, batch);
 	}
 
-	record ListedProduct(UUID id, String name, int price) {
+	public record ListedProduct(UUID id, String name, int price) {
 	}
 
 }

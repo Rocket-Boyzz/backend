@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.virtualorder;
+package com.naeilmarket.rocket.virtualorder.service;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -12,6 +12,7 @@ import tools.jackson.databind.JsonNode;
 
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderRequest;
 
 /**
  * 가상 주문 요청 본문을 검증하고 주문할 상품·수량 목록으로 바꾼다. DB를 보지 않는다.

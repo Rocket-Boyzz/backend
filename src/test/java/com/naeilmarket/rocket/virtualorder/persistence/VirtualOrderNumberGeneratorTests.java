@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.virtualorder;
+package com.naeilmarket.rocket.virtualorder.persistence;
 
 import java.time.Instant;
 import java.util.UUID;

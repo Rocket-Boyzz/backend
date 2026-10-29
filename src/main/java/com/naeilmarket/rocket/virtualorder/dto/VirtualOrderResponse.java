@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.virtualorder;
+package com.naeilmarket.rocket.virtualorder.dto;
 
 import java.time.Instant;
 import java.util.List;

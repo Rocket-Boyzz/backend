@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.virtualorder;
+package com.naeilmarket.rocket.virtualorder.controller;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -9,6 +9,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderRequest;
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
+import com.naeilmarket.rocket.virtualorder.service.VirtualOrderService;
 
 /**
  * 가상 주문 API(API 명세서 §8). 실결제 없이 주문을 저장한다(BR-001). 소비자만 부를 수 있다.

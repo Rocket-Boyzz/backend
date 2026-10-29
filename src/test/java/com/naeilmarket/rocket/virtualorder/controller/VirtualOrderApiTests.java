@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.virtualorder;
+package com.naeilmarket.rocket.virtualorder.controller;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
@@ -49,6 +49,8 @@ import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderRequest;
+import com.naeilmarket.rocket.virtualorder.service.VirtualOrderService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;

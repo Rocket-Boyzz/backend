@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.virtualorder;
+package com.naeilmarket.rocket.virtualorder.service;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -18,8 +18,12 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.consumer.entity.Consumer;
 import com.naeilmarket.rocket.consumer.persistence.ConsumerRepository;
-import com.naeilmarket.rocket.virtualorder.VirtualOrderRequestValidator.OrderLine;
-import com.naeilmarket.rocket.virtualorder.VirtualOrderStore.ListedProduct;
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderRequest;
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
+import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderNumberGenerator;
+import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore;
+import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.ListedProduct;
+import com.naeilmarket.rocket.virtualorder.service.VirtualOrderRequestValidator.OrderLine;
 
 /**
  * 가상 주문 저장(API 명세서 §8). 실제 결제나 외부 호출은 하지 않는다(BR-001).

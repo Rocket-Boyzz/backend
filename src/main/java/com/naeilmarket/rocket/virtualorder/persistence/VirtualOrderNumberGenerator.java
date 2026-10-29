@@ -1,4 +1,4 @@
-package com.naeilmarket.rocket.virtualorder;
+package com.naeilmarket.rocket.virtualorder.persistence;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 순번은 저장된 주문에서 계산하므로 롤백된 주문의 번호는 다음 주문이 다시 쓴다.
  */
 @Component
-class VirtualOrderNumberGenerator {
+public class VirtualOrderNumberGenerator {
 
 	static final ZoneId ORDER_DATE_ZONE = ZoneId.of("Asia/Seoul");
 
@@ -41,7 +41,7 @@ class VirtualOrderNumberGenerator {
 	 * 주문 시각의 한국 날짜로 다음 주문번호를 만든다. 주문을 넣는 트랜잭션 안에서 불러야 한다.
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
-	String next(Instant orderedAt) {
+	public String next(Instant orderedAt) {
 		String date = LocalDate.ofInstant(orderedAt, ORDER_DATE_ZONE).format(DATE_FORMAT);
 		String prefix = date + "-";
 		// 같은 날 번호를 받는 트랜잭션을 줄 세운다. 잠금은 트랜잭션이 끝날 때 풀리므로, 뒤 트랜잭션은 앞 주문이
