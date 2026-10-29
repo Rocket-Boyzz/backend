@@ -62,13 +62,34 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/product-drafts` | 등록 건 생성(기업, `{ entryPath: analysis\|direct }`). 201 `{ id, entryPath, status, latestProductRevisionId, productId, createdAt }` |
 | `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/product-drafts/{productDraftId}` | 자사 등록 건 상세(기업). 200 `{ id, entryPath, status, productId, latestRevision, latestProductCheck, reviews, updatedAt }` |
-| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck, createdAt }`. `productCheck`는 문구 검사(ROC-129) 전까지 null |
-| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/submit` | 진열 요청(기업, 헤더 `Idempotency-Key` 필수). 201 `{ productReviewId, productDraftId, status: "pending", message }`. 문구 검사 pass 조건은 ROC-129에서 붙임 |
+| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck: { result, hits, checkedAt }, createdAt }`. 저장 때마다 문구 검사(아래 「문구 검사」). 금지어가 있어도 저장은 201(`result: "fail"`) |
+| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/submit` | 진열 요청(기업, 헤더 `Idempotency-Key` 필수). 201 `{ productReviewId, productDraftId, status: "pending", message }`. 필수 정보·대표 이미지가 없으면 400 `REQUIRED_FIELD_MISSING`, 최신 수정본의 최신 문구 검사가 pass가 아니면 400 `CONTENT_CHECK_FAILED`(`details.hits`) |
 | `GET http://localhost:8080/api/v1/operator/product-reviews?status=&companyId=&cursor=&size=` | 운영자 심사 목록(운영자). 200 `{ items: [{ id, company: { id, name }, productName, status, submittedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}` | 운영자 심사 상세(운영자). 200 `{ id, status, submittedAt, reviewedAt, reason, company, productDraftId, revision, mainProductImage, latestProductCheck, history }` |
 | `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/approve` | 승인(운영자). 진열 상품을 만든다. 200 `{ productReviewId, status, productDraftStatus, productId, listedAt }`. 반려는 ROC-130 |
 
-상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에 있습니다.
+상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에 있습니다.
+
+## 문구 검사 (금지어, ROC-129)
+
+결정 기록: `docs/adr/2026-10-29-content-check.md`. 근거는 ADR-017·D-09, AIR-004, AC-06, BR-003.
+
+수정본을 저장할 때마다 실제 브랜드명·상표를 금지어 목록으로 찾아 `productCheck` 행(`result` pass|fail, `hits`, `checkedAt`)을 같은 트랜잭션에 남기고 저장 응답 `productCheck`에 싣습니다. 금지어가 있어도 저장은 201이고, 진열 요청이 최신 수정본의 최신 검사가 pass가 아니면 400 `CONTENT_CHECK_FAILED`로 막습니다.
+
+- 금지어 목록: `src/main/resources/content-check/banned-terms.txt`. 한 줄에 하나, `#`으로 시작하는 줄은 주석, 빈 줄 무시, UTF-8. **예시 목록이라 S-10 확정 전 팀 검토가 필요합니다.**
+- 위치 설정: `rocket.content-check.banned-terms-location`(Spring 리소스 경로, 기본 `classpath:content-check/banned-terms.txt`). 배포 환경에서 jar 밖 파일을 쓰려면 `file:/경로`. 목록은 기동 때 한 번 읽으므로 바꾸면 다시 기동합니다.
+- 파일이 없으면 기동하지 않습니다. 금지어가 하나도 없으면 모든 검사가 pass이고 기동 때 WARN 로그를 남깁니다.
+- 테스트(`@SpringBootTest`)는 `src/test/resources/config/application.properties`로 테스트 전용 목록(`content-check/test-banned-terms.txt`: 신라면·농심·CJ)을 씁니다. 예시 목록이 바뀌어도 테스트가 깨지지 않게 하기 위해서입니다.
+
+| 항목 | 규칙 |
+|---|---|
+| 검사 필드(정렬 순서) | `name` → `companyDescription` → `description`(있으면) → `keywords[0]`, `keywords[1]`, … → `unitLabel` |
+| 매칭 | 대소문자 무시, 문자열 안의 공백 문자(공백·탭·줄바꿈 등) 무시 부분 일치. "신 라 면"도 "신라면"에 걸림 |
+| 짧은 영문 금지어 | 영문·숫자만으로 된 3자 이하(예: `CJ`)는 원문에서 바로 앞뒤가 영문·숫자가 아닐 때만. "CJ 제일"·"CJ제일"은 걸리고 "CJK"·"ABCJ"는 안 걸림 |
+| hit | `{ text, field, start, end }`. 위치는 원문 문자열 기준 UTF-16 인덱스(end 제외), `text`는 원문에서 잘라 낸 부분(사이 공백 포함). 같은 위치 중복은 하나만, 필드 순서 다음 start·end 순 |
+| 결과 | hit가 없으면 `pass`, 하나라도 있으면 `fail` |
+
+진열 요청 확인 순서: 404 → 403 → 헤더 400 → 같은 키 재생 → 상태 409 → `NO_REVISION` → `REQUIRED_FIELD_MISSING`(필수 텍스트 비었음·이미지 행 없음·다른 기업 이미지, 빠진 항목 모두 `details.fields`) → `CONTENT_CHECK_FAILED`(`details.hits` = 그 검사의 hits). 검사 행이 없는 최신 수정본(ROC-129 이전 저장)은 진열 요청 때 먼저 검사해 행을 따로 커밋하고 그 결과로 판단합니다. 실패한 진열 요청은 멱등 기록이 롤백되므로, 고친 수정본을 저장한 뒤 같은 키로 다시 보내면 다시 실행됩니다.
 
 테스트:
 
@@ -232,6 +253,9 @@ src/main/resources/db/migration/
 ├── V1__init_schema.sql                      초기 스키마(표 15개)
 └── V2__idempotency_record.sql               멱등 요청 기록 "idempotencyRecord"(진열 요청·가상 주문 공용)
 
+src/main/resources/content-check/
+└── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)
+
 src/main/java/com/naeilmarket/rocket/
 ├── RocketApplication.java
 ├── controller/HelloController.java        샘플 API (기능 API를 만들면 삭제)
@@ -242,8 +266,9 @@ src/main/java/com/naeilmarket/rocket/
 ├── category/                                카테고리 엔티티(읽기 전용)
 ├── productimage/                            상품 이미지 엔티티(읽기 전용, 업로드는 ROC-121)
 ├── product/                                 진열 상품 엔티티(Product, 승인 때 생성). 공개 상품 API는 ROC-111
+├── contentcheck/                            금지어 목록 읽기(ContentCheckConfig, rocket.content-check.*)·매칭(BannedTermMatcher)
 ├── productdraft/                            상품 등록 건 API(ProductDraftController)·서비스, 등록 건·수정본 엔티티,
-│                                            문구 검사 엔티티(읽기), 목록 커서(ProductDraftCursor, 임시),
+│                                            수정본 문구 검사(ProductCheckService)·검사 엔티티(ProductCheck), 목록 커서(ProductDraftCursor, 임시),
 │                                            진열 요청·운영자 심사 목록·상세·승인(ProductReviewService,
 │                                            OperatorProductReviewController), 심사 엔티티(ProductReview)
 └── common/
