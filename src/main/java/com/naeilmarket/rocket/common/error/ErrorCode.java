@@ -41,6 +41,34 @@ public enum ErrorCode {
 	ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다."),
 	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다."),
 
+	// 역할·소유 확인 (API 명세서 §3·§13, 각 API 오류 표). 메시지·details에 다른 기업·소비자의 데이터를 넣지 않는다.
+	FORBIDDEN_COMPANY(HttpStatus.FORBIDDEN, "다른 기업의 데이터에는 접근할 수 없습니다."),
+	CONSUMER_ONLY(HttpStatus.FORBIDDEN, "소비자 계정만 이용할 수 있습니다."),
+	FORBIDDEN_ORDER(HttpStatus.FORBIDDEN, "다른 소비자의 주문에는 접근할 수 없습니다."),
+
+	// 상품 등록 건·수정본 (API 명세서 §6). 다른 기업의 등록 건은 FORBIDDEN_COMPANY.
+	INVALID_ENTRY_PATH(HttpStatus.BAD_REQUEST, "등록 경로 값이 올바르지 않습니다."),
+	DRAFT_NOT_FOUND(HttpStatus.NOT_FOUND, "등록 건을 찾을 수 없습니다."),
+	REQUIRED_FIELD_MISSING(HttpStatus.BAD_REQUEST, "필수 항목을 모두 입력해 주세요."),
+	INVALID_TEST_PRICE(HttpStatus.BAD_REQUEST, "테스트 가격은 100원 이상이어야 합니다."),
+	TOO_MANY_KEYWORDS(HttpStatus.BAD_REQUEST, "키워드는 최대 10개까지 입력할 수 있습니다."),
+	// 승인돼 진열된 등록 건은 수정본 저장·진열 재요청을 받지 않는다(BR-018, ADR-006). 상품을 내려도(hidden) 같다.
+	PRODUCT_LISTED(HttpStatus.CONFLICT, "승인된 상품은 내용을 바꾸거나 다시 진열 요청할 수 없습니다."),
+
+	// 진열 요청·심사 (API 명세서 §6·§7). 심사가 없으면 공통 NOT_FOUND, 명세 오류 표에 없는 상태 충돌은 공통 CONFLICT.
+	NO_REVISION(HttpStatus.BAD_REQUEST, "저장된 수정본이 없습니다. 상품 정보를 먼저 저장해 주세요."),
+	REVIEW_ALREADY_PENDING(HttpStatus.CONFLICT, "이미 심사 대기 중인 진열 요청이 있습니다."),
+	REVIEW_ALREADY_DECIDED(HttpStatus.CONFLICT, "이미 심사가 끝난 진열 요청입니다."),
+
+	// 문구 검사 (API 명세서 §6 진열 요청, AIR-004·AC-06). 감지된 표현은 details.hits로 함께 보낸다.
+	CONTENT_CHECK_FAILED(HttpStatus.BAD_REQUEST, "최신 수정본에 금지어가 남아 있습니다. 감지된 표현을 고쳐 다시 저장해 주세요."),
+
+	// 상품 이미지 업로드 (API 명세서 §6, ADR-020). 허용 형식·최대 크기는 details(allowedTypes·maxBytes)와 메시지로 함께 안내한다.
+	UNSUPPORTED_IMAGE_TYPE(HttpStatus.BAD_REQUEST, "JPG·PNG·WebP 형식의 이미지만 올릴 수 있습니다."),
+	IMAGE_TOO_LARGE(HttpStatus.BAD_REQUEST, "이미지 파일이 최대 크기를 넘었습니다."),
+	// 공통 502 코드가 없어 fromStatus(502)도 이 코드를 돌려준다. 502를 직접 내는 Spring MVC 예외는 지금 없다.
+	UPLOAD_FAILED(HttpStatus.BAD_GATEWAY, "이미지를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+
 	// 장보기 상품 (API 명세서 §8). 없는 상품과 진열되지 않은(hidden) 상품을 구분하지 않는다.
 	PRODUCT_NOT_FOUND(HttpStatus.NOT_FOUND, "상품을 찾을 수 없습니다.");
 

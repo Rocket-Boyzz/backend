@@ -48,7 +48,8 @@ import com.naeilmarket.rocket.common.web.RequestIdFilter;
  * <li>CSRF 보호는 끈다. 인증 정보가 쿠키가 아니라 헤더라 다른 사이트가 대신 실어 보낼 수 없다.
  * 쿠키를 쓰는 {@code /auth/refresh}는 refreshToken 쿠키의 SameSite=Lax로 다른 사이트의 POST에 쿠키가 실리지 않게 하고,
  * 응답(accessToken)은 CORS 없이 다른 사이트가 읽을 수 없다.</li>
- * <li>공개 경로 밖은 인증만 확인한다. 역할별 접근 제어는 ROC-110에서 붙인다.</li>
+ * <li>공개 경로 밖은 {@link RoleAccessRules}의 경로별 역할 규칙을 적용하고, 규칙에 없는 경로는 인증만 확인한다.
+ * 다른 기업·소비자의 자원인지는 서비스에서 {@link Ownership}으로 확인한다(ADR 2026-10-29-role-access-rules).</li>
  * <li>401·403이 필터에서 나도 {@link com.naeilmarket.rocket.common.error.GlobalExceptionHandler}를 거쳐
  * 공통 오류 형식으로 응답한다. requestId는 Security보다 먼저 도는 RequestIdFilter가 만든다.</li>
  * </ul>
@@ -61,8 +62,11 @@ public class SecurityConfig {
 
 	/**
 	 * 인증 없이 부를 수 있는 경로. 이 경로에서는 Authorization 헤더를 읽지 않는다.
+	 * 소셜 로그인(#1)·사업자등록번호 확인(#4)은 아직 구현 전이지만 명세의 호출자(비회원)대로 미리 열어 둔다.
 	 */
 	static final RequestMatcher PUBLIC_PATHS = new OrRequestMatcher(List.of(
+			PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/consumers/oauth/{provider}"),
+			PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/companies/bizno-check"),
 			PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/companies"),
 			PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/companies/login"),
 			PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/operators/login"),
@@ -97,12 +101,14 @@ public class SecurityConfig {
 	}
 
 	/**
-	 * 인증은 됐지만 권한이 없을 때. 역할별 규칙은 ROC-110에서 붙인다.
+	 * 인증은 됐지만 역할이 맞지 않을 때. 가상 주문·행동 이벤트는 {@code CONSUMER_ONLY}, 나머지는 {@code FORBIDDEN}이다
+	 * ({@link RoleAccessRules#deniedCode}).
 	 */
 	@Bean
 	AccessDeniedHandler accessDeniedHandler(
 			@Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) {
-		return (request, response, ex) -> respond(exceptionResolver, request, response, ErrorCode.FORBIDDEN);
+		return (request, response, ex) -> respond(exceptionResolver, request, response,
+				RoleAccessRules.deniedCode(request));
 	}
 
 	@Bean
@@ -114,14 +120,16 @@ public class SecurityConfig {
 			.httpBasic(AbstractHttpConfigurer::disable)
 			.logout(AbstractHttpConfigurer::disable)
 			.requestCache(AbstractHttpConfigurer::disable)
-			.authorizeHttpRequests((authorize) -> authorize
+			.authorizeHttpRequests((authorize) -> {
 				// 오류 페이지 전달(ERROR dispatch)은 원래 요청에서 이미 인증을 확인했다. 막으면 원래 오류 대신 401이 나간다.
-				.dispatcherTypeMatchers(DispatcherType.ERROR)
-				.permitAll()
-				.requestMatchers(PUBLIC_PATHS)
-				.permitAll()
-				.anyRequest()
-				.authenticated())
+				authorize.dispatcherTypeMatchers(DispatcherType.ERROR)
+					.permitAll()
+					.requestMatchers(PUBLIC_PATHS)
+					.permitAll();
+				RoleAccessRules.apply(authorize);
+				// 표에 없는 경로는 인증만 본다. 새 API 경로는 RoleAccessRules에 추가한다.
+				authorize.anyRequest().authenticated();
+			})
 			.oauth2ResourceServer((resourceServer) -> resourceServer.bearerTokenResolver(bearerTokenResolver())
 				.authenticationEntryPoint(entryPoint)
 				.accessDeniedHandler(accessDeniedHandler)
@@ -142,7 +150,8 @@ public class SecurityConfig {
 
 	/**
 	 * 검증을 마친 accessToken을 {@link AuthenticatedAccount} 주체로 바꾼다.
-	 * 권한에는 {@code ROLE_CONSUMER}·{@code ROLE_COMPANY}·{@code ROLE_OPERATOR}를 하나 넣어 둔다(역할 검사는 ROC-110).
+	 * 권한에는 {@code ROLE_CONSUMER}·{@code ROLE_COMPANY}·{@code ROLE_OPERATOR}를 하나 넣는다. {@link RoleAccessRules}가 이 값으로
+	 * 역할을 거른다.
 	 */
 	private static Converter<Jwt, AbstractAuthenticationToken> authenticationConverter() {
 		return (jwt) -> {
