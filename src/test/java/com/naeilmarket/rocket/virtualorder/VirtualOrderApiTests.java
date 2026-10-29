@@ -6,9 +6,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -127,6 +135,40 @@ class VirtualOrderApiTests {
 		assertThat(orderNo).matches("\\d{8}-\\d{6}")
 			.startsWith(kstDate(createdAt) + "-")
 			.doesNotEndWith("-000000");
+	}
+
+	@Test
+	@DisplayName("동시에 들어온 주문도 모두 저장되고 orderNo가 겹치지 않는다")
+	void concurrentOrdersGetDistinctOrderNo() throws Exception {
+		int orderCount = 8;
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		List<UUID> consumerIds = new ArrayList<>();
+		for (int i = 0; i < orderCount; i++) {
+			consumerIds.add(insertConsumer("active"));
+		}
+		CountDownLatch start = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(orderCount);
+		try {
+			List<Future<MvcResult>> futures = new ArrayList<>();
+			for (UUID consumerId : consumerIds) {
+				futures.add(executor.submit(() -> {
+					start.await();
+					return order(consumerId, directOrder(productId, 1)).andReturn();
+				}));
+			}
+			start.countDown();
+
+			Set<String> orderNos = new HashSet<>();
+			for (Future<MvcResult> future : futures) {
+				MvcResult result = future.get(30, TimeUnit.SECONDS);
+				assertThat(result.getResponse().getStatus()).as(body(result)).isEqualTo(201);
+				orderNos.add(JsonPath.read(body(result), "$.orderNo"));
+			}
+			assertThat(orderNos).hasSize(orderCount);
+		}
+		finally {
+			executor.shutdownNow();
+		}
 	}
 
 	@Test
