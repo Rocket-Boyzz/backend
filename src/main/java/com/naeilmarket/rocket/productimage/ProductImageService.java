@@ -1,6 +1,7 @@
 package com.naeilmarket.rocket.productimage;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
@@ -25,11 +26,12 @@ import com.naeilmarket.rocket.productimage.storage.ImageStorageException;
  * 대표 이미지 업로드(API 명세서 §6 {@code POST /product-images}, ADR-020, ADR 2026-10-29-product-image-upload).
  *
  * <p>
- * 순서: 파일 확인(없음·빈 파일·여러 개 → 400 INVALID_INPUT) → 크기(400 IMAGE_TOO_LARGE) → 내용으로 형식 판정(400
- * UNSUPPORTED_IMAGE_TYPE) → 저장소 업로드(트랜잭션 밖, 실패 502 UPLOAD_FAILED) → DB insert. insert가 실패하면 올린 파일을 지우려고
- * 시도하고 원래 오류를 그대로 던진다.
+ * 순서: 파일 확인(없음·빈 파일·여러 개 → 400 INVALID_INPUT) → 크기(400 IMAGE_TOO_LARGE) → 앞·끝부분으로 형식·최소 구조
+ * 판정(400 UNSUPPORTED_IMAGE_TYPE) → 저장소 업로드(트랜잭션 밖, 실패 502 UPLOAD_FAILED) → DB insert. 업로드나 insert가 실패하면
+ * 같은 key의 파일을 지우려고 시도한다(업로드는 시간 초과 뒤 실제로 저장됐을 수 있다).
  *
  * <p>
+ * 파일 전체를 메모리에 올리지 않는다. 판정에는 앞·끝 몇 바이트만 읽고, 저장은 multipart 임시 파일에서 스트림으로 보낸다.
  * 로그에 파일 내용·원래 파일 이름을 남기지 않는다.
  */
 @Service
@@ -66,26 +68,29 @@ public class ProductImageService {
 			throw tooLarge();
 		}
 
-		byte[] content = read(file);
-		ImageFormat format = ImageFormat.detect(content)
+		long length = file.getSize();
+		ImageFormat format = ImageFormat
+			.detect(readHead(file, ImageFormat.HEAD_BYTES), readTail(file, length, ImageFormat.TAIL_BYTES), length)
 			.orElseThrow(() -> new BusinessException(ErrorCode.UNSUPPORTED_IMAGE_TYPE,
 					ErrorCode.UNSUPPORTED_IMAGE_TYPE.message(),
 					Map.of("allowedTypes", ImageFormat.ALLOWED_MIME_TYPES)));
 
 		UUID imageId = UUID.randomUUID();
-		String storageKey = KEY_PREFIX + companyId + "/" + imageId + "." + format.extension();
+		// 공개 URL에 기업 ID가 드러나지 않도록 key에는 이미지 ID만 넣는다. 소유 기업은 DB companyId로 안다.
+		String storageKey = KEY_PREFIX + imageId + "." + format.extension();
 		try {
-			this.storage.put(storageKey, content, format.mimeType());
+			this.storage.put(storageKey, file, length, format.mimeType());
 		}
 		catch (ImageStorageException ex) {
 			logger.error("Product image upload to storage failed: key={}", storageKey, ex);
+			deleteQuietly(storageKey, ex);
 			throw new BusinessException(ErrorCode.UPLOAD_FAILED);
 		}
 
 		ProductImage saved;
 		try {
 			saved = this.images.saveAndFlush(
-					ProductImage.upload(imageId, companyId, storageKey, format.mimeType(), content.length));
+					ProductImage.upload(imageId, companyId, storageKey, format.mimeType(), Math.toIntExact(length)));
 		}
 		catch (RuntimeException ex) {
 			deleteQuietly(storageKey, ex);
@@ -117,23 +122,34 @@ public class ProductImageService {
 	}
 
 	// 파일은 이미 서버(임시 파일)에 받아 둔 상태라 읽기 실패는 서버 오류(500)로 본다.
-	private static byte[] read(MultipartFile file) {
-		try {
-			return file.getBytes();
+	private static byte[] readHead(MultipartFile file, int bytes) {
+		try (InputStream in = file.getInputStream()) {
+			return in.readNBytes(bytes);
 		}
 		catch (IOException ex) {
 			throw new UncheckedIOException("Failed to read uploaded image", ex);
 		}
 	}
 
-	// DB 저장이 실패하면 올린 파일이 고아로 남지 않게 지운다. 지우지 못해도 원래 오류를 응답한다.
+	// 끝부분만 읽는다. 앞부분은 건너뛰어(skip) 메모리에 올리지 않는다.
+	private static byte[] readTail(MultipartFile file, long length, int bytes) {
+		try (InputStream in = file.getInputStream()) {
+			in.skipNBytes(Math.max(0, length - bytes));
+			return in.readNBytes(bytes);
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException("Failed to read uploaded image", ex);
+		}
+	}
+
+	// 업로드·DB 저장이 실패하면 저장소에 파일이 고아로 남지 않게 지운다. 지우지 못해도 원래 오류를 응답한다.
 	private void deleteQuietly(String storageKey, RuntimeException original) {
 		try {
 			this.storage.delete(storageKey);
 		}
 		catch (RuntimeException deleteFailure) {
 			original.addSuppressed(deleteFailure);
-			logger.error("Failed to delete orphan product image after DB failure: key={}", storageKey, deleteFailure);
+			logger.error("Failed to delete orphan product image after failure: key={}", storageKey, deleteFailure);
 		}
 	}
 

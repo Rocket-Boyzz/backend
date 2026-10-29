@@ -1,9 +1,14 @@
 package com.naeilmarket.rocket.productimage;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.springframework.core.io.InputStreamSource;
 
 import com.naeilmarket.rocket.productimage.storage.ImageStorage;
 import com.naeilmarket.rocket.productimage.storage.ImageStorageException;
@@ -24,12 +29,21 @@ class InMemoryImageStorage implements ImageStorage {
 	volatile boolean failPuts;
 
 	@Override
-	public void put(String key, byte[] bytes, String contentType) {
+	public void put(String key, InputStreamSource content, long length, String contentType) {
 		this.putKeys.add(key);
 		if (this.failPuts) {
 			throw new ImageStorageException("simulated storage failure: " + key, new RuntimeException("boom"));
 		}
-		this.files.put(key, new StoredFile(bytes.clone(), contentType));
+		try (InputStream in = content.getInputStream()) {
+			byte[] bytes = in.readAllBytes();
+			if (bytes.length != length) {
+				throw new IllegalStateException("length mismatch: " + bytes.length + " != " + length);
+			}
+			this.files.put(key, new StoredFile(bytes, contentType));
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException(ex);
+		}
 	}
 
 	@Override

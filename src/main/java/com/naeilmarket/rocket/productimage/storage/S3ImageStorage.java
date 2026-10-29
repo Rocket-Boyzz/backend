@@ -1,10 +1,17 @@
 package com.naeilmarket.rocket.productimage.storage;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.ContentStreamProvider;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+
+import org.springframework.core.io.InputStreamSource;
 
 /**
  * AWS S3에 파일을 두는 저장소({@code rocket.storage.type=s3}, ADR-020). 자격 증명은 {@link S3Client}를 만들 때 SDK 기본
@@ -31,17 +38,19 @@ public class S3ImageStorage implements ImageStorage, AutoCloseable {
 	}
 
 	@Override
-	public void put(String key, byte[] bytes, String contentType) {
+	public void put(String key, InputStreamSource content, long length, String contentType) {
 		PutObjectRequest request = PutObjectRequest.builder()
 			.bucket(this.bucket)
 			.key(key)
 			.contentType(contentType)
-			.contentLength((long) bytes.length)
+			.contentLength(length)
 			.build();
+		// SDK가 시도할 때마다 공급자를 다시 불러 처음부터 읽는다(이전 스트림은 SDK가 닫는다).
+		ContentStreamProvider provider = ContentStreamProvider.fromInputStreamSupplier(() -> open(content));
 		try {
-			this.client.putObject(request, RequestBody.fromBytes(bytes));
+			this.client.putObject(request, RequestBody.fromContentProvider(provider, length, contentType));
 		}
-		catch (SdkException ex) {
+		catch (SdkException | UncheckedIOException ex) {
 			throw new ImageStorageException("S3 put failed: " + key, ex);
 		}
 	}
@@ -59,6 +68,15 @@ public class S3ImageStorage implements ImageStorage, AutoCloseable {
 	@Override
 	public String publicUrl(String key) {
 		return this.publicBaseUrl.resolve(key);
+	}
+
+	private static InputStream open(InputStreamSource content) {
+		try {
+			return content.getInputStream();
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException(ex);
+		}
 	}
 
 	@Override

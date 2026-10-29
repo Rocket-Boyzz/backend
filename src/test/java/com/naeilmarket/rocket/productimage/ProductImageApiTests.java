@@ -98,7 +98,7 @@ class ProductImageApiTests {
 	@DisplayName("JPEG·PNG·WebP는 201 { id, imageType: upload, mimeType, byteSize, url, createdAt }이고 저장소와 DB에 저장된다")
 	void storesAllowedFormats(ImageFormat format) throws Exception {
 		UUID companyId = insertCompany();
-		byte[] content = image(format, 2048);
+		byte[] content = TestImages.of(format);
 
 		MvcResult result = this.mvc
 			.perform(as(multipart(IMAGES).file(filePart("photo." + format.extension(), format.mimeType(), content)),
@@ -107,12 +107,13 @@ class ProductImageApiTests {
 			.andExpect(jsonPath("$.length()").value(6))
 			.andExpect(jsonPath("$.imageType").value("upload"))
 			.andExpect(jsonPath("$.mimeType").value(format.mimeType()))
-			.andExpect(jsonPath("$.byteSize").value(2048))
+			.andExpect(jsonPath("$.byteSize").value(content.length))
 			.andExpect(jsonPath("$.createdAt").value(org.hamcrest.Matchers.matchesPattern(ISO_UTC)))
 			.andReturn();
 
 		UUID imageId = UUID.fromString(JsonPath.read(body(result), "$.id"));
-		String storageKey = "product-images/" + companyId + "/" + imageId + "." + format.extension();
+		// 공개 URL에 기업 ID가 드러나지 않도록 key에는 이미지 ID만 있다.
+		String storageKey = "product-images/" + imageId + "." + format.extension();
 		assertThat((String) JsonPath.read(body(result), "$.url"))
 			.isEqualTo(InMemoryImageStorage.PUBLIC_BASE_URL + "/" + storageKey);
 
@@ -121,11 +122,12 @@ class ProductImageApiTests {
 			.containsEntry("imageType", "upload")
 			.containsEntry("storageKey", storageKey)
 			.containsEntry("mimeType", format.mimeType())
-			.containsEntry("byteSize", 2048);
+			.containsEntry("byteSize", content.length);
 		assertThat(row.get("createdAt")).isNotNull();
 
 		assertThat(this.storage.files).containsOnlyKeys(storageKey);
 		assertThat(this.storage.files.get(storageKey).bytes()).isEqualTo(content);
+		assertThat((String) JsonPath.read(body(result), "$.url")).doesNotContain(companyId.toString());
 		assertThat(this.storage.files.get(storageKey).contentType()).isEqualTo(format.mimeType());
 	}
 
@@ -134,7 +136,7 @@ class ProductImageApiTests {
 	void formatComesFromContent() throws Exception {
 		UUID companyId = insertCompany();
 
-		MvcResult result = upload(companyId, filePart("photo.png", "image/png", image(ImageFormat.JPEG, 100)))
+		MvcResult result = upload(companyId, filePart("photo.png", "image/png", TestImages.of(ImageFormat.JPEG)))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.mimeType").value("image/jpeg"))
 			.andReturn();
@@ -142,7 +144,7 @@ class ProductImageApiTests {
 		UUID imageId = UUID.fromString(JsonPath.read(body(result), "$.id"));
 		assertThat(this.jdbc.queryForObject("select \"storageKey\" from \"productImage\" where id = ?", String.class,
 				imageId))
-			.isEqualTo("product-images/" + companyId + "/" + imageId + ".jpg");
+			.isEqualTo("product-images/" + imageId + ".jpg");
 		assertThat(this.storage.files.values()).singleElement()
 			.extracting(InMemoryImageStorage.StoredFile::contentType)
 			.isEqualTo("image/jpeg");
@@ -153,7 +155,7 @@ class ProductImageApiTests {
 	void acceptsExactlyMaxBytes() throws Exception {
 		UUID companyId = insertCompany();
 
-		upload(companyId, filePart("big.jpg", "image/jpeg", image(ImageFormat.JPEG, MAX_BYTES)))
+		upload(companyId, filePart("big.png", "image/png", TestImages.png(MAX_BYTES)))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.byteSize").value(MAX_BYTES));
 		assertThat(countImages(companyId)).isEqualTo(1);
@@ -165,7 +167,7 @@ class ProductImageApiTests {
 	@DisplayName("이름·Content-Type이 jpg여도 내용이 GIF·텍스트면 400 UNSUPPORTED_IMAGE_TYPE + allowedTypes이고 저장하지 않는다")
 	void rejectsSpoofedContentType() throws Exception {
 		UUID companyId = insertCompany();
-		byte[] gif = pad("GIF89a".getBytes(StandardCharsets.US_ASCII), 512);
+		byte[] gif = Arrays.copyOf("GIF89a".getBytes(StandardCharsets.US_ASCII), 512);
 		byte[] text = "이건 사진이 아니라 글입니다".getBytes(StandardCharsets.UTF_8);
 
 		for (byte[] content : List.of(gif, text)) {
@@ -184,7 +186,7 @@ class ProductImageApiTests {
 	void rejectsOneByteOverMax() throws Exception {
 		UUID companyId = insertCompany();
 
-		MvcResult result = upload(companyId, filePart("big.jpg", "image/jpeg", image(ImageFormat.JPEG, MAX_BYTES + 1)))
+		MvcResult result = upload(companyId, filePart("big.png", "image/png", TestImages.png(MAX_BYTES + 1)))
 			.andReturn();
 
 		assertError(result, 400, ErrorCode.IMAGE_TOO_LARGE, "이미지는 최대 5MB까지 올릴 수 있습니다.");
@@ -197,18 +199,11 @@ class ProductImageApiTests {
 	@DisplayName("Spring multipart 한도(6MB)를 넘는 요청도 400 IMAGE_TOO_LARGE + maxBytes다(실제 Tomcat)")
 	void multipartLimitIsImageTooLarge() throws Exception {
 		UUID companyId = insertCompany();
-		byte[] content = image(ImageFormat.JPEG, 6 * 1024 * 1024 + 512 * 1024);
+		byte[] content = TestImages.png(6 * 1024 * 1024 + 512 * 1024);
 		String boundary = "----rocket" + UUID.randomUUID().toString().replace("-", "");
 
-		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + this.port + IMAGES))
-			.header(HttpHeaders.AUTHORIZATION, "Bearer " + this.tokens.issueAccessToken(companyId, AccountRole.COMPANY))
-			.header(HttpHeaders.CONTENT_TYPE, "multipart/form-data; boundary=" + boundary)
-			.POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody(boundary, "big.jpg", content)))
-			.build();
-		HttpResponse<String> response;
-		try (HttpClient client = HttpClient.newHttpClient()) {
-			response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-		}
+		HttpResponse<String> response = postToServer(companyId, "multipart/form-data; boundary=" + boundary,
+				multipartBody(boundary, "big.png", content, true));
 
 		assertThat(response.statusCode()).isEqualTo(400);
 		assertThat(response.headers().firstValue(HttpHeaders.CONTENT_TYPE)).hasValueSatisfying(
@@ -226,13 +221,13 @@ class ProductImageApiTests {
 	void rejectsMissingOrEmptyFile() throws Exception {
 		UUID companyId = insertCompany();
 		MockMultipartFile otherPart = new MockMultipartFile("image", "photo.jpg", "image/jpeg",
-				image(ImageFormat.JPEG, 100));
+				TestImages.of(ImageFormat.JPEG));
 
 		List<MockMultipartHttpServletRequestBuilder> requests = List.of(
 				multipart(IMAGES).file(filePart("empty.jpg", "image/jpeg", new byte[0])),
 				multipart(IMAGES).file(otherPart),
-				multipart(IMAGES).file(filePart("a.jpg", "image/jpeg", image(ImageFormat.JPEG, 100)))
-					.file(filePart("b.jpg", "image/jpeg", image(ImageFormat.JPEG, 100))));
+				multipart(IMAGES).file(filePart("a.jpg", "image/jpeg", TestImages.of(ImageFormat.JPEG)))
+					.file(filePart("b.jpg", "image/jpeg", TestImages.of(ImageFormat.JPEG))));
 		for (MockMultipartHttpServletRequestBuilder request : requests) {
 			MvcResult result = this.mvc.perform(as(request, companyId, AccountRole.COMPANY)).andReturn();
 
@@ -257,15 +252,48 @@ class ProductImageApiTests {
 		assertError(result, 415, ErrorCode.UNSUPPORTED_MEDIA_TYPE, ErrorCode.UNSUPPORTED_MEDIA_TYPE.message());
 	}
 
+	@Test
+	@DisplayName("매직 바이트만 맞고 끝이 HTML인 JPEG·PNG, RIFF 길이가 맞지 않는 WebP는 400 UNSUPPORTED_IMAGE_TYPE이다")
+	void rejectsMagicBytesWithHtmlTail() throws Exception {
+		UUID companyId = insertCompany();
+
+		for (ImageFormat format : ImageFormat.values()) {
+			MvcResult result = upload(companyId,
+					filePart("photo." + format.extension(), format.mimeType(), TestImages.withHtmlTail(format)))
+				.andReturn();
+
+			assertError(result, 400, ErrorCode.UNSUPPORTED_IMAGE_TYPE, ErrorCode.UNSUPPORTED_IMAGE_TYPE.message());
+		}
+		assertThat(countImages(companyId)).isZero();
+		assertThat(this.storage.putKeys).isEmpty();
+	}
+
+	@Test
+	@DisplayName("경계가 깨진(닫는 경계 없이 끝난) multipart 본문은 400 INVALID_INPUT이다(실제 Tomcat)")
+	void rejectsBrokenMultipartBody() throws Exception {
+		UUID companyId = insertCompany();
+		String boundary = "----rocket" + UUID.randomUUID().toString().replace("-", "");
+
+		HttpResponse<String> response = postToServer(companyId, "multipart/form-data; boundary=" + boundary,
+				multipartBody(boundary, "photo.png", TestImages.of(ImageFormat.PNG), false));
+
+		assertThat(response.statusCode()).isEqualTo(400);
+		assertThat((String) JsonPath.read(response.body(), "$.error.code")).isEqualTo("INVALID_INPUT");
+		assertThat((String) JsonPath.read(response.body(), "$.error.requestId"))
+			.isEqualTo(response.headers().firstValue(RequestIdFilter.HEADER).orElseThrow());
+		assertThat(countImages(companyId)).isZero();
+		assertThat(this.storage.putKeys).isEmpty();
+	}
+
 	// ===== 실패 처리 =====
 
 	@Test
-	@DisplayName("저장소 업로드가 실패하면 502 UPLOAD_FAILED이고 내부 정보 없이 응답하며 DB 행이 없다")
+	@DisplayName("저장소 업로드가 실패하면 502 UPLOAD_FAILED이고 내부 정보 없이 응답하며, 같은 key 삭제를 시도하고 DB 행이 없다")
 	void storageFailureIsUploadFailed() throws Exception {
 		UUID companyId = insertCompany();
 		this.storage.failPuts = true;
 
-		MvcResult result = upload(companyId, filePart("photo.jpg", "image/jpeg", image(ImageFormat.JPEG, 100)))
+		MvcResult result = upload(companyId, filePart("photo.jpg", "image/jpeg", TestImages.of(ImageFormat.JPEG)))
 			.andReturn();
 
 		assertError(result, 502, ErrorCode.UPLOAD_FAILED, ErrorCode.UPLOAD_FAILED.message());
@@ -274,6 +302,8 @@ class ProductImageApiTests {
 			.doesNotContain("boom")
 			.doesNotContain("product-images/");
 		assertThat(this.storage.putKeys).hasSize(1);
+		// 시간 초과 뒤 실제로 저장됐을 수 있어 같은 key 삭제를 시도한다.
+		assertThat(this.storage.deletedKeys).containsExactlyElementsOf(this.storage.putKeys);
 		assertThat(countImages(companyId)).isZero();
 	}
 
@@ -284,12 +314,12 @@ class ProductImageApiTests {
 		UUID missingCompanyId = UUID.randomUUID();
 
 		MvcResult result = upload(missingCompanyId,
-				filePart("photo.jpg", "image/jpeg", image(ImageFormat.JPEG, 100)))
+				filePart("photo.jpg", "image/jpeg", TestImages.of(ImageFormat.JPEG)))
 			.andReturn();
 
 		assertError(result, 500, ErrorCode.INTERNAL_ERROR, ErrorCode.INTERNAL_ERROR.message());
 		assertThat(this.storage.putKeys).singleElement()
-			.satisfies((key) -> assertThat(key).startsWith("product-images/" + missingCompanyId + "/"));
+			.satisfies((key) -> assertThat(key).matches("product-images/[0-9a-f-]{36}\\.jpg"));
 		assertThat(this.storage.deletedKeys).containsExactlyElementsOf(this.storage.putKeys);
 		assertThat(this.storage.files).isEmpty();
 		assertThat(countImages(missingCompanyId)).isZero();
@@ -300,7 +330,7 @@ class ProductImageApiTests {
 	@Test
 	@DisplayName("소비자·운영자 토큰은 403 FORBIDDEN, 토큰이 없으면 401 UNAUTHORIZED이고 저장하지 않는다")
 	void onlyCompaniesCanUpload() throws Exception {
-		byte[] content = image(ImageFormat.PNG, 100);
+		byte[] content = TestImages.of(ImageFormat.PNG);
 
 		assertError(this.mvc.perform(multipart(IMAGES).file(filePart("a.png", "image/png", content))).andReturn(),
 				401, ErrorCode.UNAUTHORIZED, ErrorCode.UNAUTHORIZED.message());
@@ -345,7 +375,7 @@ class ProductImageApiTests {
 	}
 
 	private String uploadedImageId(UUID companyId) throws Exception {
-		MvcResult result = upload(companyId, filePart("photo.jpg", "image/jpeg", image(ImageFormat.JPEG, 100)))
+		MvcResult result = upload(companyId, filePart("photo.jpg", "image/jpeg", TestImages.of(ImageFormat.JPEG)))
 			.andExpect(status().isCreated())
 			.andReturn();
 		return JsonPath.read(body(result), "$.id");
@@ -412,28 +442,32 @@ class ProductImageApiTests {
 		return new MockMultipartFile("file", filename, contentType, content);
 	}
 
-	/** 형식의 매직 바이트로 시작하고 나머지는 0인 size바이트 파일. */
-	static byte[] image(ImageFormat format, int size) {
-		byte[] head = switch (format) {
-			case JPEG -> new byte[] { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0 };
-			case PNG -> new byte[] { (byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
-			case WEBP -> new byte[] { 'R', 'I', 'F', 'F', 0x24, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P' };
-		};
-		return pad(head, size);
-	}
-
-	private static byte[] pad(byte[] head, int size) {
-		return Arrays.copyOf(head, size);
-	}
-
-	private static byte[] multipartBody(String boundary, String filename, byte[] content) throws Exception {
+	/**
+	 * file 파트 하나짜리 multipart 본문. closed가 false면 닫는 경계 없이 끝나는 깨진 본문이다.
+	 */
+	private static byte[] multipartBody(String boundary, String filename, byte[] content, boolean closed)
+			throws Exception {
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
 		out.write(("--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"file\"; filename=\"" + filename
-				+ "\"\r\n" + "Content-Type: image/jpeg\r\n\r\n")
+				+ "\"\r\n" + "Content-Type: image/png\r\n\r\n")
 			.getBytes(StandardCharsets.US_ASCII));
 		out.write(content);
-		out.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII));
+		if (closed) {
+			out.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII));
+		}
 		return out.toByteArray();
+	}
+
+	// MockMvc는 multipart 해석(한도·깨진 본문)을 흉내 내지 못해 실제 Tomcat에 보낸다.
+	private HttpResponse<String> postToServer(UUID companyId, String contentType, byte[] body) throws Exception {
+		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + this.port + IMAGES))
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + this.tokens.issueAccessToken(companyId, AccountRole.COMPANY))
+			.header(HttpHeaders.CONTENT_TYPE, contentType)
+			.POST(HttpRequest.BodyPublishers.ofByteArray(body))
+			.build();
+		try (HttpClient client = HttpClient.newHttpClient()) {
+			return client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		}
 	}
 
 	private static String body(MvcResult result) throws Exception {
