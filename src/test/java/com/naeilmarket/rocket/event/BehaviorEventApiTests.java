@@ -45,7 +45,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 행동 이벤트 수집 API(API 명세서 §9, ADR-015)를 PostgreSQL 17(Testcontainers)까지 거쳐 확인한다.
+ * ROC-115 행동 이벤트 수집 API(API 명세서 §9, ADR-015·ADR-028)를 PostgreSQL 17(Testcontainers)까지 거쳐 확인한다.
+ * 호출자·소비자 상태·서버 값 채우기·필수값 검사·상품 참조 확인·virtual_purchase 거절과 묶음 전체 거부를 본다.
+ * TC 시나리오는 features/event.feature의 TC-EVT-001 "클라이언트가 보낸 연령대·성별은 무시하고 프로필 값을 저장한다"만 있고
+ * (연결 코드 bdd/EventSteps), 나머지 동작은 시나리오가 없어 이 테스트로 확인한다.
  * 소비자·카테고리·상품·가상 주문은 테스트마다 새로 넣고, 이벤트 id도 매번 새로 만들어 다른 테스트 데이터와 섞이지 않게 한다.
  */
 @SpringBootTest
@@ -219,6 +222,19 @@ class BehaviorEventApiTests {
 	}
 
 	@Test
+	@DisplayName("탈퇴한 소비자가 형식이 틀린 묶음을 보내도 입력 검사보다 먼저 403 ACCOUNT_WITHDRAWN이다")
+	void withdrawnCheckedBeforeInput() throws Exception {
+		UUID withdrawn = insertConsumer("withdrawn");
+		Map<String, Object> bad = view();
+		bad.put("presentedPrice", 0);
+
+		MvcResult result = send(withdrawn, bad).andReturn();
+
+		assertError(result, 403, ErrorCode.ACCOUNT_WITHDRAWN);
+		assertThat(countRows(idOf(bad))).isZero();
+	}
+
+	@Test
 	@DisplayName("토큰의 소비자 행이 없으면 401 UNAUTHORIZED이고 아무것도 저장하지 않는다")
 	void rejectsUnknownConsumer() throws Exception {
 		Map<String, Object> event = view();
@@ -272,11 +288,12 @@ class BehaviorEventApiTests {
 				// 공통 필드
 				invalid("eventType 없음", VIEW, (e) -> e.remove("eventType")),
 				invalid("eventType null", VIEW, (e) -> e.put("eventType", null)),
-				invalid("eventType 4종 밖", VIEW, (e) -> e.put("eventType", "page_view")),
+				invalid("eventType 3종 밖", VIEW, (e) -> e.put("eventType", "page_view")),
 				invalid("eventType 대문자", VIEW, (e) -> e.put("eventType", "PRODUCT_VIEW")),
 				invalid("eventType 숫자", VIEW, (e) -> e.put("eventType", 1)),
 				invalid("productId 없음", VIEW, (e) -> e.remove("productId")),
 				invalid("productId UUID 아님", VIEW, (e) -> e.put("productId", "product-1")),
+				invalid("productId 자리수가 모자란 UUID", VIEW, (e) -> e.put("productId", "1-1-1-1-1")),
 				invalid("productId 숫자", VIEW, (e) -> e.put("productId", 123)),
 				invalid("presentedPrice 없음", VIEW, (e) -> e.remove("presentedPrice")),
 				invalid("presentedPrice null", VIEW, (e) -> e.put("presentedPrice", null)),
@@ -354,21 +371,43 @@ class BehaviorEventApiTests {
 	}
 
 	@Test
-	@DisplayName("경계값(가격 1)과 소수 초·시간대 오프셋이 있는 시각은 받는다")
+	@DisplayName("id가 자리수가 모자란 UUID(1-1-1-1-1)이거나 빈 문자열이면 id를 읽을 수 없는 것으로 보고 eventIndexes에 담는다")
+	void reportsNonCanonicalOrEmptyIdsByIndex() throws Exception {
+		Map<String, Object> valid = view();
+		Map<String, Object> shortId = view();
+		shortId.put("id", "1-1-1-1-1");
+		Map<String, Object> emptyId = view();
+		emptyId.put("id", "");
+
+		MvcResult result = send(this.consumerId, valid, shortId, emptyId).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL)).isEmpty();
+		List<Integer> indexes = JsonPath.read(body(result), "$.error.details.eventIndexes");
+		assertThat(indexes).containsExactly(1, 2);
+		assertThat(countRows(idOf(valid))).isZero();
+	}
+
+	@Test
+	@DisplayName("경계값(가격 1·int 최댓값)과 소수 초·시간대 오프셋이 있는 시각은 받는다")
 	void acceptsBoundaryValues() throws Exception {
 		Map<String, Object> cheapest = view();
 		cheapest.put("presentedPrice", 1);
+		Map<String, Object> priciest = view();
+		priciest.put("presentedPrice", Integer.MAX_VALUE);
 		Map<String, Object> fraction = view();
 		fraction.put("occurredAt", "2026-10-20T05:58:10.123456Z");
 		Map<String, Object> offset = view();
 		offset.put("occurredAt", "2026-10-20T14:58:10+09:00");
 
-		MvcResult result = send(this.consumerId, cheapest, fraction, offset)
+		MvcResult result = send(this.consumerId, cheapest, priciest, fraction, offset)
 			.andExpect(status().isAccepted())
 			.andReturn();
 
-		assertThat(ids(result, "$.saved")).containsExactly(idOf(cheapest), idOf(fraction), idOf(offset));
+		assertThat(ids(result, "$.saved")).containsExactly(idOf(cheapest), idOf(priciest), idOf(fraction),
+				idOf(offset));
 		assertThat(row(idOf(cheapest))).containsEntry("presentedPrice", 1);
+		assertThat(row(idOf(priciest))).containsEntry("presentedPrice", Integer.MAX_VALUE);
 		assertThat(timestamp(idOf(fraction), "occurredAt")).isEqualTo(Instant.parse("2026-10-20T05:58:10.123456Z"));
 		assertThat(timestamp(idOf(offset), "occurredAt")).isEqualTo(Instant.parse(OCCURRED_AT));
 	}
@@ -458,6 +497,22 @@ class BehaviorEventApiTests {
 		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
 			.containsExactly(idOf(unknownCartAdd), idOf(unknownView));
 		assertThat(countRows(idOf(valid))).isZero();
+	}
+
+	@Test
+	@DisplayName("형식 오류와 없는 상품이 섞인 묶음은 형식 오류만 보고한다(상품 확인은 형식 검사를 통과한 뒤에 한다)")
+	void reportsFormatErrorsBeforeUnknownProducts() throws Exception {
+		Map<String, Object> unknownProduct = view();
+		unknownProduct.put("productId", UUID.randomUUID().toString());
+		Map<String, Object> badPrice = view();
+		badPrice.put("presentedPrice", 0);
+
+		MvcResult result = send(this.consumerId, unknownProduct, badPrice).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(detailKeys(result)).containsExactly(BehaviorEventRecorder.EVENT_IDS_DETAIL);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(badPrice));
 	}
 
 	@Test
