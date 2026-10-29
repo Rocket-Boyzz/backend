@@ -14,6 +14,9 @@ import java.util.Set;
  * <ul>
  * <li>대소문자를 가리지 않는다.</li>
  * <li>문자열 안의 공백 문자(공백·탭·줄바꿈 등 유니코드 공백)를 무시하고 부분 일치로 찾는다. "신 라 면"도 "신라면"에 걸린다.</li>
+ * <li>단, 원문에서 공백을 하나라도 건너뛴 일치는 그 구간의 시작이 토큰(공백으로 나뉜 덩어리)의 시작이고 끝이 토큰의 끝일 때만 인정한다.
+ * "신 라 면 맛"의 "신 라 면"은 걸리고, "청정 원료"(청정원)·"구워진 라면"(진라면)은 걸리지 않는다. 공백 없이 붙은 일치는 부분 일치
+ * 그대로다.</li>
  * <li>위치(start·end)는 원문 문자열 기준 UTF-16 인덱스이고, text는 원문에서 그 범위를 잘라 낸 부분이다.</li>
  * <li>영문·숫자로만 된 3자 이하 짧은 금지어(예: CJ)는 원문에서 바로 앞뒤 글자가 영문·숫자가 아닐 때만 걸린다(오탐 방지).</li>
  * <li>같은 위치의 중복 hit는 하나만 남기고, start·end 순으로 정렬한다.</li>
@@ -100,6 +103,11 @@ public final class BannedTermMatcher {
 				if (needsBoundary && !isWordBoundary(text, start, end)) {
 					continue;
 				}
+				// 공백을 건너뛴 일치는 원문 토큰을 통째로 덮을 때만 인정한다. "청정 원료"의 "청정 원"처럼 띄어 쓴 다른 낱말에
+				// 걸치는 오탐을 막는다.
+				if (end - start > term.length() && !coversWholeTokens(text, start, end)) {
+					continue;
+				}
 				spans.add(new Span(start, end));
 			}
 		}
@@ -144,6 +152,13 @@ public final class BannedTermMatcher {
 		boolean before = start == 0 || !isAsciiAlphanumeric(text.charAt(start - 1));
 		boolean after = end == text.length() || !isAsciiAlphanumeric(text.charAt(end));
 		return before && after;
+	}
+
+	/** 구간의 시작이 토큰(공백으로 나뉜 덩어리)의 시작이고 끝이 토큰의 끝인지. */
+	private static boolean coversWholeTokens(String text, int start, int end) {
+		boolean startsToken = start == 0 || isIgnorable(text.charAt(start - 1));
+		boolean endsToken = end == text.length() || isIgnorable(text.charAt(end));
+		return startsToken && endsToken;
 	}
 
 	private static boolean isAsciiAlphanumeric(char ch) {

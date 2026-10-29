@@ -7,6 +7,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -50,6 +52,25 @@ class BannedTermMatcherTests {
 			.containsExactly(new ContentHit("신 라\t면", "name", 3, 8));
 		// 목록 쪽 공백도 무시한다.
 		assertThat(matcher("신 라면").find("name", "신라면")).containsExactly(new ContentHit("신라면", "name", 0, 3));
+	}
+
+	@Test
+	@DisplayName("공백을 건너뛴 일치는 띄어 쓴 덩어리(토큰)를 통째로 덮을 때만 걸린다: '신 라 면 맛'은 걸리고 다른 낱말에 걸친 일치는 안 걸린다")
+	void spacedMatchMustCoverWholeTokens() {
+		assertThat(matcher("신라면").find("name", "신 라 면 맛")).containsExactly(new ContentHit("신 라 면", "name", 0, 5));
+		assertThat(matcher("신라면").find("name", "맛있는 신라 면")).containsExactly(new ContentHit("신라 면", "name", 4, 8));
+		assertThat(matcher("청정원").find("name", "청정 원료")).isEmpty();
+		assertThat(matcher("삼양").find("name", "홍삼 양갱")).isEmpty();
+		assertThat(matcher("사조").find("name", "식사 조리")).isEmpty();
+		assertThat(matcher("진라면").find("name", "구워진 라면")).isEmpty();
+		assertThat(matcher("오리온").find("name", "훈제오리 온가족")).isEmpty();
+	}
+
+	@Test
+	@DisplayName("공백 없이 붙은 일치는 낱말 중간이어도 걸린다(기존 부분 일치)")
+	void unspacedMatchIsSubstring() {
+		assertThat(matcher("청정원").find("name", "청정원료")).containsExactly(new ContentHit("청정원", "name", 0, 3));
+		assertThat(matcher("신라면").find("name", "신라면을")).containsExactly(new ContentHit("신라면", "name", 0, 3));
 	}
 
 	@Test
@@ -137,8 +158,23 @@ class BannedTermMatcherTests {
 
 		BannedTermMatcher defaults = BannedTermMatcher.fromLines(lines);
 		assertThat(defaults.terms()).contains("농심", "신라면", "cj", "오뚜기", "남양유업", "동원참치")
-			.doesNotContain("대상", "남양", "동원", "팔도", "백설");
+			.doesNotContain("대상", "남양", "동원", "팔도", "백설", "비비고", "빙그레", "해태", "불닭", "종가집");
 		assertThat(defaults.find("description", "남양주 농가의 백설기, 전국 팔도 재료 총동원 대상 고객")).isEmpty();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "잘 비비고 드세요", "빙그레 웃게", "청정 원료", "홍삼 양갱", "식사 조리", "구워진 라면", "해태(김)",
+			"불닭 소스", "종가집 손맛", "훈제오리 온가족" })
+	@DisplayName("일반 문구 오탐 회귀: 기본 예시 목록으로 검사하면 걸리지 않는다")
+	void defaultListHasNoFalsePositive(String text) throws IOException {
+		assertThat(defaultMatcher().find("description", text)).isEmpty();
+	}
+
+	private BannedTermMatcher defaultMatcher() throws IOException {
+		try (InputStream in = getClass().getResourceAsStream("/content-check/banned-terms.txt")) {
+			assertThat(in).isNotNull();
+			return BannedTermMatcher.fromLines(new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().toList());
+		}
 	}
 
 }
