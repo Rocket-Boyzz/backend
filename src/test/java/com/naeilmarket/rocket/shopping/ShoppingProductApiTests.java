@@ -5,11 +5,15 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -170,6 +174,134 @@ class ShoppingProductApiTests {
 			.andReturn();
 
 		assertThat(ids(result)).containsExactly(both.toString());
+	}
+
+	// ===== 목록: 정렬·페이지네이션 =====
+
+	@ParameterizedTest(name = "size={0}")
+	@ValueSource(ints = { 1, 2, 5, 6 })
+	@DisplayName("listedAt 내림차순, 같으면 id 내림차순이고 nextCursor를 따라가면 빠짐·중복 없이 끝까지 읽는다")
+	void listSortsAndPagesWithCursor(int size) throws Exception {
+		int categoryId = insertCategory();
+		Instant base = Instant.parse("2026-10-20T01:02:03.123456Z");
+		UUID oldest = product(categoryId).listedAt(base).insert();
+		UUID middle = product(categoryId).listedAt(base.plusSeconds(60)).insert();
+		UUID tieA = product(categoryId).listedAt(base.plusSeconds(120)).insert();
+		UUID tieB = product(categoryId).listedAt(base.plusSeconds(120)).insert();
+		UUID newest = product(categoryId).listedAt(base.plusSeconds(180)).insert();
+		// PostgreSQL uuid 순서는 소문자 16진 문자열의 사전순과 같다.
+		List<String> ties = new ArrayList<>(List.of(tieA.toString(), tieB.toString()));
+		ties.sort(Comparator.reverseOrder());
+		List<String> expected = new ArrayList<>();
+		expected.add(newest.toString());
+		expected.addAll(ties);
+		expected.add(middle.toString());
+		expected.add(oldest.toString());
+
+		List<String> ids = new ArrayList<>();
+		List<Integer> pageSizes = new ArrayList<>();
+		String cursor = null;
+		do {
+			MockHttpServletRequestBuilder request = get(PRODUCTS).param("categoryId", String.valueOf(categoryId))
+				.param("size", String.valueOf(size));
+			if (cursor != null) {
+				request.param("cursor", cursor);
+			}
+			MvcResult result = this.mvc.perform(asConsumer(request)).andExpect(status().isOk()).andReturn();
+			List<String> page = ids(result);
+			ids.addAll(page);
+			pageSizes.add(page.size());
+			cursor = JsonPath.read(body(result), "$.nextCursor");
+			assertThat(pageSizes).hasSizeLessThanOrEqualTo(expected.size());
+		}
+		while (cursor != null);
+
+		assertThat(ids).containsExactlyElementsOf(expected);
+		// 마지막 페이지가 아니면 size만큼 채우고, 남은 상품이 size와 같아도 마지막 페이지에서 nextCursor는 null이다.
+		int pages = (expected.size() + size - 1) / size;
+		assertThat(pageSizes).hasSize(pages);
+		assertThat(pageSizes.subList(0, pages - 1)).allMatch((pageSize) -> pageSize == size);
+	}
+
+	@Test
+	@DisplayName("size를 주지 않으면 20개씩 준다")
+	void listDefaultPageSizeIs20() throws Exception {
+		int categoryId = insertCategory();
+		for (int i = 0; i < 21; i++) {
+			product(categoryId).insert();
+		}
+
+		MvcResult first = this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(categoryId))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items.length()").value(20))
+			.andExpect(jsonPath("$.nextCursor").isString())
+			.andReturn();
+		String cursor = JsonPath.read(body(first), "$.nextCursor");
+
+		this.mvc
+			.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(categoryId)).param("cursor", cursor)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items.length()").value(1))
+			.andExpect(jsonPath("$.nextCursor").isEmpty());
+	}
+
+	@Test
+	@DisplayName("size는 최대 100까지 받는다")
+	void listAcceptsMaxPageSize() throws Exception {
+		int categoryId = insertCategory();
+		for (int i = 0; i < 101; i++) {
+			product(categoryId).insert();
+		}
+
+		this.mvc
+			.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(categoryId)).param("size", "100")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items.length()").value(100))
+			.andExpect(jsonPath("$.nextCursor").isString());
+	}
+
+	@Test
+	@DisplayName("nextCursor는 마지막 항목의 {listedAt, id} JSON을 패딩 없는 base64url로 감싼 값이다")
+	void nextCursorFormat() throws Exception {
+		int categoryId = insertCategory();
+		Instant listedAt = Instant.parse("2026-10-21T09:00:00.654321Z");
+		product(categoryId).listedAt(listedAt.plusSeconds(1)).insert();
+		UUID second = product(categoryId).listedAt(listedAt).insert();
+		product(categoryId).listedAt(listedAt.minusSeconds(1)).insert();
+
+		MvcResult result = this.mvc
+			.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(categoryId)).param("size", "2")))
+			.andExpect(status().isOk())
+			.andReturn();
+		String cursor = JsonPath.read(body(result), "$.nextCursor");
+
+		assertThat(cursor).matches("^[A-Za-z0-9_-]+$");
+		String json = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
+		assertThat((String) JsonPath.read(json, "$.listedAt")).isEqualTo("2026-10-21T09:00:00.654321Z");
+		assertThat((String) JsonPath.read(json, "$.id")).isEqualTo(second.toString());
+	}
+
+	@Test
+	@DisplayName("cursor는 keyword 필터와 함께 써도 이어서 읽는다")
+	void cursorWorksWithKeyword() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		Instant base = Instant.parse("2026-10-22T00:00:00Z");
+		UUID newer = product(categoryId).keywords(token).listedAt(base.plusSeconds(1)).insert();
+		UUID older = product(categoryId).keywords(token).listedAt(base).insert();
+
+		MvcResult first = this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", token).param("size", "1")))
+			.andExpect(status().isOk())
+			.andReturn();
+		String cursor = JsonPath.read(body(first), "$.nextCursor");
+		MvcResult second = this.mvc
+			.perform(asConsumer(get(PRODUCTS).param("keyword", token).param("size", "1").param("cursor", cursor)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.nextCursor").isEmpty())
+			.andReturn();
+
+		assertThat(ids(first)).containsExactly(newer.toString());
+		assertThat(ids(second)).containsExactly(older.toString());
 	}
 
 	// ===== 도우미 =====

@@ -1,5 +1,8 @@
 package com.naeilmarket.rocket.shopping;
 
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,12 +26,15 @@ class ShoppingProductQuery {
 	}
 
 	/**
+	 * 진열 중인 상품을 listedAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset).
 	 * @param categoryId 이 카테고리와 정확히 같은 상품만. 하위 카테고리는 포함하지 않는다. {@code null}이면 전체
 	 * @param keyword keywords 원소 중 하나라도 이 글자를 포함하는 상품만(대소문자 무시). {@code null}이면 전체
+	 * @param after 이 위치 다음부터. {@code null}이면 처음부터
+	 * @param limit 최대 행 수
 	 */
-	List<ShoppingProductItem> findListed(Integer categoryId, String keyword) {
+	List<ListedRow> findListed(Integer categoryId, String keyword, ShoppingProductCursor after, int limit) {
 		StringBuilder sql = new StringBuilder("""
-				select id, "productType", "categoryId", name, price, "unitLabel"
+				select id, "productType", "categoryId", name, price, "unitLabel", "listedAt"
 				from product
 				where status = 'listed'""");
 		MapSqlParameterSource params = new MapSqlParameterSource();
@@ -42,10 +48,20 @@ class ShoppingProductQuery {
 					+ " where k.keyword ilike :keywordPattern escape '" + LIKE_ESCAPE + "')");
 			params.addValue("keywordPattern", "%" + escapeLike(keyword) + "%");
 		}
+		if (after != null) {
+			sql.append(" and (\"listedAt\", id) < (:afterListedAt, :afterId)");
+			params.addValue("afterListedAt", OffsetDateTime.ofInstant(after.listedAt(), ZoneOffset.UTC))
+				.addValue("afterId", after.id());
+		}
+		sql.append(" order by \"listedAt\" desc, id desc limit :limit");
+		params.addValue("limit", limit);
+
 		return this.jdbc.query(sql.toString(), params,
-				(rs, rowNum) -> new ShoppingProductItem(rs.getObject("id", UUID.class), rs.getString("productType"),
-						rs.getInt("categoryId"), rs.getString("name"), rs.getInt("price"), rs.getString("unitLabel"),
-						null));
+				(rs, rowNum) -> new ListedRow(
+						new ShoppingProductItem(rs.getObject("id", UUID.class), rs.getString("productType"),
+								rs.getInt("categoryId"), rs.getString("name"), rs.getInt("price"),
+								rs.getString("unitLabel"), null),
+						rs.getObject("listedAt", OffsetDateTime.class).toInstant()));
 	}
 
 	private static String escapeLike(String value) {
@@ -57,6 +73,17 @@ class ShoppingProductQuery {
 			escaped.append(c);
 		}
 		return escaped.toString();
+	}
+
+	/**
+	 * 목록 항목과 커서를 만들 진열 시각. 진열 시각은 응답에 넣지 않는다.
+	 */
+	record ListedRow(ShoppingProductItem item, Instant listedAt) {
+
+		ShoppingProductCursor cursor() {
+			return new ShoppingProductCursor(this.listedAt, this.item.id());
+		}
+
 	}
 
 }
