@@ -234,6 +234,36 @@ class JdbcBehaviorEventRecorderTests {
 	}
 
 	@Test
+	@DisplayName("한 묶음 안에 같은 id가 두 번 이상 있으면 INVALID_EVENT로 묶음 전체를 거부한다")
+	void rejectsRepeatedIdInBatch() {
+		NewBehaviorEvent newView = event(BehaviorEventType.PRODUCT_VIEW).build();
+		NewBehaviorEvent repeated = event(BehaviorEventType.IMPRESSION).build();
+		NewBehaviorEvent tripled = event(BehaviorEventType.IMPRESSION).build();
+
+		assertThatThrownBy(() -> this.recorder
+			.record(List.of(tripled, newView, repeated, tripled, repeated, tripled)))
+			.isInstanceOfSatisfying(BusinessException.class, (ex) -> {
+				assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_EVENT);
+				assertThat(ex.getDetails()).containsExactly(Map.entry(BehaviorEventRecorder.EVENT_IDS_DETAIL,
+						List.of(tripled.id().toString(), repeated.id().toString())));
+			});
+		assertThat(countRows(newView.id())).isZero();
+		assertThat(countRows(repeated.id())).isZero();
+		assertThat(countRows(tripled.id())).isZero();
+	}
+
+	@Test
+	@DisplayName("묶음 안 중복 id는 내용이 같아도 거부한다")
+	void rejectsRepeatedIdEvenWithSameContent() {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+
+		assertThatThrownBy(() -> this.recorder.record(List.of(view, view)))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_EVENT));
+		assertThat(countRows(view.id())).isZero();
+	}
+
+	@Test
 	@DisplayName("빈 묶음은 아무것도 저장하지 않고 빈 결과를 돌려준다")
 	void returnsEmptyResultForEmptyBatch() {
 		BehaviorEventRecordResult result = this.recorder.record(List.of());

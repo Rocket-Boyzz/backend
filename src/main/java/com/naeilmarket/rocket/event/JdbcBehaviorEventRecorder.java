@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,6 +60,8 @@ public class JdbcBehaviorEventRecorder implements BehaviorEventRecorder {
 			where id = any(?)
 			""";
 
+	private static final String REPEATED_ID_MESSAGE = "한 요청에 같은 이벤트 id가 두 번 이상 있습니다.";
+
 	private final JdbcTemplate jdbc;
 
 	public JdbcBehaviorEventRecorder(JdbcTemplate jdbc) {
@@ -71,6 +74,7 @@ public class JdbcBehaviorEventRecorder implements BehaviorEventRecorder {
 		if (events.isEmpty()) {
 			return new BehaviorEventRecordResult(List.of(), List.of());
 		}
+		rejectRepeatedIds(events);
 		List<NewBehaviorEvent> normalized = events.stream().map(JdbcBehaviorEventRecorder::toDbPrecision).toList();
 		Set<UUID> inserted = insertIgnoringExisting(normalized);
 
@@ -82,6 +86,23 @@ public class JdbcBehaviorEventRecorder implements BehaviorEventRecorder {
 			(inserted.contains(event.id()) ? saved : duplicates).add(event.id());
 		}
 		return new BehaviorEventRecordResult(saved, duplicates);
+	}
+
+	/**
+	 * 한 묶음 안에 같은 id가 두 번 이상 있으면 어느 것을 저장할지 정할 수 없으므로 저장 전에 묶음 전체를 거부한다.
+	 */
+	private static void rejectRepeatedIds(List<NewBehaviorEvent> events) {
+		Set<UUID> seen = new HashSet<>();
+		Set<String> repeated = new LinkedHashSet<>();
+		for (NewBehaviorEvent event : events) {
+			if (!seen.add(event.id())) {
+				repeated.add(event.id().toString());
+			}
+		}
+		if (!repeated.isEmpty()) {
+			throw new BusinessException(ErrorCode.INVALID_EVENT, REPEATED_ID_MESSAGE,
+					Map.of(EVENT_IDS_DETAIL, List.copyOf(repeated)));
+		}
 	}
 
 	/**
