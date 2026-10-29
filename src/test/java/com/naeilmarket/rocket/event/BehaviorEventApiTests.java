@@ -394,6 +394,49 @@ class BehaviorEventApiTests {
 		assertThat(row(idOf(event))).containsEntry("quantity", null).containsEntry("virtualOrderId", null);
 	}
 
+	// ===== 참조 확인 =====
+
+	@Test
+	@DisplayName("없는 상품을 가리키는 이벤트가 있으면 400 INVALID_EVENT(그 이벤트 id 모두, 요청 순서)이고 묶음 전체를 저장하지 않는다")
+	void rejectsUnknownProduct() throws Exception {
+		Map<String, Object> valid = view();
+		Map<String, Object> unknownView = view();
+		unknownView.put("productId", UUID.randomUUID().toString());
+		Map<String, Object> unknownPurchase = purchase(1);
+		unknownPurchase.put("productId", UUID.randomUUID().toString());
+
+		MvcResult result = send(this.consumerId, unknownPurchase, valid, unknownView).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(detailKeys(result)).containsExactly(BehaviorEventRecorder.EVENT_IDS_DETAIL);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(unknownPurchase), idOf(unknownView));
+		assertThat(countRows(idOf(valid))).isZero();
+	}
+
+	@Test
+	@DisplayName("숨김(hidden) 상품의 이벤트는 이번 범위에서 막지 않는다")
+	void acceptsHiddenProduct() throws Exception {
+		this.jdbc.update("update product set status = 'hidden' where id = ?", this.productId);
+		Map<String, Object> event = view();
+
+		send(this.consumerId, event).andExpect(status().isAccepted());
+
+		assertThat(countRows(idOf(event))).isOne();
+	}
+
+	@Test
+	@DisplayName("categoryId는 받은 시점의 상품 카테고리로 채운다")
+	void fillsCategoryAtReceiptTime() throws Exception {
+		int movedCategoryId = insertCategory();
+		this.jdbc.update("update product set \"categoryId\" = ? where id = ?", movedCategoryId, this.productId);
+		Map<String, Object> event = view();
+
+		send(this.consumerId, event).andExpect(status().isAccepted());
+
+		assertThat(row(idOf(event))).containsEntry("categoryId", movedCategoryId);
+	}
+
 	// ===== 도우미 =====
 
 	private Map<String, Object> event(BehaviorEventType type) {

@@ -3,7 +3,6 @@ package com.naeilmarket.rocket.event;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import tools.jackson.databind.JsonNode;
@@ -56,14 +55,36 @@ public class BehaviorEventService {
 		UUID consumerId = Ownership.requireConsumer(account);
 		Consumer consumer = activeConsumer(consumerId);
 		List<ReceivedEvent> received = ReceivedEventParser.parseAll(events);
-		Map<UUID, Product> productsById = this.products
-			.findAllById(received.stream().map(ReceivedEvent::productId).distinct().toList())
-			.stream()
-			.collect(Collectors.toMap(Product::getId, Function.identity()));
+		Map<UUID, Integer> categoryByProduct = categoriesOf(received);
+		rejectBrokenReferences(received, categoryByProduct);
 		List<NewBehaviorEvent> toRecord = received.stream()
-			.map((event) -> event.toNew(consumer, productsById.get(event.productId()).getCategoryId()))
+			.map((event) -> event.toNew(consumer, categoryByProduct.get(event.productId())))
 			.toList();
 		return this.recorder.record(toRecord);
+	}
+
+	/**
+	 * 묶음이 가리키는 상품의 현재 세부 카테고리. 상품마다 따로 읽지 않고 한 번에 읽는다. 없는 상품은 담기지 않는다.
+	 */
+	private Map<UUID, Integer> categoriesOf(List<ReceivedEvent> received) {
+		List<UUID> productIds = received.stream().map(ReceivedEvent::productId).distinct().toList();
+		return this.products.findAllById(productIds)
+			.stream()
+			.collect(Collectors.toMap(Product::getId, Product::getCategoryId));
+	}
+
+	/**
+	 * 저장기({@link BehaviorEventRecorder})는 외래 키를 업무 오류로 바꾸지 않으므로 저장 전에 확인한다. 문제가 된 이벤트를 요청 순서대로
+	 * 모두 담아 거부한다. 숨김(hidden) 상품은 여기서 막지 않는다.
+	 */
+	private static void rejectBrokenReferences(List<ReceivedEvent> received, Map<UUID, Integer> categoryByProduct) {
+		List<String> brokenIds = received.stream()
+			.filter((event) -> !categoryByProduct.containsKey(event.productId()))
+			.map((event) -> event.id().toString())
+			.toList();
+		if (!brokenIds.isEmpty()) {
+			throw ReceivedEventParser.invalidEvent(brokenIds);
+		}
 	}
 
 	/**
