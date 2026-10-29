@@ -449,6 +449,18 @@ class ShoppingProductApiTests {
 		assertThat(body(result)).doesNotContain(name).doesNotContain(hidden.toString());
 	}
 
+	@ParameterizedTest(name = "productId={0}")
+	@ValueSource(strings = { "not-a-uuid", "123", "8f14e45f-ceea-467f-a8f5" })
+	@DisplayName("productId가 UUID 형식이 아니면 404가 아니라 400 INVALID_INPUT이다")
+	void detailRejectsMalformedProductId(String productId) throws Exception {
+		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS + "/" + productId))).andReturn();
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(400);
+		String body = body(result);
+		assertThat((String) JsonPath.read(body, "$.error.code")).isEqualTo("INVALID_INPUT");
+		assertThat((String) JsonPath.read(body, "$.error.requestId")).startsWith("req_");
+	}
+
 	// ===== 인증·역할 =====
 
 	@Test
