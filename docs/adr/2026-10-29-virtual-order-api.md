@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: 문주현
-- 관련: Jira ROC-112(선행 ROC-111, 후속 ROC-126·ROC-128·ROC-117), Confluence 백엔드 API 명세서 §8·§9·§14 · 데이터 스키마 `virtualOrder`·`virtualOrderItem` · 공통 ADR-012·ADR-015 · FR-026 · BR-001, `2026-10-29-role-access-rules.md`, `2026-10-29-product-review-submit-approve.md`
+- 관련: Jira ROC-112(선행 ROC-111, 후속 ROC-126·ROC-128·ROC-117), Confluence 백엔드 API 명세서 §8·§9·§14 · 데이터 스키마 `virtualOrder`·`virtualOrderItem` · 공통 ADR-012·ADR-015·ADR-028 · FR-026 · BR-001, `2026-10-29-role-access-rules.md`, `2026-10-29-product-review-submit-approve.md`
 
 ## 배경
 API 명세서 §8 [초안]은 `POST /virtual-orders`의 요청·응답과 오류 3개(`PRODUCT_NOT_LISTED`·`INVALID_QUANTITY`·`CONSUMER_ONLY`)만 정했다.
