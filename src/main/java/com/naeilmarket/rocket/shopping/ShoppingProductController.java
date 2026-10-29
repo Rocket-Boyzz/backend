@@ -12,7 +12,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.naeilmarket.rocket.shopping.ShoppingProductService.ShoppingProductPage;
 
 /**
- * 장보기 상품 목록·상세 API(API 명세서 §8).
+ * 장보기 상품 목록·상세 API(API 명세서 §8). 소비자·운영자가 부르고 기업은 부를 수 없다.
+ * 역할 확인은 경로 규칙(ROC-110)이 맡고, 지금은 인증(비회원 401)만 확인한다.
  */
 @RestController
 @RequestMapping("/api/v1/products")
