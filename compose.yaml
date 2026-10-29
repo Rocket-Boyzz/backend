@@ -1,0 +1,22 @@
+# 로컬 개발용 PostgreSQL 17. 접속 정보는 같은 폴더의 .env에서 읽는다(.env.example 참고).
+# 실행: docker compose up -d  /  정리(데이터까지): docker compose down -v
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${DB_NAME:?DB_NAME을 .env에 설정하세요}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME을 .env에 설정하세요}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD를 .env에 설정하세요}
+    ports:
+      # 같은 네트워크의 다른 기기에 열리지 않도록 이 PC(127.0.0.1)에만 연다.
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

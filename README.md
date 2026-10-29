@@ -10,19 +10,48 @@
 | Java | 21 |
 | 빌드 | Gradle (Groovy DSL), wrapper 9.8.2 |
 | 패키지 | `com.naeilmarket.rocket` |
-| 의존성 | Spring Web MVC, Validation, Spring Data JPA, H2, Actuator, DevTools |
+| DB | PostgreSQL 17, 스키마는 Flyway 마이그레이션(`src/main/resources/db/migration`) |
+| 의존성 | Spring Web MVC, Validation, Spring Data JPA, Flyway, PostgreSQL JDBC, Actuator, DevTools, Testcontainers(테스트) |
 
 ## 실행
 
-```bash
-./gradlew bootRun
-```
+필요한 것: Java 21, Docker.
+
+1. 환경변수 파일을 만듭니다. `.env`는 커밋하지 않습니다.
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   `.env`에 값을 채웁니다. `DB_URL`은 `jdbc:postgresql://localhost:<DB_PORT>/<DB_NAME>` 형식입니다. 5432 포트를 이미 쓰고 있으면 `DB_PORT`와 `DB_URL`의 포트를 함께 바꿉니다.
+
+   | 키 | 내용 |
+   |---|---|
+   | `DB_NAME` | compose가 만드는 DB 이름 |
+   | `DB_PORT` | 호스트에 열 포트(비우면 5432) |
+   | `DB_URL` | 애플리케이션 JDBC URL |
+   | `DB_USERNAME`, `DB_PASSWORD` | DB 계정. compose가 같은 값으로 계정을 만듭니다 |
+
+2. 로컬 PostgreSQL 17을 띄웁니다.
+
+   ```bash
+   docker compose up -d
+   ```
+
+3. 애플리케이션을 실행합니다. `.env`를 읽어 DB에 접속하고, 기동할 때 Flyway가 아직 적용되지 않은 마이그레이션을 적용합니다.
+
+   ```bash
+   ./gradlew bootRun
+   ```
+
+배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`)를 넣습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류).
+
+DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼륨까지 지운 뒤 다시 띄웁니다.
 
 | 주소 | 내용 |
 |---|---|
 | `GET http://localhost:8080/api/v1/hello?name=장보기왕` | 샘플 API |
 | `POST http://localhost:8080/api/v1/hello` (`{"name":"장보기왕"}`) | 요청 본문 검증 샘플 |
-| `http://localhost:8080/h2-console` | H2 콘솔 (JDBC URL `jdbc:h2:mem:rocket`, 사용자 `sa`) |
 | `http://localhost:8080/actuator/health` | 상태 확인 |
 
 테스트:
@@ -30,6 +59,17 @@
 ```bash
 ./gradlew test
 ```
+
+DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 컨테이너를 띄우므로 Docker가 실행 중이어야 합니다. compose DB가 아니라 테스트용으로 띄운 빈 컨테이너에 접속합니다. `@WebMvcTest`는 DB 없이 돕니다.
+
+## DB 스키마
+
+- 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
+- 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
+- Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
+- 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
+  - `@Table(name = "productDraft")`, `@JoinColumn(name = "companyId")`
+- DB 스키마를 바꾸면 Confluence 데이터 스키마 문서도 함께 고칩니다.
 
 ## 오류 응답
 
@@ -55,6 +95,9 @@
 ## 구조
 
 ```
+src/main/resources/db/migration/
+└── V1__init_schema.sql                      초기 스키마(표 15개)
+
 src/main/java/com/naeilmarket/rocket/
 ├── RocketApplication.java
 ├── controller/HelloController.java        샘플 API (기능 API를 만들면 삭제)
@@ -68,9 +111,8 @@ src/main/java/com/naeilmarket/rocket/
 
 ## 다음 단계
 
-설계 문서(데이터 스키마·아키텍처) 기준으로는 H2 대신 PostgreSQL 17을 쓰고, 다음 의존성이 더 필요합니다.
+설계 문서(데이터 스키마·아키텍처) 기준으로 다음 의존성이 더 필요합니다.
 
 - Spring Security와 JWT(소비자·기업·운영자 역할 구분)
-- PostgreSQL 드라이버, Flyway(스키마 이관), Testcontainers(PostgreSQL 전용 타입 테스트)
 - Spring Data Redis(AI 작업 상태·중복 요청 방지), RestClient(AI 서버 호출)
 - S3 업로드(AWS SDK), scrypt 비밀번호 해시(Bouncy Castle)
