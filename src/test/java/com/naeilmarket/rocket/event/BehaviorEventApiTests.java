@@ -437,6 +437,56 @@ class BehaviorEventApiTests {
 		assertThat(row(idOf(event))).containsEntry("categoryId", movedCategoryId);
 	}
 
+	@Test
+	@DisplayName("없는 가상 주문과 다른 소비자의 가상 주문은 같은 400 INVALID_EVENT로 거부해 주문이 있는지 드러내지 않는다")
+	void rejectsUnknownOrOthersOrderAlike() throws Exception {
+		Map<String, Object> unknownOrder = purchase(1);
+		unknownOrder.put("virtualOrderId", UUID.randomUUID().toString());
+		Map<String, Object> othersOrder = purchase(1);
+		othersOrder.put("virtualOrderId", insertVirtualOrder(insertConsumer("active")).toString());
+
+		MvcResult unknown = send(this.consumerId, unknownOrder).andReturn();
+		MvcResult others = send(this.consumerId, othersOrder).andReturn();
+
+		assertError(unknown, 400, ErrorCode.INVALID_EVENT);
+		assertError(others, 400, ErrorCode.INVALID_EVENT);
+		Map<String, Object> unknownDetails = JsonPath.read(body(unknown), "$.error.details");
+		Map<String, Object> othersDetails = JsonPath.read(body(others), "$.error.details");
+		assertThat(unknownDetails)
+			.isEqualTo(Map.of(BehaviorEventRecorder.EVENT_IDS_DETAIL, List.of(idOf(unknownOrder))));
+		assertThat(othersDetails).isEqualTo(Map.of(BehaviorEventRecorder.EVENT_IDS_DETAIL, List.of(idOf(othersOrder))));
+		assertThat(countRows(idOf(unknownOrder))).isZero();
+		assertThat(countRows(idOf(othersOrder))).isZero();
+	}
+
+	@Test
+	@DisplayName("상품·가상 주문 참조가 틀린 이벤트를 한 오류에 요청 순서대로 모두 담고 묶음 전체를 저장하지 않는다")
+	void reportsEveryBrokenReferenceInRequestOrder() throws Exception {
+		Map<String, Object> valid = purchase(1);
+		Map<String, Object> othersOrder = purchase(1);
+		othersOrder.put("virtualOrderId", insertVirtualOrder(insertConsumer("active")).toString());
+		Map<String, Object> unknownProduct = view();
+		unknownProduct.put("productId", UUID.randomUUID().toString());
+
+		MvcResult result = send(this.consumerId, othersOrder, valid, unknownProduct).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(othersOrder), idOf(unknownProduct));
+		assertThat(countRows(idOf(valid))).isZero();
+	}
+
+	@Test
+	@DisplayName("같은 가상 주문을 가리키는 여러 구매 이벤트를 함께 받는다")
+	void acceptsSeveralPurchasesOfSameOrder() throws Exception {
+		Map<String, Object> first = purchase(1);
+		Map<String, Object> second = purchase(3);
+
+		MvcResult result = send(this.consumerId, first, second).andExpect(status().isAccepted()).andReturn();
+
+		assertThat(ids(result, "$.saved")).containsExactly(idOf(first), idOf(second));
+	}
+
 	// ===== 도우미 =====
 
 	private Map<String, Object> event(BehaviorEventType type) {
