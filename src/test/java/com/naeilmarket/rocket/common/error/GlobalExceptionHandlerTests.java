@@ -14,6 +14,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,6 +24,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+
+import com.naeilmarket.rocket.common.security.SecurityConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -36,8 +39,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 예외 종류마다 공통 상태 표의 HTTP 상태와 code가 나오는지, 오류 본문의 requestId가
  * X-Request-Id 응답 헤더와 같은지 확인한다.
  */
+// 테스트 경로(/test/**)는 공개 경로가 아니라 인증된 사용자로 부른다. 보안 설정은 실제 것을 그대로 쓴다.
 @WebMvcTest(GlobalExceptionHandlerTests.ThrowingController.class)
-@Import(GlobalExceptionHandlerTests.ThrowingController.class)
+@Import({ GlobalExceptionHandlerTests.ThrowingController.class, SecurityConfig.class })
+@WithMockUser
 class GlobalExceptionHandlerTests {
 
 	@Autowired
