@@ -255,19 +255,52 @@ class VirtualOrderApiTests {
 			.isEqualTo(2_400);
 	}
 
-	@Test
-	@DisplayName("주문해도 행동 이벤트(virtual_purchase)는 만들지 않는다. 구매 이벤트는 브라우저가 POST /events로 따로 보낸다")
-	void doesNotWriteBehaviorEvent() throws Exception {
-		UUID consumerId = insertConsumer("active");
-		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+	// ===== 구매 이벤트 (ROC-117, 공통 ADR-028) =====
 
-		MvcResult result = order(consumerId, directOrder(productId, 1)).andExpect(status().isCreated()).andReturn();
+	@Test
+	@DisplayName("ROC-117: 주문을 저장하면 품목마다 virtual_purchase 1건을 주문 항목·주문·프로필·상품 카테고리 값으로 기록한다")
+	void recordsVirtualPurchasePerItem() throws Exception {
+		UUID consumerId = insertConsumer("active", "30대", "남");
+		int noodleCategory = insertCategory();
+		int dumplingCategory = insertCategory();
+		UUID noodle = insertProduct(noodleCategory, "불맛 마라 비빔면", 4_500, "listed");
+		UUID dumpling = insertProduct(dumplingCategory, "새우 물만두", 6_900, "listed");
+
+		MvcResult result = order(consumerId, """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":2},{"productId":"%s","quantity":1}]}"""
+			.formatted(noodle, dumpling))
+			.andExpect(status().isCreated())
+			.andReturn();
 
 		UUID orderId = UUID.fromString(JsonPath.read(body(result), "$.id"));
-		assertThat(this.jdbc.queryForObject("""
-				select count(*) from "behaviorEvent" where "consumerId" = ? or "virtualOrderId" = ?""", Integer.class,
-				consumerId, orderId))
-			.isZero();
+		Instant createdAt = Instant.parse(JsonPath.read(body(result), "$.createdAt"));
+		List<Map<String, Object>> events = this.jdbc.queryForList("""
+				select id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender, "presentedPrice",
+				  quantity, "virtualOrderId", "occurredAt", "receivedAt"
+				from "behaviorEvent" where "virtualOrderId" = ? order by "presentedPrice" asc""", orderId);
+		assertThat(events).hasSize(2);
+		assertPurchaseEvent(events.get(0), consumerId, noodle, noodleCategory, 4_500, 2, orderId, createdAt);
+		assertPurchaseEvent(events.get(1), consumerId, dumpling, dumplingCategory, 6_900, 1, orderId, createdAt);
+		assertThat(events.get(0).get("id")).isNotEqualTo(events.get(1).get("id"));
+		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"consumerId\" = ?",
+				Integer.class, consumerId))
+			.isEqualTo(2);
+	}
+
+	private static void assertPurchaseEvent(Map<String, Object> event, UUID consumerId, UUID productId, int categoryId,
+			int presentedPrice, int quantity, UUID orderId, Instant createdAt) {
+		assertThat(event).containsEntry("eventType", "virtual_purchase")
+			.containsEntry("consumerId", consumerId)
+			.containsEntry("productId", productId)
+			.containsEntry("categoryId", categoryId)
+			.containsEntry("ageGroup", "30대")
+			.containsEntry("gender", "남")
+			.containsEntry("presentedPrice", presentedPrice)
+			.containsEntry("quantity", quantity)
+			.containsEntry("virtualOrderId", orderId);
+		assertThat(event.get("id")).isInstanceOf(UUID.class);
+		assertThat(((Timestamp) event.get("occurredAt")).toInstant()).isEqualTo(createdAt);
+		assertThat(event.get("receivedAt")).isNotNull();
 	}
 
 	// ===== 권한·계정 상태 =====
@@ -587,9 +620,13 @@ class VirtualOrderApiTests {
 	}
 
 	private UUID insertConsumer(String status) {
+		return insertConsumer(status, "20대", "여");
+	}
+
+	private UUID insertConsumer(String status, String ageGroup, String gender) {
 		return this.jdbc.queryForObject("""
-				insert into consumer (nickname, "ageGroup", gender, status) values (?, '20대', '여', ?) returning id""",
-				UUID.class, "소비자-" + UUID.randomUUID(), status);
+				insert into consumer (nickname, "ageGroup", gender, status) values (?, ?, ?, ?) returning id""",
+				UUID.class, "소비자-" + UUID.randomUUID(), ageGroup, gender, status);
 	}
 
 	/** 대분류(depth 1) 카테고리를 새로 넣는다. */

@@ -18,6 +18,9 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.consumer.Consumer;
 import com.naeilmarket.rocket.consumer.ConsumerRepository;
+import com.naeilmarket.rocket.event.BehaviorEventRecorder;
+import com.naeilmarket.rocket.event.BehaviorEventType;
+import com.naeilmarket.rocket.event.NewBehaviorEvent;
 import com.naeilmarket.rocket.virtualorder.VirtualOrderRequestValidator.OrderLine;
 import com.naeilmarket.rocket.virtualorder.VirtualOrderStore.ListedProduct;
 
@@ -27,8 +30,8 @@ import com.naeilmarket.rocket.virtualorder.VirtualOrderStore.ListedProduct;
  * <ul>
  * <li>가격·합계는 지금 진열 중인 상품 가격으로 서버가 계산한다. 클라이언트가 보낸 가격은 받지 않는다.</li>
  * <li>주문 1행과 항목마다 1행(주문 당시 상품명·가격 스냅샷)을 한 트랜잭션에서 넣는다.</li>
- * <li>구매 행동 이벤트(virtual_purchase)는 아직 만들지 않는다. 공통 ADR-028에 따라 ROC-117에서 주문을 저장하는
- * 같은 트랜잭션에서 품목마다 기록한다.</li>
+ * <li>구매 행동 이벤트(virtual_purchase)는 주문을 저장하는 같은 트랜잭션에서 품목마다 1건씩
+ * {@link BehaviorEventRecorder}로 기록한다(공통 ADR-028, ROC-117). 주문과 이벤트는 함께 저장되거나 함께 롤백된다.</li>
  * </ul>
  */
 @Service
@@ -40,11 +43,14 @@ public class VirtualOrderService {
 
 	private final ConsumerRepository consumers;
 
+	private final BehaviorEventRecorder eventRecorder;
+
 	VirtualOrderService(VirtualOrderStore store, VirtualOrderNumberGenerator orderNumbers,
-			ConsumerRepository consumers) {
+			ConsumerRepository consumers, BehaviorEventRecorder eventRecorder) {
 		this.store = store;
 		this.orderNumbers = orderNumbers;
 		this.consumers = consumers;
+		this.eventRecorder = eventRecorder;
 	}
 
 	/**
@@ -58,7 +64,7 @@ public class VirtualOrderService {
 	 */
 	@Transactional
 	public VirtualOrderResponse place(AuthenticatedAccount account, VirtualOrderRequest request) {
-		checkConsumer(account);
+		Consumer consumer = checkConsumer(account);
 		List<OrderLine> lines = VirtualOrderRequestValidator.validate(request);
 
 		Map<UUID, ListedProduct> products = this.store
@@ -67,6 +73,7 @@ public class VirtualOrderService {
 			.collect(Collectors.toMap(ListedProduct::id, Function.identity()));
 
 		List<VirtualOrderResponse.Item> items = new ArrayList<>(lines.size());
+		List<ListedProduct> orderedProducts = new ArrayList<>(lines.size());
 		int totalAmount = 0;
 		for (OrderLine line : lines) {
 			ListedProduct product = products.get(line.productId());
@@ -75,6 +82,7 @@ public class VirtualOrderService {
 				throw new BusinessException(ErrorCode.PRODUCT_NOT_LISTED);
 			}
 			items.add(new VirtualOrderResponse.Item(product.id(), product.name(), product.price(), line.quantity()));
+			orderedProducts.add(product);
 			totalAmount = Math.addExact(totalAmount, Math.multiplyExact(product.price(), line.quantity()));
 		}
 
@@ -86,6 +94,7 @@ public class VirtualOrderService {
 		UUID orderId = this.store.insertOrder(orderNo, account.id(), request.purchasePath(), totalAmount,
 				request.payLabel(), createdAt);
 		this.store.insertItems(orderId, items);
+		recordPurchaseEvents(consumer, orderId, createdAt, items, orderedProducts);
 		return new VirtualOrderResponse(orderId, orderNo, request.purchasePath(), totalAmount, request.payLabel(),
 				items, createdAt);
 	}
@@ -94,7 +103,7 @@ public class VirtualOrderService {
 	 * 주문할 수 있는 소비자인지 확인한다. accessToken은 탈퇴 뒤에도 만료까지 유효하므로(ADR-008) 주문 트랜잭션에서
 	 * 계정 상태를 다시 본다. 계정이 없으면 토큰 갱신(TokenRefreshService)과 같이 401로 둔다.
 	 */
-	private void checkConsumer(AuthenticatedAccount account) {
+	private Consumer checkConsumer(AuthenticatedAccount account) {
 		// 기업·운영자는 경로 규칙(RoleAccessRules)이 먼저 403 CONSUMER_ONLY로 막는다. 여기는 규칙이 빠졌을 때를 대비한
 		// 이중 확인이다(공통 FORBIDDEN).
 		UUID consumerId = Ownership.requireConsumer(account);
@@ -103,6 +112,31 @@ public class VirtualOrderService {
 		if (consumer.isWithdrawn()) {
 			throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
 		}
+		return consumer;
+	}
+
+	/**
+	 * 주문 항목마다 virtual_purchase 이벤트 1건을 기록한다(공통 ADR-028 결정 1·3). 값 출처:
+	 * <ul>
+	 * <li>id: 서버가 만든 UUID</li>
+	 * <li>productId·presentedPrice·quantity: 그 주문 항목, categoryId: 주문 시점 상품의 세부 카테고리</li>
+	 * <li>virtualOrderId: 이 주문, occurredAt: 주문 createdAt</li>
+	 * <li>consumerId·ageGroup·gender: 토큰의 계정과 그 프로필</li>
+	 * </ul>
+	 * 저장기의 부르는 쪽 조건은 이 트랜잭션이 지킨다. 격리 수준은 기본값 READ COMMITTED이고 저장기는 이 트랜잭션에 합류한다.
+	 * 외래 키(소비자·진열 상품·상품의 카테고리·방금 넣은 주문)와 CHECK(가격 &gt; 0, 수량 1~99)는 위에서 이미 확인했고,
+	 * 주문은 이 소비자로 방금 넣었으므로 소유도 맞다.
+	 */
+	private void recordPurchaseEvents(Consumer consumer, UUID orderId, Instant createdAt,
+			List<VirtualOrderResponse.Item> items, List<ListedProduct> orderedProducts) {
+		List<NewBehaviorEvent> events = new ArrayList<>(items.size());
+		for (int i = 0; i < items.size(); i++) {
+			VirtualOrderResponse.Item item = items.get(i);
+			events.add(new NewBehaviorEvent(UUID.randomUUID(), BehaviorEventType.VIRTUAL_PURCHASE, consumer.getId(),
+					item.productId(), orderedProducts.get(i).categoryId(), consumer.getAgeGroup(), consumer.getGender(),
+					item.presentedPrice(), item.quantity(), orderId, createdAt));
+		}
+		this.eventRecorder.record(events);
 	}
 
 }
