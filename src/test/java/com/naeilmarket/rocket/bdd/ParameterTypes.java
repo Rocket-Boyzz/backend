@@ -1,0 +1,18 @@
+package com.naeilmarket.rocket.bdd;
+
+import io.cucumber.java.ParameterType;
+
+/**
+ * 여러 영역의 문장이 함께 쓰는 매개변수 형식.
+ */
+public class ParameterTypes {
+
+	/**
+	 * "3,000"처럼 천 단위 쉼표가 있는 원 단위 금액. 쉼표 없는 "300"도 받는다. {@code {int}}는 쉼표에서 끊긴다.
+	 */
+	@ParameterType("\\d{1,3}(?:,\\d{3})*")
+	public int amount(String value) {
+		return Integer.parseInt(value.replace(",", ""));
+	}
+
+}
