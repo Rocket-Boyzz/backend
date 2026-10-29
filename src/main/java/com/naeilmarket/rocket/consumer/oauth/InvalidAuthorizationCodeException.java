@@ -1,6 +1,6 @@
 package com.naeilmarket.rocket.consumer.oauth;
 
-import com.naeilmarket.rocket.consumer.OAuthProvider;
+import com.naeilmarket.rocket.consumer.entity.OAuthProvider;
 
 /**
  * 제공자가 사용자가 보낸 값(인가 코드, 또는 인가 요청과 다른 redirectUri)을 거부했다. 사용자가 소셜 로그인을 다시 하면

@@ -1,6 +1,6 @@
 package com.naeilmarket.rocket.consumer.oauth;
 
-import com.naeilmarket.rocket.consumer.OAuthProvider;
+import com.naeilmarket.rocket.consumer.entity.OAuthProvider;
 
 /**
  * 제공자 호출이 사용자가 고칠 수 없는 이유로 실패했다(네트워크·제한 시간 초과·5xx·응답 형식 이상·클라이언트 인증 실패).

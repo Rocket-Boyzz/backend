@@ -1,6 +1,6 @@
 package com.naeilmarket.rocket.consumer.oauth;
 
-import com.naeilmarket.rocket.consumer.OAuthProvider;
+import com.naeilmarket.rocket.consumer.entity.OAuthProvider;
 
 /**
  * 소셜 로그인 제공자 하나와의 통신. 인가 코드를 제공자 토큰으로 바꾼 뒤 사용자 정보 API에서 고유 ID만 꺼낸다

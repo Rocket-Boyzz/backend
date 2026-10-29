@@ -9,6 +9,7 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
+import com.naeilmarket.rocket.common.config.SecurityConfig;
 import com.naeilmarket.rocket.common.error.ErrorCode;
 
 /**
@@ -23,7 +24,7 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
  * <li>역할은 맞지만 다른 기업·소비자의 자원인지는 경로로 알 수 없다. 서비스에서 {@link Ownership}으로 확인한다.</li>
  * </ul>
  */
-final class RoleAccessRules {
+public final class RoleAccessRules {
 
 	private static final String API = "/api/v1";
 
@@ -36,7 +37,7 @@ final class RoleAccessRules {
 	/**
 	 * 가입용 토큰(signupToken)으로 인증된 주체의 권한 이름({@code ROLE_SIGNUP}). 계정 역할이 아니라 가입 완료 경로에서만 쓴다.
 	 */
-	static final String SIGNUP = "SIGNUP";
+	public static final String SIGNUP = "SIGNUP";
 
 	/**
 	 * 소비자만 쓰는 가상 주문(#27~29)·행동 이벤트(#30). 기업·운영자가 부르면 {@code CONSUMER_ONLY}로 거부한다(명세 오류 표).
@@ -49,7 +50,7 @@ final class RoleAccessRules {
 	 * 가입 완료(#2). 이 경로에서만 가입용 토큰을 인증 수단으로 받는다(SecurityConfig, ADR 2026-10-29-oauth-social-login).
 	 * 소비자 accessToken도 통과시켜 컨트롤러가 409 CONFLICT(이미 가입)로 응답한다.
 	 */
-	static final RequestMatcher SIGNUP_PROFILE_PATH = path(HttpMethod.PUT, "/consumers/me/profile");
+	public static final RequestMatcher SIGNUP_PROFILE_PATH = path(HttpMethod.PUT, "/consumers/me/profile");
 
 	/**
 	 * 내 계정 조회(#3)와 그 밖의 {@code /consumers/me} 하위 경로. 가입 완료(#2, PUT profile)는 {@link #SIGNUP_PROFILE_PATH}가
@@ -77,7 +78,7 @@ final class RoleAccessRules {
 	/**
 	 * 공개 경로 다음, {@code anyRequest()} 앞에 적용한다.
 	 */
-	static void apply(
+	public static void apply(
 			AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry authorize) {
 		authorize.requestMatchers(CONSUMER_ONLY_PATHS)
 			.hasRole(CONSUMER)
@@ -98,7 +99,7 @@ final class RoleAccessRules {
 	/**
 	 * 역할이 맞지 않아 거부할 때 쓸 코드. 가상 주문·행동 이벤트는 {@code CONSUMER_ONLY}, 나머지는 공통 {@code FORBIDDEN}.
 	 */
-	static ErrorCode deniedCode(HttpServletRequest request) {
+	public static ErrorCode deniedCode(HttpServletRequest request) {
 		return CONSUMER_ONLY_PATHS.matches(request) ? ErrorCode.CONSUMER_ONLY : ErrorCode.FORBIDDEN;
 	}
 

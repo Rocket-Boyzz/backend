@@ -1,0 +1,177 @@
+package com.naeilmarket.rocket.product.entity;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+/**
+ * 진열 상품("product"). 소비자 장보기 목록에 나오는 상품이다. 테스트 상품(upcoming)은 운영자 승인 때만 행이 생긴다
+ * (ADR-009, BR-002). 진열된 상품의 내용은 수정하지 않는다(03 BR-018).
+ *
+ * <p>
+ * 브랜드명·회사명 컬럼이 없다(BR-003). 테스트 상품의 {@code companyId}는 소유 확인·대시보드용이고, 소비자 응답(공개 상품 API,
+ * ROC-111)에는 {@code status = listed}인 상품만 싣고 {@code companyId}·회사명을 넣지 않는다.
+ */
+@Entity
+@Table(name = "product")
+public class Product {
+
+	public static final String TYPE_UPCOMING = "upcoming";
+
+	public static final String STATUS_LISTED = "listed";
+
+	@Id
+	@GeneratedValue(strategy = GenerationType.UUID)
+	private UUID id;
+
+	@Column(nullable = false, updatable = false)
+	private String productType;
+
+	@Column(nullable = false)
+	private Integer categoryId;
+
+	// 테스트 상품만. 기존 상품(existing)은 NULL
+	@Column(updatable = false)
+	private UUID companyId;
+
+	@Column(nullable = false)
+	private String name;
+
+	@Column(nullable = false)
+	private int price;
+
+	@Column(nullable = false)
+	private String unitLabel;
+
+	@Column(nullable = false)
+	private String description;
+
+	// PostgreSQL text[]
+	@JdbcTypeCode(SqlTypes.ARRAY)
+	@Column(nullable = false)
+	private List<String> keywords;
+
+	@Column(nullable = false)
+	private UUID mainProductImageId;
+
+	// 진열에 쓰인(승인된) 수정본. 테스트 상품만
+	private UUID publishedProductRevisionId;
+
+	@Column(nullable = false)
+	private String status;
+
+	// 처음 진열된 시각 = 반응 수집 시작일
+	@Column(nullable = false, updatable = false)
+	private Instant listedAt;
+
+	@Column(nullable = false, updatable = false)
+	private Instant createdAt;
+
+	@Column(nullable = false)
+	private Instant updatedAt;
+
+	protected Product() {
+	}
+
+	private Product(String productType, Integer categoryId, UUID companyId, String name, int price,
+			String unitLabel, String description, List<String> keywords, UUID mainProductImageId,
+			UUID publishedProductRevisionId, Instant now) {
+		this.productType = productType;
+		this.categoryId = categoryId;
+		this.companyId = companyId;
+		this.name = name;
+		this.price = price;
+		this.unitLabel = unitLabel;
+		this.description = description;
+		this.keywords = List.copyOf(keywords);
+		this.mainProductImageId = mainProductImageId;
+		this.publishedProductRevisionId = publishedProductRevisionId;
+		this.status = STATUS_LISTED;
+		this.listedAt = now;
+		this.createdAt = now;
+		this.updatedAt = now;
+	}
+
+	/**
+	 * 승인된 수정본으로 테스트 상품을 바로 진열 상태로 만든다. 값은 승인 대상 수정본의 것을 그대로 옮긴다.
+	 * @param companyId 등록 건의 소유 기업. 회사명·사업자등록번호는 옮기지 않는다(BR-003)
+	 * @param description 소개문. 수정본 소개문이 비어 있으면 호출한 쪽이 기업 상품 설명을 넘긴다(08)
+	 * @param now 진열 시각(listedAt·createdAt·updatedAt)
+	 */
+	public static Product listUpcoming(UUID companyId, Integer categoryId, String name, int price, String unitLabel,
+			String description, List<String> keywords, UUID mainProductImageId, UUID publishedProductRevisionId,
+			Instant now) {
+		return new Product(TYPE_UPCOMING, categoryId, companyId, name, price, unitLabel, description, keywords,
+				mainProductImageId, publishedProductRevisionId, now);
+	}
+
+	public UUID getId() {
+		return this.id;
+	}
+
+	public String getProductType() {
+		return this.productType;
+	}
+
+	public Integer getCategoryId() {
+		return this.categoryId;
+	}
+
+	public UUID getCompanyId() {
+		return this.companyId;
+	}
+
+	public String getName() {
+		return this.name;
+	}
+
+	public int getPrice() {
+		return this.price;
+	}
+
+	public String getUnitLabel() {
+		return this.unitLabel;
+	}
+
+	public String getDescription() {
+		return this.description;
+	}
+
+	public List<String> getKeywords() {
+		return this.keywords;
+	}
+
+	public UUID getMainProductImageId() {
+		return this.mainProductImageId;
+	}
+
+	public UUID getPublishedProductRevisionId() {
+		return this.publishedProductRevisionId;
+	}
+
+	public String getStatus() {
+		return this.status;
+	}
+
+	public Instant getListedAt() {
+		return this.listedAt;
+	}
+
+	public Instant getCreatedAt() {
+		return this.createdAt;
+	}
+
+	public Instant getUpdatedAt() {
+		return this.updatedAt;
+	}
+
+}

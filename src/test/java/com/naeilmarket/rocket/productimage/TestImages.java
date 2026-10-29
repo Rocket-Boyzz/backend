@@ -12,10 +12,12 @@ import java.util.zip.CRC32;
 
 import javax.imageio.ImageIO;
 
+import com.naeilmarket.rocket.productimage.service.ImageFormat;
+
 /**
  * 테스트용 이미지. JPEG·PNG는 JDK ImageIO로 만든 실제 파일이고, WebP는 1×1 무손실(VP8L) 파일이다.
  */
-final class TestImages {
+public final class TestImages {
 
 	/** 1×1 무손실 WebP: RIFF(길이 26) + WEBP + VP8L 청크(13바이트 + 짝수 맞춤 1바이트). */
 	private static final byte[] WEBP_1X1 = HexFormat.of()
@@ -26,7 +28,7 @@ final class TestImages {
 	private TestImages() {
 	}
 
-	static byte[] of(ImageFormat format) {
+	public static byte[] of(ImageFormat format) {
 		return switch (format) {
 			case JPEG -> encode("jpg");
 			case PNG -> encode("png");
@@ -37,7 +39,7 @@ final class TestImages {
 	/**
 	 * 정확히 size바이트인 유효 구조 PNG. IEND 앞에 tEXt 청크(CRC 포함)를 넣어 크기를 맞춘다.
 	 */
-	static byte[] png(int size) {
+	public static byte[] png(int size) {
 		byte[] png = of(ImageFormat.PNG);
 		byte[] keyword = "Comment\0".getBytes(StandardCharsets.ISO_8859_1);
 		int textLength = size - png.length - 12;
@@ -61,7 +63,7 @@ final class TestImages {
 	/**
 	 * 형식의 앞부분(매직 바이트·첫 청크) 16바이트 뒤에 HTML을 붙인 파일. WebP는 RIFF 길이가 파일 길이와 맞지 않게 된다.
 	 */
-	static byte[] withHtmlTail(ImageFormat format) {
+	public static byte[] withHtmlTail(ImageFormat format) {
 		byte[] head = Arrays.copyOf(of(format), ImageFormat.HEAD_BYTES);
 		byte[] html = "<html><script>alert(1)</script></html>".getBytes(StandardCharsets.US_ASCII);
 		byte[] file = Arrays.copyOf(head, head.length + html.length);

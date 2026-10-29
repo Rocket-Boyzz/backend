@@ -32,6 +32,8 @@ import org.springframework.security.oauth2.jwt.JwtTypeValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
+import com.naeilmarket.rocket.common.config.JwtProperties;
+
 /**
  * JWT 발급·검증(ADR 2026-10-29-jwt-auth). HS256, 키는 {@link JwtProperties#secret()}.
  *
@@ -149,7 +151,7 @@ public class JwtTokenService {
 	/**
 	 * 검증을 마친 access·refresh 토큰에서 주체를 꺼낸다. 검증기가 sub·role 형식을 이미 확인했다.
 	 */
-	static AuthenticatedAccount toAccount(Jwt jwt) {
+	public static AuthenticatedAccount toAccount(Jwt jwt) {
 		return new AuthenticatedAccount(UUID.fromString(jwt.getSubject()),
 				AccountRole.fromCode(jwt.getClaimAsString(CLAIM_ROLE)).orElseThrow());
 	}
@@ -157,14 +159,14 @@ public class JwtTokenService {
 	/**
 	 * 검증을 마친 토큰이 가입용 토큰이면 {@code true}. {@link #accessOrSignupTokenDecoder()}가 돌려준 토큰을 나눌 때 쓴다.
 	 */
-	static boolean isSignupToken(Jwt jwt) {
+	public static boolean isSignupToken(Jwt jwt) {
 		return TYPE_SIGNUP.equals(jwt.getClaimAsString(CLAIM_TYPE));
 	}
 
 	/**
 	 * 검증을 마친 가입용 토큰에서 OAuth 확인 결과를 꺼낸다. 검증기가 provider·providerUid가 있는지 이미 확인했다.
 	 */
-	static SignupClaims toSignupClaims(Jwt jwt) {
+	public static SignupClaims toSignupClaims(Jwt jwt) {
 		return new SignupClaims(jwt.getClaimAsString(CLAIM_PROVIDER), jwt.getClaimAsString(CLAIM_PROVIDER_UID));
 	}
 
