@@ -16,6 +16,7 @@ API 명세서 §8 [초안]은 장보기 상품 목록(`GET /products`, 쿼리 `c
   - 목록 `{ items: [{ id, productType, categoryId, name, price, unitLabel, imageUrl }], nextCursor }`
   - 상세는 목록 항목 필드에 `description`을 더한 8개 필드다.
   - `imageUrl`은 필드만 두고 값은 항상 `null`이다. 이미지 주소 생성 규칙은 #48(ROC-121)이 병합된 뒤 붙인다.
+    - 처리됨(#48 병합 뒤): 대표 이미지(`product.mainProductImageId` → `productImage.storageKey`)의 공개 주소 `rocket.storage.public-base-url` + "/" + storageKey로 채운다(ROC-121 `2026-10-29-product-image-upload.md` 규칙). 이미지 업로드 응답과 같은 `ImageStorage.publicUrl`을 쓰고, 주소는 DB에 두지 않고 응답할 때 만든다.
 - 노출 범위는 `product.status = 'listed'` 하나만 본다.
   - `category.isOpen`과 기업 정지(`company.status = 'suspended'`)는 보지 않는다.
   - 운영자도 소비자와 같은 결과를 받는다(hidden 상품은 운영자에게도 404).
@@ -52,11 +53,11 @@ API 명세서 §8 [초안]은 장보기 상품 목록(`GET /products`, 쿼리 `c
 
 ## 영향
 - 바뀌는 것: backend `shopping` 패키지(새로 추가: 컨트롤러·서비스·조회 SQL·커서·응답 레코드), `ErrorCode`(`PRODUCT_NOT_FOUND` 추가), README(주소 표·구조). 마이그레이션은 바꾸지 않았다.
-- frontend: 목록은 `nextCursor`를 그대로 다음 요청의 `cursor`로 보낸다. `imageUrl`은 ROC-121 병합 전까지 `null`이다. 400 `INVALID_INPUT`은 `details.fields[].field`로 어느 파라미터가 틀렸는지 알 수 있다.
+- frontend: 목록은 `nextCursor`를 그대로 다음 요청의 `cursor`로 보낸다. `imageUrl`은 대표 이미지의 공개 주소다(ROC-121 병합 전에는 `null`이었다). 400 `INVALID_INPUT`은 `details.fields[].field`로 어느 파라미터가 틀렸는지 알 수 있다.
 - 수정해야 할 문서: Confluence 백엔드 API 명세서 §8(커서 형식, 기본·최대 size, 정렬, categoryId 정확 일치, keyword 검색 방식, 400 `details.fields`, `PRODUCT_NOT_FOUND` 메시지, 형식이 틀린 productId 400)
 - 후속 작업
-  - #46(ROC-110) 병합 뒤: 기업 토큰 403 테스트 추가
-  - #48(ROC-121) 병합 뒤: `imageUrl` 생성
+  - (완료) #46(ROC-110) 병합 뒤: 기업 토큰 403 테스트 추가. 목록·상세 모두 403 `FORBIDDEN`
+  - (완료) #48(ROC-121) 병합 뒤: `imageUrl` 생성
   - #49(ROC-114) 병합 뒤: `product.Product` 엔티티로 바꿀지 결정
   - ROC-14: 공통 페이지네이션 규칙이 정해지면 커서 클래스를 통합
 
