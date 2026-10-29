@@ -90,6 +90,56 @@ class JdbcBehaviorEventRecorderTests {
 	}
 
 	@Test
+	@DisplayName("같은 id·같은 내용을 다시 보내면 저장하지 않고 duplicates에 담으며 기존 행은 그대로다")
+	void skipsResentEventWithSameContent() {
+		NewBehaviorEvent view = event(BehaviorEventType.PRODUCT_VIEW).build();
+		this.recorder.record(List.of(view));
+		Map<String, Object> before = row(view.id());
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(view));
+
+		assertThat(result.saved()).isEmpty();
+		assertThat(result.duplicates()).containsExactly(view.id());
+		assertThat(countRows(view.id())).isOne();
+		assertThat(row(view.id())).isEqualTo(before);
+	}
+
+	@Test
+	@DisplayName("새 이벤트와 재전송 이벤트가 섞이면 새 것만 저장하고 각각 요청 순서대로 나눠 담는다")
+	void splitsMixedBatch() {
+		NewBehaviorEvent first = event(BehaviorEventType.IMPRESSION).build();
+		NewBehaviorEvent second = event(BehaviorEventType.IMPRESSION).build();
+		this.recorder.record(List.of(first, second));
+		NewBehaviorEvent newView = event(BehaviorEventType.PRODUCT_VIEW).build();
+		NewBehaviorEvent newCartAdd = event(BehaviorEventType.CART_ADD).build();
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(second, newView, first, newCartAdd));
+
+		assertThat(result.saved()).containsExactly(newView.id(), newCartAdd.id());
+		assertThat(result.duplicates()).containsExactly(second.id(), first.id());
+		assertThat(countRows(newView.id())).isOne();
+		assertThat(countRows(newCartAdd.id())).isOne();
+	}
+
+	@Test
+	@DisplayName("서버가 채우는 연령대·성별·카테고리가 바뀌어도 같은 이벤트로 보고 기존 행을 유지한다")
+	void ignoresServerFilledValuesWhenComparing() {
+		NewBehaviorEvent original = event(BehaviorEventType.PRODUCT_VIEW).build();
+		this.recorder.record(List.of(original));
+		EventBuilder resent = event(BehaviorEventType.PRODUCT_VIEW).withId(original.id());
+		resent.ageGroup = AgeGroup.THIRTIES;
+		resent.gender = Gender.MALE;
+		resent.categoryId = insertCategory();
+
+		BehaviorEventRecordResult result = this.recorder.record(List.of(resent.build()));
+
+		assertThat(result.duplicates()).containsExactly(original.id());
+		assertThat(row(original.id())).containsEntry("ageGroup", "20대")
+			.containsEntry("gender", "여")
+			.containsEntry("categoryId", this.categoryId);
+	}
+
+	@Test
 	@DisplayName("빈 묶음은 아무것도 저장하지 않고 빈 결과를 돌려준다")
 	void returnsEmptyResultForEmptyBatch() {
 		BehaviorEventRecordResult result = this.recorder.record(List.of());
@@ -111,6 +161,10 @@ class JdbcBehaviorEventRecorderTests {
 
 	private Map<String, Object> row(UUID id) {
 		return this.jdbc.queryForMap("select * from \"behaviorEvent\" where id = ?", id);
+	}
+
+	private int countRows(UUID id) {
+		return this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where id = ?", Integer.class, id);
 	}
 
 	private Instant occurredAt(UUID id) {
@@ -153,7 +207,7 @@ class JdbcBehaviorEventRecorderTests {
 	 */
 	private static final class EventBuilder {
 
-		private final UUID id;
+		private UUID id;
 
 		private BehaviorEventType eventType;
 
@@ -181,6 +235,11 @@ class JdbcBehaviorEventRecorderTests {
 			this.consumerId = consumerId;
 			this.productId = productId;
 			this.categoryId = categoryId;
+		}
+
+		private EventBuilder withId(UUID id) {
+			this.id = id;
+			return this;
 		}
 
 		private NewBehaviorEvent build() {
