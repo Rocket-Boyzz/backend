@@ -62,6 +62,24 @@ class SecurityConfigTests {
 	}
 
 	@Test
+	@DisplayName("가상 주문·행동 이벤트 경로의 접근 거부는 403 CONSUMER_ONLY 공통 오류 형식이다")
+	void accessDeniedOnConsumerOnlyPath() throws Exception {
+		for (String path : new String[] { "/api/v1/virtual-orders", "/api/v1/virtual-orders/abc", "/api/v1/events" }) {
+			MockHttpServletRequest request = request("req_fallback0003");
+			request.setRequestURI(path);
+			MockHttpServletResponse response = new MockHttpServletResponse();
+
+			this.config.accessDeniedHandler(UNRESOLVED).handle(request, response, new AccessDeniedException("denied"));
+
+			assertThat(response.getStatus()).isEqualTo(403);
+			Map<String, Object> error = JsonPath.read(response.getContentAsString(), "$.error");
+			assertThat(error).containsEntry("code", "CONSUMER_ONLY")
+				.containsEntry("message", "소비자 계정만 이용할 수 있습니다.")
+				.containsEntry("requestId", "req_fallback0003");
+		}
+	}
+
+	@Test
 	@DisplayName("requestId가 없으면 null로 쓴다")
 	void fallbackWithoutRequestId() throws Exception {
 		MockHttpServletResponse response = new MockHttpServletResponse();
