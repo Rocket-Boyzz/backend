@@ -29,7 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * 행동 이벤트 수집(features/event.feature)의 연결 코드. 준비(소비자·상품 행, 요청)와 확인(응답·저장된 행)만 한다.
+ * 행동 이벤트 수집의 연결 코드. 준비(소비자·상품 행, 요청)와 확인(응답·저장된 행)만 한다.
+ * features/event.feature의 문장과, features/product-register.feature에서 등록 건 D1에 이벤트를 보내는 문장(TC-REG-007)을
+ * 둔다. D1은 {@link ProductRegisterSteps}가 준비하고, 여기서는 주입받아 D1의 id만 읽는다.
  * 소비자 C1·상품 A·이벤트 id는 시나리오마다 새로 만들어 다른 테스트 데이터와 섞이지 않게 한다.
  */
 public class EventSteps {
@@ -37,6 +39,9 @@ public class EventSteps {
 	private static final String EVENTS = "/api/v1/events";
 
 	private static final String OCCURRED_AT = "2026-10-20T05:58:10Z";
+
+	/** D1에 보내는 이벤트의 제시 가격. 문장에 가격이 없고, 승인 전 상품 이벤트는 가격과 관계없이 거부된다. */
+	private static final int D1_PRESENTED_PRICE = 2_900;
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -48,6 +53,8 @@ public class EventSteps {
 
 	@Autowired
 	private JwtTokenService tokens;
+
+	private final ProductRegisterSteps productRegister;
 
 	private UUID consumerId;
 
@@ -63,6 +70,13 @@ public class EventSteps {
 
 	/** 문장에서 이름(E1 등)으로 가리킨 이벤트의 처음 보낸 값. */
 	private final Map<String, Map<String, Object>> namedEvents = new HashMap<>();
+
+	/** D1 상품으로 보낸 이벤트의 productId. 승인 전이라 등록 건 id다. */
+	private UUID d1EventProductId;
+
+	public EventSteps(ProductRegisterSteps productRegister) {
+		this.productRegister = productRegister;
+	}
 
 	/**
 	 * 예: "20대 여성 소비자 C1이 로그인해 있고". 연령대는 그대로("20대"), 성별은 저장 값("여"·"남")으로 받는다.
@@ -130,6 +144,32 @@ public class EventSteps {
 		Instant first = Instant.parse((String) event.get("occurredAt"));
 		event.put("occurredAt", first.plusSeconds(3600).toString());
 		send(List.of(event));
+	}
+
+	/**
+	 * 승인 전에는 product 행이 없어 소비자 화면도 D1의 상품 id를 알 수 없다. 그래서 D1을 가리킬 수 있는 등록 건 id를 productId로
+	 * 보낸다. 이 문장에는 소비자 C1이 없어 소비자를 새로 만든다.
+	 */
+	@When("소비자가 D1 상품의 상세 조회 이벤트를 보내면")
+	public void consumerSendsViewOfD1() throws Exception {
+		this.consumerId = this.jdbc.queryForObject("""
+				insert into consumer (nickname, "ageGroup", gender) values (?, '20대', '여') returning id
+				""", UUID.class, "소비자-" + UUID.randomUUID().toString().substring(0, 8));
+		this.d1EventProductId = this.productRegister.d1DraftId();
+		Map<String, Object> event = new LinkedHashMap<>();
+		event.put("id", UUID.randomUUID().toString());
+		event.put("eventType", "product_view");
+		event.put("productId", this.d1EventProductId.toString());
+		event.put("presentedPrice", D1_PRESENTED_PRICE);
+		event.put("occurredAt", OCCURRED_AT);
+		send(List.of(event));
+	}
+
+	@Then("D1 상품으로 저장된 이벤트는 {int}건이다")
+	public void savedEventsOfD1(int expected) {
+		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"productId\" = ?",
+				Integer.class, this.d1EventProductId))
+			.isEqualTo(expected);
 	}
 
 	@Then("저장된 이벤트의 연령대는 {word}이고 성별은 {word}다")
