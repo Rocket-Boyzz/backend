@@ -7,7 +7,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.tomcat.util.http.InvalidParameterException;
+
 import org.springframework.context.MessageSourceResolvable;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -57,8 +61,9 @@ public class GlobalExceptionHandler {
 		return respond(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(), Map.of("fields", fields), request);
 	}
 
+	// InvalidParameterException: Tomcat이 잘못된 쿼리 문자열(예: name=%)을 해석하지 못할 때 낸다.
 	@ExceptionHandler({ MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class,
-			HttpMessageNotReadableException.class })
+			HttpMessageNotReadableException.class, InvalidParameterException.class })
 	ResponseEntity<ErrorResponse> handleBadRequest(Exception ex, HttpServletRequest request) {
 		return respond(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(), Map.of(), request);
 	}
@@ -76,6 +81,19 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(Exception.class)
 	ResponseEntity<ErrorResponse> handleUnexpected(Exception ex, HttpServletRequest request) {
+		// Spring MVC 예외(415·406, 바인딩 오류, ResponseStatusException 등)는 스스로 상태를 갖고 있다.
+		// 공통 상태 표에 없는 상태도 그대로 두고 본문만 공통 형식으로 맞춘다.
+		// ErrorCode에 없는 4xx(예: 413)는 입력 형식 위반(400)으로 돌려준다.
+		if (ex instanceof org.springframework.web.ErrorResponse errorResponse) {
+			HttpStatusCode status = errorResponse.getStatusCode();
+			ErrorCode code = ErrorCode.fromStatus(status.value());
+			if (code == null && status.is4xxClientError()) {
+				code = ErrorCode.INVALID_INPUT;
+			}
+			if (code != null && code != ErrorCode.INTERNAL_ERROR) {
+				return respond(code, code.message(), Map.of(), request);
+			}
+		}
 		logger.error("Unhandled exception", ex);
 		return respond(ErrorCode.INTERNAL_ERROR, ErrorCode.INTERNAL_ERROR.message(), Map.of(), request);
 	}
@@ -84,7 +102,9 @@ public class GlobalExceptionHandler {
 			HttpServletRequest request) {
 		ErrorResponse body = ErrorResponse.of(code.name(), message, RequestIdFilter.currentRequestId(request),
 				details);
-		return ResponseEntity.status(code.status()).body(body);
+		// Accept가 JSON을 허용하지 않아도 오류는 JSON으로 쓴다. 지정하지 않으면 형식 협상에 실패해
+		// 빈 본문이나 Whitelabel 페이지가 나간다.
+		return ResponseEntity.status(code.status()).contentType(MediaType.APPLICATION_JSON).body(body);
 	}
 
 	private static Map<String, String> field(String name, String reason) {
