@@ -408,7 +408,64 @@ class ShoppingProductApiTests {
 		assertThat(body(result)).doesNotContain(name).doesNotContain(hidden.toString());
 	}
 
+	// ===== 인증·역할 =====
+
+	@Test
+	@DisplayName("비회원(토큰 없음)이면 목록·상세 모두 401 UNAUTHORIZED다")
+	void anonymousIsUnauthorized() throws Exception {
+		int categoryId = insertCategory();
+		UUID productId = product(categoryId).insert();
+
+		assertUnauthorized(this.mvc.perform(get(PRODUCTS)).andReturn());
+		assertUnauthorized(this.mvc.perform(get(PRODUCTS + "/" + productId)).andReturn());
+	}
+
+	@Test
+	@DisplayName("잘못된 토큰이면 목록·상세 모두 401 UNAUTHORIZED다")
+	void invalidTokenIsUnauthorized() throws Exception {
+		int categoryId = insertCategory();
+		UUID productId = product(categoryId).insert();
+
+		assertUnauthorized(
+				this.mvc.perform(get(PRODUCTS).header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt")).andReturn());
+		assertUnauthorized(this.mvc
+			.perform(get(PRODUCTS + "/" + productId).header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"))
+			.andReturn());
+	}
+
+	@Test
+	@DisplayName("운영자도 소비자와 같은 목록·상세를 받는다(hidden 상품은 운영자에게도 404)")
+	void operatorSeesSameAsConsumer() throws Exception {
+		int categoryId = insertCategory();
+		UUID listed = product(categoryId).insert();
+		UUID hidden = product(categoryId).status("hidden").insert();
+		String listUrl = PRODUCTS + "?categoryId=" + categoryId;
+
+		String consumerList = body(this.mvc.perform(asConsumer(get(listUrl))).andExpect(status().isOk()).andReturn());
+		String operatorList = body(this.mvc.perform(as(get(listUrl), AccountRole.OPERATOR))
+			.andExpect(status().isOk())
+			.andReturn());
+		String consumerDetail = body(this.mvc.perform(asConsumer(get(PRODUCTS + "/" + listed)))
+			.andExpect(status().isOk())
+			.andReturn());
+		String operatorDetail = body(this.mvc.perform(as(get(PRODUCTS + "/" + listed), AccountRole.OPERATOR))
+			.andExpect(status().isOk())
+			.andReturn());
+
+		assertThat(operatorList).isEqualTo(consumerList);
+		assertThat((List<String>) JsonPath.read(operatorList, "$.items[*].id")).containsExactly(listed.toString());
+		assertThat(operatorDetail).isEqualTo(consumerDetail);
+		assertProductNotFound(this.mvc.perform(as(get(PRODUCTS + "/" + hidden), AccountRole.OPERATOR)).andReturn());
+	}
+
 	// ===== 도우미 =====
+
+	private static void assertUnauthorized(MvcResult result) throws Exception {
+		assertThat(result.getResponse().getStatus()).isEqualTo(401);
+		String body = body(result);
+		assertThat((String) JsonPath.read(body, "$.error.code")).isEqualTo("UNAUTHORIZED");
+		assertThat(body).doesNotContain("\"items\"");
+	}
 
 	private static void assertProductNotFound(MvcResult result) throws Exception {
 		assertThat(result.getResponse().getStatus()).isEqualTo(404);
