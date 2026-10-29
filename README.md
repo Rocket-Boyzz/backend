@@ -72,6 +72,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}` | 운영자 심사 상세(운영자). 200 `{ id, status, submittedAt, reviewedAt, reason, company, productDraftId, revision, mainProductImage, latestProductCheck, history }` |
 | `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/approve` | 승인(운영자). 진열 상품을 만든다. 200 `{ productReviewId, status, productDraftStatus, productId, listedAt }`. 반려는 ROC-130 |
 | `POST http://localhost:8080/api/v1/product-images` | 대표 이미지 업로드(기업, `multipart/form-data` 파트 `file` 1개). 201 `{ id, imageType: upload, mimeType, byteSize, url, createdAt }`. JPG·PNG·WebP(내용·최소 구조로 판정), 최대 5MB |
+| `POST http://localhost:8080/api/v1/events` | 행동 이벤트 묶음 수집(소비자, `{ events: [{ id, eventType, productId, presentedPrice, occurredAt, quantity?, virtualOrderId? }] }`). 202 `{ saved, duplicates }`(이미 저장된 id는 duplicates). consumerId·ageGroup·gender·categoryId·receivedAt은 서버가 채우고 보내도 무시. 필수값·형식이 틀리거나 없는 상품, 없거나 남의 가상 주문을 가리키면 400 `INVALID_EVENT`(`details.eventIds`, id를 읽을 수 없는 이벤트는 `details.eventIndexes`)로 묶음 전체를 저장하지 않음. 탈퇴 소비자 403 `ACCOUNT_WITHDRAWN` |
 
 상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에, 진열 중 수정·재심사 차단(`PRODUCT_LISTED`)은 `docs/adr/2026-10-29-listed-product-edit-lock.md`에 있습니다.
 
@@ -276,6 +277,8 @@ src/main/java/com/naeilmarket/rocket/
 │   │                                        내용(매직 바이트·최소 구조)으로 형식 판정(ImageFormat), 최대 크기 설정(rocket.product-image.*)
 │   └── storage/                             저장소 추상화 ImageStorage, local(폴더)·s3(AWS SDK) 구현, rocket.storage.* 설정
 ├── product/                                 진열 상품 엔티티(Product, 승인 때 생성). 공개 상품 API는 ROC-111
+├── event/                                   행동 이벤트 수집 API(BehaviorEventController)·서비스(소비자 상태·상품·가상 주문 확인, 서버 값 채우기),
+│                                            이벤트 필수값 검사(ReceivedEventParser), 묶음 저장·id 중복 판정(BehaviorEventRecorder, JDBC 구현)
 ├── contentcheck/                            금지어 목록 읽기(ContentCheckConfig, rocket.content-check.*)·매칭(BannedTermMatcher)
 ├── productdraft/                            상품 등록 건 API(ProductDraftController)·서비스, 등록 건·수정본 엔티티,
 │                                            수정본 문구 검사(ProductCheckService)·검사 엔티티(ProductCheck), 목록 커서(ProductDraftCursor, 임시),
