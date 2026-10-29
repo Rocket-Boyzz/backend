@@ -25,6 +25,8 @@ public class ShoppingProductService {
 
 	static final int MAX_PAGE_SIZE = 100;
 
+	private static final char NUL = '\u0000';
+
 	private final ShoppingProductQuery query;
 
 	ShoppingProductService(ShoppingProductQuery query) {
@@ -35,7 +37,8 @@ public class ShoppingProductService {
 	 * 진열 중인 상품 목록. 쿼리 파라미터는 문자열 그대로 받아 여기서 검사한다. 빈 문자열은 생략과 같다. 값 형식이 틀리면 틀린 항목을 모두
 	 * {@code details.fields}에 담아 400 {@code INVALID_INPUT}.
 	 * @param categoryId 정수. 이 카테고리와 정확히 같은 상품만(하위 카테고리 제외). 비어 있으면 전체
-	 * @param keyword keywords 원소 중 하나라도 이 값을 포함하는 상품만(대소문자 무시). 앞뒤 공백을 지우고, 비면 전체
+	 * @param keyword keywords 원소 중 하나라도 이 값을 포함하는 상품만(대소문자 무시). 앞뒤 공백을 지우고, 비면 전체. NUL 문자가
+	 * 있으면 오류
 	 * @param cursor 이전 응답의 nextCursor. 비어 있으면 처음부터
 	 * @param size 1~100 정수. 비어 있으면 20
 	 */
@@ -49,6 +52,11 @@ public class ShoppingProductService {
 			if (categoryFilter == null) {
 				invalid.add(field("categoryId", "categoryId는 정수로 입력해 주세요."));
 			}
+		}
+		String keywordFilter = isBlank(keyword) ? null : keyword.strip();
+		// PostgreSQL 문자열은 NUL(0x00)을 담을 수 없어 그대로 넘기면 DB 오류(500)가 난다. 입력 오류로 거부한다.
+		if (keywordFilter != null && keywordFilter.indexOf(NUL) >= 0) {
+			invalid.add(field("keyword", "검색어에 사용할 수 없는 문자가 있습니다."));
 		}
 		ShoppingProductCursor after = null;
 		if (!isBlank(cursor)) {
@@ -71,7 +79,6 @@ public class ShoppingProductService {
 			throw new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
 					Map.of("fields", invalid));
 		}
-		String keywordFilter = isBlank(keyword) ? null : keyword.strip();
 
 		// 한 행 더 읽어 다음 페이지가 있는지 본다.
 		List<ListedRow> rows = this.query.findListed(categoryFilter, keywordFilter, after, pageSize + 1);

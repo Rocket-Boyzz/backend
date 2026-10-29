@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.shopping;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -355,6 +356,26 @@ class ShoppingProductApiTests {
 			.andReturn();
 
 		assertInvalidFields(result, "categoryId", "cursor", "size");
+	}
+
+	@ParameterizedTest(name = "keyword={0}")
+	@ValueSource(strings = { "a%00b", "%00", "%20%00%20" })
+	@DisplayName("keyword에 NUL 문자가 있으면 400 INVALID_INPUT이고 details.fields에 keyword가 있다")
+	void listRejectsKeywordWithNul(String encodedKeyword) throws Exception {
+		MvcResult result = this.mvc.perform(asConsumer(get(URI.create(PRODUCTS + "?keyword=" + encodedKeyword))))
+			.andReturn();
+
+		assertInvalidFields(result, "keyword");
+	}
+
+	@Test
+	@DisplayName("keyword의 NUL 문자 오류도 다른 파라미터 오류와 함께 모아 응답한다")
+	void listReportsNulKeywordWithOtherInvalidFields() throws Exception {
+		MvcResult result = this.mvc
+			.perform(asConsumer(get(URI.create(PRODUCTS + "?keyword=a%00b&categoryId=x&cursor=bad!&size=0"))))
+			.andReturn();
+
+		assertInvalidFields(result, "categoryId", "keyword", "cursor", "size");
 	}
 
 	@Test
