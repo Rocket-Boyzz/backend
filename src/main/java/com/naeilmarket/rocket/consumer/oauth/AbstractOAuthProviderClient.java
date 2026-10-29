@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -38,6 +39,12 @@ abstract class AbstractOAuthProviderClient implements OAuthProviderClient {
 	static final String STEP_TOKEN = "token request";
 
 	static final String STEP_USER_INFO = "user info request";
+
+	/** 제공자 오류 코드를 로그에 남길 때의 최대 길이. 오류 코드는 짧은 식별자라 넘으면 자른다. */
+	static final int MAX_LOGGED_ERROR_LENGTH = 64;
+
+	/** 로그에 남길 수 있는 오류 코드 문자. 나머지(공백·따옴표·줄바꿈 등)는 지워 로그 위조와 원문 유출을 막는다. */
+	private static final Pattern UNSAFE_ERROR_CHARS = Pattern.compile("[^A-Za-z0-9_.-]");
 
 	/** 토큰·사용자 정보 응답은 몇 KB 이하다. 더 큰 응답은 형식 이상으로 보고 끝까지 읽지 않는다. */
 	private static final int MAX_RESPONSE_BYTES = 64 * 1024;
@@ -80,10 +87,19 @@ abstract class AbstractOAuthProviderClient implements OAuthProviderClient {
 	abstract MultiValueMap<String, String> tokenRequestParameters(AuthorizationCodeRequest request);
 
 	/**
-	 * 토큰 응답의 {@code error} 값 가운데 인가 코드가 거부됐다는 뜻인 것(400 {@code INVALID_INPUT}으로 응답).
-	 * 나머지 오류 코드(클라이언트 인증 실패 등)는 서버 설정·제공자 문제로 보고 {@link OAuthProviderException}이다.
+	 * 토큰 응답의 {@code error} 값 가운데 사용자가 보낸 값(인가 코드·redirectUri)이 거부됐다는 뜻인 것과, 그때 알려 줄 입력 항목
+	 * ({@link InvalidAuthorizationCodeException#FIELD_CODE}·{@link InvalidAuthorizationCodeException#FIELD_REDIRECT_URI}).
+	 * 400 {@code INVALID_INPUT}으로 응답한다. 나머지 오류 코드(클라이언트 인증 실패 등)는 서버 설정·제공자 문제로 보고
+	 * {@link OAuthProviderException}이다.
 	 */
-	abstract Set<String> invalidCodeErrors();
+	abstract Map<String, String> rejectedInputErrors();
+
+	/**
+	 * {@link #rejectedInputErrors()} 가운데 키 설정 오류일 수도 있는 것. 서비스가 INFO 대신 WARN으로 남긴다. 기본은 없음.
+	 */
+	Set<String> possibleMisconfigurationErrors() {
+		return Set.of();
+	}
 
 	/**
 	 * 사용자 정보 응답에서 고유 ID 값을 꺼낸다. 없으면 {@code null}. 다른 필드는 읽지 않는다.
@@ -106,10 +122,12 @@ abstract class AbstractOAuthProviderClient implements OAuthProviderClient {
 		// 네이버는 오류도 본문의 error 필드로 알려 주므로 HTTP 상태보다 error 필드를 먼저 본다.
 		Object error = (response.body() != null) ? response.body().get("error") : null;
 		if (error instanceof String errorCode && !errorCode.isBlank()) {
-			if (invalidCodeErrors().contains(errorCode)) {
-				throw new InvalidAuthorizationCodeException(this.provider, errorCode);
+			String field = rejectedInputErrors().get(errorCode);
+			if (field != null) {
+				throw new InvalidAuthorizationCodeException(this.provider, safeErrorCode(errorCode), field,
+						possibleMisconfigurationErrors().contains(errorCode));
 			}
-			throw failure(STEP_TOKEN, "status " + response.status().value() + ", error " + errorCode);
+			throw failure(STEP_TOKEN, "status " + response.status().value() + ", error " + safeErrorCode(errorCode));
 		}
 		if (!response.status().is2xxSuccessful()) {
 			throw failure(STEP_TOKEN, "status " + response.status().value());
@@ -172,6 +190,17 @@ abstract class AbstractOAuthProviderClient implements OAuthProviderClient {
 			// 연결 실패·제한 시간 초과 등. 예외 메시지에 요청 URL이 들어가지만 원인 예외는 붙이지 않고 클래스 이름만 남긴다.
 			throw failure(step, rootCauseName(ex));
 		}
+	}
+
+	/**
+	 * 제공자 오류 코드를 로그에 남길 수 있는 모양으로 바꾼다. 허용 문자({@code [A-Za-z0-9_.-]}) 밖은 지우고 64자에서 자른다.
+	 */
+	static String safeErrorCode(String errorCode) {
+		String safe = UNSAFE_ERROR_CHARS.matcher(errorCode).replaceAll("");
+		if (safe.length() > MAX_LOGGED_ERROR_LENGTH) {
+			safe = safe.substring(0, MAX_LOGGED_ERROR_LENGTH);
+		}
+		return safe.isEmpty() ? "(unprintable)" : safe;
 	}
 
 	private OAuthProviderException failure(String step, String reason) {

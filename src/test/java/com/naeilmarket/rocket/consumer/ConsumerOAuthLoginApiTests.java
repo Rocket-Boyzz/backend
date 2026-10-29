@@ -314,7 +314,7 @@ class ConsumerOAuthLoginApiTests {
 	@ParameterizedTest
 	@ValueSource(strings = { "invalid_request", "unauthorized_client" })
 	@DisplayName("네이버가 HTTP 200 본문의 error로 인가 코드를 거부해도 400 INVALID_INPUT(code)이다")
-	void naverErrorInOkBodyIsBadRequest(String error) throws Exception {
+	void naverErrorInOkBodyIsBadRequest(String error, CapturedOutput output) throws Exception {
 		PROVIDER.respond(tokenPath("naver"), 200,
 				"{\"error\":\"" + error + "\",\"error_description\":\"no valid data in session\"}");
 
@@ -322,6 +322,52 @@ class ConsumerOAuthLoginApiTests {
 
 		assertThat((List<String>) JsonPath.read(result.getResponse().getContentAsString(),
 				"$.error.details.fields[*].field")).containsExactly("code");
+		// unauthorized_client는 키 설정 오류일 수도 있어 WARN, invalid_request는 INFO로 남긴다.
+		String logLine = output.getAll()
+			.lines()
+			.filter((line) -> line.contains("OAuth authorization request rejected"))
+			.findFirst()
+			.orElseThrow();
+		assertThat(logLine).contains("naver rejected the authorization request: " + error)
+			.contains(error.equals("unauthorized_client") ? "WARN" : "INFO")
+			.doesNotContain("no valid data in session");
+	}
+
+	@Test
+	@DisplayName("Google 토큰 교환이 redirect_uri_mismatch면 400 INVALID_INPUT(redirectUri)이다")
+	void googleRedirectUriMismatchIsBadRequest() throws Exception {
+		PROVIDER.respond(tokenPath("google"), 400,
+				"{\"error\":\"redirect_uri_mismatch\",\"error_description\":\"Bad Request\"}");
+
+		MvcResult result = expectError(login("google", REDIRECT_URI), 400, "INVALID_INPUT");
+
+		assertThat((List<String>) JsonPath.read(result.getResponse().getContentAsString(),
+				"$.error.details.fields[*].field")).containsExactly("redirectUri");
+		assertThat(PROVIDER.requestsTo(userInfoPath("google"))).isEmpty();
+	}
+
+	@Test
+	@DisplayName("카카오는 redirect_uri_mismatch를 토큰 오류로 쓰지 않아(KOE303은 invalid_grant) 500 INTERNAL_ERROR다")
+	void kakaoUndocumentedRedirectErrorIsInternalError() throws Exception {
+		PROVIDER.respond(tokenPath("kakao"), 400, "{\"error\":\"redirect_uri_mismatch\"}");
+
+		expectError(login("kakao", REDIRECT_URI), 500, "INTERNAL_ERROR");
+	}
+
+	@Test
+	@DisplayName("제공자 error 값은 허용 문자만 남기고 64자에서 잘라 로그에 남긴다")
+	void providerErrorIsSanitizedInLogs(CapturedOutput output) throws Exception {
+		String injected = "bad \\\"code\\n2026-10-29 ERROR forged-line <script>" + "x".repeat(100);
+		PROVIDER.respond(tokenPath("kakao"), 401, "{\"error\":\"" + injected + "\"}");
+
+		expectError(login("kakao", REDIRECT_URI), 500, "INTERNAL_ERROR");
+
+		String expected = "badcode2026-10-29ERRORforged-linescript" + "x".repeat(100);
+		expected = expected.substring(0, 64);
+		assertThat(output.getAll()).contains("kakao token request failed: status 401, error " + expected)
+			.doesNotContain("error " + expected + "x")
+			.doesNotContain("forged-line <script>")
+			.doesNotContain("x".repeat(65));
 	}
 
 	static Stream<Arguments> providerFailures() {
@@ -375,8 +421,21 @@ class ConsumerOAuthLoginApiTests {
 
 		assertThat(elapsed).isLessThan(READ_TIMEOUT.multipliedBy(3));
 		assertThat(PROVIDER.requestsTo(tokenPath("google"))).hasSize(1);
-		assertThat(output.getAll()).contains("OAuth provider call failed: google token request failed: "
-				+ "SocketTimeoutException");
+		assertThat(output.getAll()).contains("OAuth provider call failed: google token request failed: ")
+			.contains("TimeoutException");
+	}
+
+	@Test
+	@DisplayName("헤더는 바로 오고 본문이 늦어도 호출 전체가 읽기 제한 시간 안에 끝난다")
+	void slowBodyIsBoundedByReadTimeout() throws Exception {
+		stubSuccess(OAuthProvider.KAKAO);
+		PROVIDER.respondWithSlowBody(userInfoPath("kakao"), 200, "{\"id\":1}", READ_TIMEOUT.toMillis() * 3);
+
+		long started = System.nanoTime();
+		expectError(login("kakao", REDIRECT_URI), 500, "INTERNAL_ERROR");
+		Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
+
+		assertThat(elapsed).isLessThan(READ_TIMEOUT.multipliedBy(3));
 	}
 
 	@Test
@@ -388,8 +447,8 @@ class ConsumerOAuthLoginApiTests {
 				+ AUTHORIZATION_CODE + "\"}");
 		login("kakao", REDIRECT_URI).andExpect(status().isBadRequest());
 
-		assertThat(output.getAll()).contains("OAuth authorization code rejected: kakao rejected the authorization "
-				+ "code: invalid_grant");
+		assertThat(output.getAll()).contains("OAuth authorization request rejected: kakao rejected the authorization "
+				+ "request: invalid_grant");
 		assertNoSecretsLogged(output);
 	}
 

@@ -106,15 +106,28 @@ public class ConsumerOAuthLoginService {
 			return client.fetchProviderUid(request);
 		}
 		catch (InvalidAuthorizationCodeException ex) {
-			// 메시지에는 제공자 오류 코드만 있다. 설정 오류가 이 경로로 오는지 볼 수 있게 남긴다.
-			logger.info("OAuth authorization code rejected: {}", ex.getMessage());
-			throw invalidInput(List.of(field("code", "인가 코드가 유효하지 않습니다. 소셜 로그인을 다시 진행해 주세요.")));
+			// 메시지에는 걸러 낸 제공자 오류 코드만 있다. 키 설정 오류일 수도 있는 코드(네이버 unauthorized_client)는 WARN.
+			if (ex.isPossibleMisconfiguration()) {
+				logger.warn("OAuth authorization request rejected (check client credentials): {}", ex.getMessage());
+			}
+			else {
+				logger.info("OAuth authorization request rejected: {}", ex.getMessage());
+			}
+			throw invalidInput(List.of(rejectedField(ex.getField())));
 		}
 		catch (OAuthProviderException ex) {
 			// 공통 오류 코드에 외부 호출 실패(502) 코드가 없어 500 INTERNAL_ERROR로 응답한다(ADR 2026-10-29-oauth-social-login).
 			logger.warn("OAuth provider call failed: {}", ex.getMessage());
 			throw new BusinessException(ErrorCode.INTERNAL_ERROR);
 		}
+	}
+
+	private static Map<String, String> rejectedField(String name) {
+		if (InvalidAuthorizationCodeException.FIELD_REDIRECT_URI.equals(name)) {
+			return field(name, "redirectUri가 인가 요청에 쓴 값과 다릅니다. 소셜 로그인을 다시 진행해 주세요.");
+		}
+		return field(InvalidAuthorizationCodeException.FIELD_CODE,
+				"인가 코드가 유효하지 않습니다. 소셜 로그인을 다시 진행해 주세요.");
 	}
 
 	private static Map<String, String> field(String name, String reason) {

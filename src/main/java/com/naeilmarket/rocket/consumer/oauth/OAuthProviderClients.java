@@ -1,12 +1,13 @@
 package com.naeilmarket.rocket.consumer.oauth;
 
+import java.net.http.HttpClient;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -57,9 +58,16 @@ public class OAuthProviderClients {
 		}
 	}
 
+	/**
+	 * JDK HttpClient를 쓴다. HttpURLConnection(SimpleClientHttpRequestFactory)은 스트리밍 모드에서 401 응답의 본문을 읽지 못해
+	 * 제공자 오류 코드({@code error})로 분류할 수 없다. 리다이렉트는 따라가지 않는다(제공자 엔드포인트는 바로 응답한다).
+	 */
 	private static RestClient restClient(OAuthProperties properties) {
-		SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-		requestFactory.setConnectTimeout(properties.connectTimeout());
+		HttpClient httpClient = HttpClient.newBuilder()
+			.connectTimeout(properties.connectTimeout())
+			.followRedirects(HttpClient.Redirect.NEVER)
+			.build();
+		JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
 		requestFactory.setReadTimeout(properties.readTimeout());
 		return RestClient.builder().requestFactory(requestFactory).build();
 	}

@@ -21,7 +21,8 @@ import com.naeilmarket.rocket.consumer.OAuthProvider;
  * {@code invalid_request}(파라미터·요청문이 잘못됨)와 {@code unauthorized_client}(인증받지 않은 인가 코드로 요청)는 인가
  * 코드·state가 잘못된 경우로 본다. 서버가 보내는 다른 변수는 고정값이라 사용자 입력 말고는 잘못될 것이 없다.
  * {@code invalid_grant}는 문서 목록에 없지만 OAuth 2.0 표준(RFC 6749 §5.2)의 인가 코드 거부 코드라 함께 둔다.
- * {@code server_error} 등 나머지는 제공자 장애다.</li>
+ * {@code server_error} 등 나머지는 제공자 장애다. {@code unauthorized_client}는 토큰 폐기 표에서 "client_id/client_secret
+ * 인증 실패"로도 쓰여 키 설정 오류일 수 있으므로 WARN으로 남긴다.</li>
  * <li>회원 프로필 조회: {@code GET https://openapi.naver.com/v1/nid/me}, {@code Authorization: Bearer},
  * 결과 코드 {@code resultcode}("00"이 성공, 응답 예시 기준), 동일인 식별 정보 {@code response.id}(String,
  * 애플리케이션마다 다름). 이메일·이름·연령대 등 다른 필드는 읽지 않는다.</li>
@@ -29,8 +30,11 @@ import com.naeilmarket.rocket.consumer.OAuthProvider;
  */
 class NaverOAuthClient extends AbstractOAuthProviderClient {
 
-	private static final Set<String> INVALID_CODE_ERRORS = Set.of("invalid_request", "unauthorized_client",
-			"invalid_grant");
+	private static final Map<String, String> REJECTED_INPUT_ERRORS = Map.of("invalid_request",
+			InvalidAuthorizationCodeException.FIELD_CODE, "unauthorized_client",
+			InvalidAuthorizationCodeException.FIELD_CODE, "invalid_grant", InvalidAuthorizationCodeException.FIELD_CODE);
+
+	private static final Set<String> POSSIBLE_MISCONFIGURATION_ERRORS = Set.of("unauthorized_client");
 
 	private static final String RESULT_SUCCESS = "00";
 
@@ -50,8 +54,13 @@ class NaverOAuthClient extends AbstractOAuthProviderClient {
 	}
 
 	@Override
-	Set<String> invalidCodeErrors() {
-		return INVALID_CODE_ERRORS;
+	Map<String, String> rejectedInputErrors() {
+		return REJECTED_INPUT_ERRORS;
+	}
+
+	@Override
+	Set<String> possibleMisconfigurationErrors() {
+		return POSSIBLE_MISCONFIGURATION_ERRORS;
 	}
 
 	@Override

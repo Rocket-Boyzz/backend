@@ -63,7 +63,14 @@ public final class FakeOAuthServer {
 	}
 
 	public void respond(String path, int status, String jsonBody, long delayMillis) {
-		this.stubs.put(path, new Stub(status, jsonBody, delayMillis));
+		this.stubs.put(path, new Stub(status, jsonBody, delayMillis, 0));
+	}
+
+	/**
+	 * 상태·헤더는 바로 보내고 본문은 지정한 시간 뒤에 보낸다. 본문을 늦게 주는 제공자를 흉내 낸다.
+	 */
+	public void respondWithSlowBody(String path, int status, String jsonBody, long bodyDelayMillis) {
+		this.stubs.put(path, new Stub(status, jsonBody, 0, bodyDelayMillis));
 	}
 
 	public void reset() {
@@ -88,21 +95,16 @@ public final class FakeOAuthServer {
 		this.requests.add(new RecordedRequest(exchange.getRequestMethod(), path,
 				exchange.getRequestHeaders().getFirst("Authorization"),
 				exchange.getRequestHeaders().getFirst("Content-Type"), parseForm(body)));
-		Stub stub = this.stubs.getOrDefault(path, new Stub(404, "{\"error\":\"not_found\"}", 0));
-		if (stub.delayMillis() > 0) {
-			try {
-				Thread.sleep(stub.delayMillis());
-			}
-			catch (InterruptedException ex) {
-				Thread.currentThread().interrupt();
-			}
-		}
+		Stub stub = this.stubs.getOrDefault(path, new Stub(404, "{\"error\":\"not_found\"}", 0, 0));
+		sleep(stub.delayMillis());
 		byte[] bytes = stub.body().getBytes(StandardCharsets.UTF_8);
 		exchange.getResponseHeaders().set("Content-Type", "application/json;charset=UTF-8");
 		try {
 			exchange.sendResponseHeaders(stub.status(), (bytes.length == 0) ? -1 : bytes.length);
 			if (bytes.length > 0) {
 				try (OutputStream out = exchange.getResponseBody()) {
+					out.flush();
+					sleep(stub.bodyDelayMillis());
 					out.write(bytes);
 				}
 			}
@@ -113,6 +115,18 @@ public final class FakeOAuthServer {
 		}
 		finally {
 			exchange.close();
+		}
+	}
+
+	private static void sleep(long millis) {
+		if (millis <= 0) {
+			return;
+		}
+		try {
+			Thread.sleep(millis);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
 		}
 	}
 
@@ -131,7 +145,7 @@ public final class FakeOAuthServer {
 		return URLDecoder.decode(value, StandardCharsets.UTF_8);
 	}
 
-	private record Stub(int status, String body, long delayMillis) {
+	private record Stub(int status, String body, long delayMillis, long bodyDelayMillis) {
 
 	}
 
