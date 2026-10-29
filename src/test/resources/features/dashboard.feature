@@ -22,7 +22,7 @@ Feature: 대시보드 지표
     And 가상 구매 수는 3이고 고유 가상 구매자 수는 2다
 
   # AC-09: 스키마 문서 검증 사례와 같은 값
-  @TC-DASH-004 @P0 @FR-034 @BR-007 @AC-09 @NFR-003 @BE @API @E2E @todo
+  @TC-DASH-004 @P0 @FR-034 @BR-007 @AC-09 @NFR-003 @BE @FE @API @E2E @todo
   Scenario: 고유 조회자 100명 중 15명이 구매하면 전환율은 15%다
     Given 상품 A의 고유 조회자가 100명이고
     And 그중 15명이 가상 구매를 했고

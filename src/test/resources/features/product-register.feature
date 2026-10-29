@@ -28,7 +28,7 @@ Feature: 진열 요청과 운영자 승인
     Then 진열 요청은 거부됨이다
 
   # 설계 기법: 상태 전이 (draft → pending → approved / rejected)
-  @TC-REG-007 @P0 @FR-017 @BR-002 @AC-07 @BE @E2E @todo
+  @TC-REG-007 @P0 @FR-017 @BR-002 @AC-07 @BE @FE @E2E @todo
   Scenario Outline: 운영자 승인 전 상품은 장보기에 보이지 않는다
     Given D1의 상태가 <등록 상태>이고
     When 소비자가 장보기 목록을 조회하면
