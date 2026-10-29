@@ -81,11 +81,66 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 결정 기록: `docs/adr/2026-10-29-jwt-auth.md`.
 
-- 위 표의 가입·로그인·갱신·로그아웃, 샘플 API, `/actuator/health`만 인증 없이 부릅니다. 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
+- 위 표의 가입·로그인·갱신·로그아웃, 샘플 API, `/actuator/health`와 아직 구현 전인 `POST /api/v1/consumers/oauth/{provider}`·`POST /api/v1/companies/bizno-check`만 인증 없이 부릅니다. 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
 - accessToken은 30분, refreshToken은 14일입니다(`rocket.jwt.*`). refreshToken은 HttpOnly·Secure·SameSite=Lax 쿠키(Path=`/api/v1/auth`)로만 주고, 갱신 때는 accessToken만 새로 줍니다.
 - 토큰이 없거나 만료·잘못됐으면 401 `UNAUTHORIZED`(공통 오류 형식)입니다.
-- 컨트롤러에서 로그인한 계정은 `@AuthenticationPrincipal AuthenticatedAccount account`로 받습니다(`id`, `role`). 역할별 접근 제어는 ROC-110에서 붙입니다.
+- 컨트롤러에서 로그인한 계정은 `@AuthenticationPrincipal AuthenticatedAccount account`로 받습니다(`id`, `role`). 역할·소유 확인은 아래 「권한」을 따릅니다.
 - 테스트는 `src/test/resources/config/application.properties`의 테스트 전용 서명 키를 씁니다.
+
+## 권한 (역할·소유 확인)
+
+결정 기록: `docs/adr/2026-10-29-role-access-rules.md`. 근거는 API 명세서 §3 역할별 사용 범위·§13, ADR-009.
+
+### 1단계: 경로별 역할 규칙 (`common/security/RoleAccessRules.java`)
+
+Spring Security가 컨트롤러보다 먼저 역할을 거릅니다. 아직 구현되지 않은 API의 경로에도 규칙을 먼저 두었으므로, 아래 경로에 새 API를 만들면 역할 확인은 따로 할 필요가 없습니다. 경로는 모두 `/api/v1` 아래이고, `/**`는 접두 경로 자체와 그 아래 전부입니다. 역할 영역은 메서드와 관계없이 경로로 나눕니다.
+
+| 경로 | 비회원 | 소비자 | 기업 | 운영자 | 역할이 맞지 않을 때 |
+|---|---|---|---|---|---|
+| `POST /consumers/oauth/{provider}`, `POST /companies/bizno-check`, `POST /companies`, `POST /companies/login`, `POST /operators/login`, `POST /auth/refresh`, `POST /auth/logout` | 가능 | 가능 | 가능 | 가능 | - (공개 경로, 토큰을 읽지 않음) |
+| `/consumers/me/**` (#2·3) | 401 | 가능 | 403 | 403 | `FORBIDDEN` |
+| `GET /categories` (#9) | 401 | 가능 | 가능 | 가능 | - |
+| `/categories/*/price-stats/**` (#10) | 401 | 403 | 가능 | 403 | `FORBIDDEN` |
+| `/idea-analyses/**`, `/product-images/**`, `/product-drafts/**`, `/intro-drafts/**` (#11~18) | 401 | 403 | 가능 | 403 | `FORBIDDEN` |
+| `/company/**` (#23·24·31·32) | 401 | 403 | 가능 | 403 | `FORBIDDEN` |
+| `/ai-jobs/**` (#33) | 401 | 403 | 가능 | 403 | `FORBIDDEN` |
+| `/operator/**` (#19~22) | 401 | 403 | 403 | 가능 | `FORBIDDEN` |
+| `/products/**` (#25·26) | 401 | 가능 | 403 | 가능 | `FORBIDDEN` |
+| `/virtual-orders/**`, `/events/**` (#27~30) | 401 | 가능 | 403 | 403 | `CONSUMER_ONLY` |
+| 그 밖의 경로 | 401 | 가능 | 가능 | 가능 | - (인증만 확인) |
+
+- 비회원(토큰 없음·잘못된 토큰)은 401 `UNAUTHORIZED`, 역할이 맞지 않으면 403입니다. 둘 다 공통 오류 형식과 같은 `requestId`로 나갑니다.
+- **새 API를 표에 없는 경로로 만들면 `RoleAccessRules`에 규칙을 추가하고, 이 표와 ADR도 고칩니다.** 추가하지 않으면 로그인한 모든 역할이 부를 수 있습니다.
+- 규칙을 바꾸면 `RoleAccessApiTests`의 `rules()`에 경로를 추가해 비회원·역할별 결과를 확인합니다.
+
+### 2단계: 소유 확인 (`common/security/Ownership.java`)
+
+역할이 맞아도 다른 기업·소비자의 자원일 수 있습니다. 경로로는 알 수 없으므로 서비스에서 확인합니다.
+
+| 메서드 | 쓰는 곳 | 실패 |
+|---|---|---|
+| `Ownership.requireCompany(account)` → 기업 ID | 자사 목록 조회·생성(토큰의 기업 ID를 조건·소유자로 씀) | 403 `FORBIDDEN` |
+| `Ownership.requireOwnedBy(account, resource.getCompanyId())` | 등록 건·수정본·상품·지표·인사이트·AI 작업 단건 | 403 `FORBIDDEN_COMPANY` |
+| `Ownership.requireConsumer(account)` → 소비자 ID | 주문 생성·목록, 이벤트 기록(소비자 ID는 서버가 채움) | 403 `FORBIDDEN` |
+| `Ownership.requireOrderOwner(account, order.getConsumerId())` | 가상 주문 상세 | 403 `FORBIDDEN_ORDER` |
+
+```java
+@GetMapping("/api/v1/company/products/{productId}/metrics")
+MetricsResponse metrics(@PathVariable UUID productId, @AuthenticationPrincipal AuthenticatedAccount account) {
+	// 없는 자원은 각 API의 404 코드(명세 오류 표, 아직 ErrorCode에 없으면 API를 만들 때 추가)로 응답한다. 여기서는 공통 NOT_FOUND.
+	Product product = products.findById(productId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+	Ownership.requireOwnedBy(account, product.getCompanyId()); // 응답을 만들기 전에
+	return metricsService.metricsOf(product);
+}
+
+List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCompany(account)); // 목록은 조회 조건으로
+```
+
+- 소유자는 토큰(`AuthenticatedAccount`)으로만 정합니다. URL 경로·쿼리·요청 본문의 `companyId`·`consumerId`는 쓰지 않습니다. URL의 자원 ID로 DB에서 자원을 읽고, 그 자원에 저장된 소유자 값을 넘깁니다.
+- **소유 확인은 자원 데이터를 응답에 싣기 전에 합니다.** AI 서버 호출·쓰기 같은 부수 효과보다도 먼저 합니다. 오류 메시지·`details`에 자원 값을 넣지 않습니다(BR-006, AC-10).
+- 목록은 하나씩 걸러 내지 말고 토큰의 계정 ID를 조회 조건으로 씁니다.
+- 없는 자원은 각 API의 404 코드, 있지만 남의 것이면 403입니다(명세 오류 표).
+- **`Ownership` 호출은 관례로만 강제됩니다.** 경로 규칙과 달리 빠뜨려도 빌드·기존 테스트가 잡지 못합니다. 그래서 기업·소비자 소유 자원을 다루는 기능 API는 완료 기준에 "다른 기업(소비자)의 토큰으로 요청하면 403(`FORBIDDEN_COMPANY`·`FORBIDDEN_ORDER`)이고 응답 본문에 상대 데이터가 없다"는 API 테스트를 넣습니다(예: `RoleAccessApiTests.companyCannotReadOtherCompanyProduct`).
 
 ## 오류 응답
 
@@ -130,6 +185,8 @@ src/main/java/com/naeilmarket/rocket/
     ├── security/PasswordHashConfig.java     scrypt PasswordEncoder
     ├── security/PasswordHasher.java         해시 계산·검증, 동시 계산 수 제한(rocket.password-hash.max-concurrent)·대기 상한(max-wait, 넘으면 429), 로그인용 더미 해시 비교
     ├── security/SecurityConfig.java         Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
+    ├── security/RoleAccessRules.java        경로별 역할 규칙, 역할 불일치 403 코드(FORBIDDEN·CONSUMER_ONLY)
+    ├── security/Ownership.java              토큰 계정으로 소유 확인(FORBIDDEN_COMPANY·FORBIDDEN_ORDER)
     ├── security/JwtTokenService.java        JWT 발급·검증(access·refresh·signup), JwtProperties(rocket.jwt.*)
     ├── security/AuthTokenIssuer.java        로그인·가입 응답의 accessToken과 refreshToken 쿠키
     ├── security/AuthenticatedAccount.java   인증된 계정(id, role). AccountRole: consumer·company·operator
@@ -140,6 +197,6 @@ src/main/java/com/naeilmarket/rocket/
 
 설계 문서(데이터 스키마·아키텍처) 기준으로 다음 의존성이 더 필요합니다.
 
-- 역할별 접근 제어(ROC-110), 소비자 OAuth 로그인(ROC-119)
+- 소비자 OAuth 로그인(ROC-119)
 - Spring Data Redis(AI 작업 상태·중복 요청 방지), RestClient(AI 서버 호출)
 - S3 업로드(AWS SDK)

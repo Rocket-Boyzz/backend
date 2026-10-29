@@ -39,7 +39,12 @@ public enum ErrorCode {
 	// 로그인·토큰 갱신 (API 명세서 §4). 로그인 실패는 아이디와 비밀번호 중 어느 쪽이 틀렸는지 알려 주지 않는다.
 	INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 올바르지 않습니다."),
 	ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다."),
-	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다.");
+	ACCOUNT_WITHDRAWN(HttpStatus.FORBIDDEN, "탈퇴한 계정입니다."),
+
+	// 역할·소유 확인 (API 명세서 §3·§13, 각 API 오류 표). 메시지·details에 다른 기업·소비자의 데이터를 넣지 않는다.
+	FORBIDDEN_COMPANY(HttpStatus.FORBIDDEN, "다른 기업의 데이터에는 접근할 수 없습니다."),
+	CONSUMER_ONLY(HttpStatus.FORBIDDEN, "소비자 계정만 이용할 수 있습니다."),
+	FORBIDDEN_ORDER(HttpStatus.FORBIDDEN, "다른 소비자의 주문에는 접근할 수 없습니다.");
 
 	private final HttpStatus status;
 
