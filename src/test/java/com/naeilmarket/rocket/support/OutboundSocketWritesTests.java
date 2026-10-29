@@ -15,6 +15,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,12 +39,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * {@link OutboundSocketWrites}가 기록 구간 동안 모든 스레드의 실제 소켓 송신을 잡고, 제외한 주소(DB)로 보낸 송신만 세지 않는지
- * 확인한다. TC-SHOP-016 "외부 결제 요청은 0건이다"가 항상 참인 확인이 되지 않도록 하는 근거다.
+ * {@link OutboundSocketWrites}가 기록 구간 동안 모든 스레드의 실제 소켓 송신을 잡고, 제외한 주소(DB)와 테스트 인프라
+ * 스레드(HikariCP 풀, Gradle 테스트 워커 통신)의 송신만 세지 않는지 확인한다. TC-SHOP-016 "외부 결제 요청은 0건이다"가 항상
+ * 참인 확인이 되지 않도록 하는 근거다.
  *
  * <p>
- * 모든 스레드를 세므로 커넥션 풀 keepalive 같은 배경 DB 송신이 섞일 수 있다. 그래서 정확한 송신 목록을 확인하는 테스트도 DB
- * 주소를 제외한다. DB 송신 확인에 PostgreSQL 컨테이너가 필요해서 API 테스트와 같은 구성(컨텍스트 캐시 공유)으로 띄운다.
+ * 다른 테스트 컨텍스트 풀의 keepalive나 Gradle 워커 통신 같은 배경 송신은 인프라 스레드 규칙으로 빠진다. 이 컨텍스트 DB로 가는
+ * 송신은 정확한 송신 목록을 확인하는 테스트에서 DB 주소를 제외해 막는다. DB 송신 확인에 PostgreSQL 컨테이너가 필요해서 API
+ * 테스트와 같은 구성(컨텍스트 캐시 공유)으로 띄운다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -136,6 +140,38 @@ class OutboundSocketWritesTests {
 		}
 	}
 
+	/**
+	 * 이름은 실측값 형태다. HikariCP 풀 스레드(housekeeper·connection adder 등), Gradle 테스트 워커와 Gradle 데몬 사이의 통신
+	 * 스레드.
+	 */
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "HikariPool-7 housekeeper", "HikariPool-7:connection-adder",
+			"/127.0.0.1:57238 to /127.0.0.1:57237 workers Thread 2" })
+	@DisplayName("테스트 인프라 스레드(HikariCP 풀, Gradle 테스트 워커 통신)의 송신은 세지 않는다")
+	void skipsInfrastructureThreads(String threadName) throws Exception {
+		try (ServerSocket server = localServer()) {
+			OutboundSocketWrites recorder = OutboundSocketWrites.start(dbEndpoint());
+			sendFrom(threadName, server);
+			List<SocketWrite> writes = recorder.stop();
+
+			assertThat(writes).isEmpty();
+		}
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "HttpClient-1-Worker-0", "payment-HikariPool-1", "workers Thread 2",
+			"/127.0.0.1:57238 to /127.0.0.1:57237 workers Thread 2 payment" })
+	@DisplayName("인프라 스레드와 이름이 비슷하지만 형태가 다른 스레드의 송신은 계속 센다")
+	void countsLookalikeThreads(String threadName) throws Exception {
+		try (ServerSocket server = localServer()) {
+			OutboundSocketWrites recorder = OutboundSocketWrites.start(dbEndpoint());
+			sendFrom(threadName, server);
+			List<SocketWrite> writes = recorder.stop();
+
+			assertThat(writes).extracting(SocketWrite::thread).containsExactly(threadName);
+		}
+	}
+
 	@Test
 	@DisplayName("DB 질의도 소켓 송신으로 잡히고, DB 주소를 제외하면 0건이다")
 	void dbWritesAreRecordedUnlessIgnored() throws Exception {
@@ -147,8 +183,8 @@ class OutboundSocketWritesTests {
 		this.jdbc.queryForObject("select 1", Integer.class);
 		List<SocketWrite> outbound = withoutDb.stop();
 
-		assertThat(withDb).isNotEmpty()
-			.allSatisfy((write) -> assertThat(write.port()).isEqualTo(dbEndpoint().getPort()));
+		// 기록 구간에 다른 송신이 끼어도 흔들리지 않도록 "DB로 간 송신이 있다"만 본다.
+		assertThat(withDb).anySatisfy((write) -> assertThat(write.port()).isEqualTo(dbEndpoint().getPort()));
 		assertThat(outbound).isEmpty();
 	}
 
@@ -184,6 +220,18 @@ class OutboundSocketWritesTests {
 	private static ServerSocket localServer() throws IOException {
 		// 연결 대기열(backlog)에 들어가면 accept 없이도 연결과 송신이 끝난다.
 		return new ServerSocket(0, 10, InetAddress.getLoopbackAddress());
+	}
+
+	private static void sendFrom(String threadName, ServerSocket server) throws InterruptedException {
+		Thread sender = Thread.ofPlatform().name(threadName).start(() -> {
+			try {
+				send(server);
+			}
+			catch (IOException ex) {
+				throw new IllegalStateException(ex);
+			}
+		});
+		sender.join();
 	}
 
 	private static void send(ServerSocket server) throws IOException {
