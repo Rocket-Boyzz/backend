@@ -28,10 +28,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
@@ -47,6 +50,7 @@ import com.naeilmarket.rocket.productdraft.ProductReviewService.Submitted;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -82,6 +86,9 @@ class ProductReviewApiTests {
 
 	@Autowired
 	private ProductReviewService service;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
 
 	// ===== 진열 요청 =====
 
@@ -438,6 +445,33 @@ class ProductReviewApiTests {
 
 		assertThat(this.jdbc.queryForObject("select result from \"productCheck\" where \"productRevisionId\" = ?",
 				String.class, draft.revisionId())).isEqualTo("pass");
+	}
+
+	@Test
+	@DisplayName("방어 코드: 첫 단계 뒤 검사 없는 수정본이 최신이 되면 진열 요청 트랜잭션에서 검사한다(fail이면 400이고 검사 행도 함께 롤백, pass면 행이 남고 심사가 생긴다)")
+	void submitStepChecksRevisionWithoutCheck() {
+		Fixture f = fixture();
+		AuthenticatedAccount account = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
+		ProductReviewService target = AopTestUtils.getTargetObject(this.service);
+		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
+		// 첫 단계(검사 행 남기기)를 건너뛰고 본 단계만 실행해, 두 단계 사이에 API 밖 경로로 최신 수정본이 바뀐 경우를 흉내 낸다.
+		UUID bannedDraft = insertDraft(f.companyId(), "draft");
+		UUID bannedRevision = insertRevisionRow(bannedDraft, 1, "농심 그래놀라", "120g", "기업이 쓴 상품 설명", f.imageId());
+
+		assertThatThrownBy(() -> transaction
+			.execute((status) -> target.doSubmit(account, bannedDraft, () -> "submit-" + UUID.randomUUID())))
+			.isInstanceOfSatisfying(BusinessException.class,
+					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONTENT_CHECK_FAILED));
+		assertThat(checksOf(bannedRevision)).isZero();
+		assertThat(reviewsOf(bannedDraft)).isZero();
+
+		Draft clean = draftWithRevision(f, "그래놀라바", null);
+		Submitted submitted = transaction
+			.execute((status) -> target.doSubmit(account, clean.id(), () -> "submit-" + UUID.randomUUID()));
+		assertThat(submitted).isNotNull();
+		assertThat(this.jdbc.queryForObject("select result from \"productCheck\" where \"productRevisionId\" = ?",
+				String.class, clean.revisionId())).isEqualTo("pass");
+		assertThat(reviewsOf(clean.id())).isEqualTo(1);
 	}
 
 	@Test
