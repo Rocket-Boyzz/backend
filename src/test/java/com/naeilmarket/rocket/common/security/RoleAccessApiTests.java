@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.common.security;
 
+import java.net.URI;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
@@ -83,6 +84,7 @@ class RoleAccessApiTests {
 
 	/**
 	 * API 명세서 §4~§12의 호출자. 같은 접두가 갈리는 곳(GET /categories는 모든 역할, 그 아래 price-stats는 기업)도 넣었다.
+	 * 소유 확인 경로(#29 주문 상세, #31 지표)는 허용 역할이 200을 받도록 자원 소유자 계정으로 부른다({@link #accountIdFor}).
 	 */
 	static Stream<Rule> rules() {
 		return Stream.of(rule(HttpMethod.PUT, "/api/v1/consumers/me/profile", CONSUMER),
@@ -107,7 +109,9 @@ class RoleAccessApiTests {
 				rule(HttpMethod.GET, "/api/v1/products/" + ID, CONSUMER_OR_OPERATOR),
 				rule(HttpMethod.POST, "/api/v1/virtual-orders", CONSUMER, ErrorCode.CONSUMER_ONLY),
 				rule(HttpMethod.GET, "/api/v1/virtual-orders", CONSUMER, ErrorCode.CONSUMER_ONLY),
+				rule(HttpMethod.GET, "/api/v1/virtual-orders/" + ORDER_OF_B, CONSUMER, ErrorCode.CONSUMER_ONLY),
 				rule(HttpMethod.POST, "/api/v1/events", CONSUMER, ErrorCode.CONSUMER_ONLY),
+				rule(HttpMethod.GET, "/api/v1/company/products/" + PRODUCT_OF_B + "/metrics", COMPANY),
 				rule(HttpMethod.POST, "/api/v1/company/products/" + ID + "/insights", COMPANY),
 				rule(HttpMethod.GET, "/api/v1/ai-jobs/" + ID, COMPANY),
 				// 규칙 표에 없는 경로는 인증만 본다.
@@ -131,12 +135,12 @@ class RoleAccessApiTests {
 	@MethodSource("rulesByRole")
 	@DisplayName("허용 역할은 200, 비허용 역할은 403과 경로에 맞는 코드다")
 	void roleMatrix(Rule rule, AccountRole role) throws Exception {
-		MvcResult result = this.mvc.perform(as(request(rule.method(), rule.path()), UUID.randomUUID(), role))
+		MvcResult result = this.mvc.perform(as(request(rule.method(), rule.path()), accountIdFor(role), role))
 			.andReturn();
 
 		if (rule.allowed().contains(role)) {
 			assertThat(result.getResponse().getStatus()).isEqualTo(200);
-			assertThat(result.getResponse().getContentAsString()).contains("\"stub\":\"ok\"");
+			assertThat(result.getResponse().getContentAsString()).doesNotContain("\"error\"");
 		}
 		else {
 			assertError(result, 403, rule.deniedCode());
@@ -153,6 +157,45 @@ class RoleAccessApiTests {
 			assertError(this.mvc.perform(as(request(HttpMethod.GET, "/api/v1/company/products/"), UUID.randomUUID(),
 					role)).andReturn(), 403, ErrorCode.FORBIDDEN);
 		}
+	}
+
+	/**
+	 * 비허용 역할이 경로 모양을 바꿔 역할 규칙을 피하려는 요청. 어느 것도 핸들러에 닿지 않는다(200이 아니다).
+	 * <ul>
+	 * <li>400: Spring Security StrictHttpFirewall이 세미콜론·인코딩된 슬래시·{@code //}·{@code ..}·{@code .}를 거부한다.
+	 * MockMvc에서는 방화벽의 기본 처리기(HttpStatusRequestRejectedHandler)가 상태만 쓰고 본문은 비어 있다. 실제 Tomcat은
+	 * 이보다 먼저 인코딩된 슬래시 등을 스스로 거부할 수 있고, 400 응답 본문 형식은 이 테스트로 확인하지 않는다.</li>
+	 * <li>404: 대소문자가 다른 경로는 역할 규칙에 걸리지 않지만(인증만 확인) Spring MVC도 대소문자를 구분해 핸들러가 없다.</li>
+	 * <li>403: 퍼센트 인코딩한 글자({@code %63}=c)는 디코딩한 뒤 규칙과 맞춰 보므로 그대로 거부된다.</li>
+	 * </ul>
+	 * URI를 {@link URI}로 넘겨 MockMvc가 다시 인코딩하지 않게 한다.
+	 */
+	Stream<Arguments> bypassAttempts() {
+		return Stream.of(
+				Arguments.of(HttpMethod.POST, "/api/v1/virtual-orders;a=b", AccountRole.COMPANY, 400),
+				Arguments.of(HttpMethod.POST, "/api/v1/events;a=b", AccountRole.OPERATOR, 400),
+				Arguments.of(HttpMethod.GET, "/api/v1/Virtual-Orders", AccountRole.COMPANY, 404),
+				Arguments.of(HttpMethod.GET, "/api/v1/Company/products", AccountRole.CONSUMER, 404),
+				Arguments.of(HttpMethod.GET, "/api/v1/company%2Fproducts", AccountRole.CONSUMER, 400),
+				Arguments.of(HttpMethod.GET, "/api/v1//company/products", AccountRole.CONSUMER, 400),
+				Arguments.of(HttpMethod.GET, "/api/v1/company/../products", AccountRole.CONSUMER, 400),
+				Arguments.of(HttpMethod.GET, "/api/v1/products/../company/products", AccountRole.CONSUMER, 400),
+				Arguments.of(HttpMethod.GET, "/api/v1/company/./products", AccountRole.CONSUMER, 400),
+				Arguments.of(HttpMethod.GET, "/api/v1/company/products;jsessionid=x", AccountRole.CONSUMER, 400),
+				Arguments.of(HttpMethod.GET, "/api/v1/operator%2Fproduct-reviews", AccountRole.COMPANY, 400),
+				Arguments.of(HttpMethod.GET, "/api/v1/%63ompany/products", AccountRole.CONSUMER, 403));
+	}
+
+	@ParameterizedTest(name = "{1} as {2} -> {3}")
+	@MethodSource("bypassAttempts")
+	@DisplayName("세미콜론·대소문자·인코딩·이중 슬래시·상대 경로로 역할 규칙을 피하지 못한다")
+	void pathTricksDoNotBypassRules(HttpMethod method, String rawPath, AccountRole role, int expectedStatus)
+			throws Exception {
+		MvcResult result = this.mvc.perform(as(request(method, URI.create(rawPath)), UUID.randomUUID(), role))
+			.andReturn();
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(expectedStatus);
+		assertThat(result.getResponse().getContentAsString()).doesNotContain("\"stub\"");
 	}
 
 	@Test
@@ -223,6 +266,17 @@ class RoleAccessApiTests {
 			.andReturn();
 		assertThat(own.getResponse().getStatus()).isEqualTo(200);
 		assertThat(own.getResponse().getContentAsString()).contains(ORDER_OF_B_MEMO);
+	}
+
+	/**
+	 * 역할 매트릭스에서 쓸 계정 ID. 소유 확인 경로에서 허용 역할이 200을 받도록 기업·소비자는 자원 소유자 B로 부른다.
+	 */
+	private static UUID accountIdFor(AccountRole role) {
+		return switch (role) {
+			case COMPANY -> COMPANY_B;
+			case CONSUMER -> CONSUMER_B;
+			case OPERATOR -> UUID.randomUUID();
+		};
 	}
 
 	private MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, UUID accountId,
