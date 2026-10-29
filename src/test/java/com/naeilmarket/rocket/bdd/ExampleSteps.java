@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.bdd;
 
+import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
@@ -21,6 +22,12 @@ public class ExampleSteps {
 	private MockMvc mvc;
 
 	private MvcResult result;
+
+	@Given("서버가 실행 중이고")
+	public void serverRunning() {
+		// Spring 컨텍스트(Testcontainers PostgreSQL 포함)가 떠서 MockMvc가 주입됐는지 확인한다.
+		assertThat(this.mvc).isNotNull();
+	}
 
 	@When("상태 확인 주소를 부르면")
 	public void callHealth() throws Exception {
