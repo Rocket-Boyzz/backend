@@ -31,6 +31,8 @@ import static com.naeilmarket.rocket.support.RefreshCookieAssertions.assertNoCoo
 import static com.naeilmarket.rocket.support.RefreshCookieAssertions.assertRefreshCookieIssued;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -195,6 +197,20 @@ class ConsumerProfileApiTests {
 				get("/api/v1/consumers/me/profile"), put("/api/v1/consumers/me/profile/") }) {
 			expectError(this.mvc.perform(request.header(HttpHeaders.AUTHORIZATION, "Bearer " + signupToken)), 401,
 					"UNAUTHORIZED");
+		}
+	}
+
+	@Test
+	@DisplayName("가입 완료 경로라도 PUT이 아닌 HEAD·OPTIONS에 가입용 토큰을 보내면 401이다")
+	void signupTokenRejectedForOtherMethodsOnProfilePath() throws Exception {
+		String signupToken = this.tokens.issueSignupToken("kakao", uniqueUid());
+
+		for (MockHttpServletRequestBuilder request : new MockHttpServletRequestBuilder[] { head(PROFILE_PATH),
+				options(PROFILE_PATH) }) {
+			MvcResult result = this.mvc.perform(request.header(HttpHeaders.AUTHORIZATION, "Bearer " + signupToken))
+				.andExpect(status().isUnauthorized())
+				.andReturn();
+			assertNoCookieSet(result.getResponse());
 		}
 	}
 
