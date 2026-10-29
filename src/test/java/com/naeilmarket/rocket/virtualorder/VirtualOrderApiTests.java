@@ -409,6 +409,51 @@ class VirtualOrderApiTests {
 		assertThat(countOrders(consumerId)).isZero();
 	}
 
+	// ===== 입력 검증: INVALID_QUANTITY =====
+
+	@ParameterizedTest(name = "quantity={0}")
+	@ValueSource(strings = { "0", "-1", "100", "2147483648", "99999999999999999999" })
+	@DisplayName("수량이 1~99 밖이면 400 INVALID_QUANTITY이고 아무것도 저장하지 않는다")
+	void rejectsQuantityOutOfRange(String quantity) throws Exception {
+		UUID consumerId = insertConsumer("active");
+		int categoryId = insertCategory();
+		UUID first = insertProduct(categoryId, "보리차", 1_200, "listed");
+		UUID second = insertProduct(categoryId, "옥수수차", 1_500, "listed");
+
+		MvcResult result = order(consumerId, """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":%s}]}"""
+			.formatted(first, second, quantity))
+			.andReturn();
+
+		assertError(result, 400, "INVALID_QUANTITY");
+		assertThat(countOrders(consumerId)).isZero();
+	}
+
+	@ParameterizedTest(name = "quantity={0}")
+	@ValueSource(ints = { 1, 99 })
+	@DisplayName("수량 1과 99는 받는다")
+	void acceptsQuantityBounds(int quantity) throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		order(consumerId, directOrder(productId, quantity)).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.items[0].quantity").value(quantity))
+			.andExpect(jsonPath("$.totalAmount").value(1_200 * quantity));
+	}
+
+	@Test
+	@DisplayName("다른 형식 오류가 함께 있으면 INVALID_INPUT을 먼저 돌려준다")
+	void invalidInputComesBeforeInvalidQuantity() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		MvcResult result = order(consumerId, """
+				{"purchasePath":"gift","items":[{"productId":"%s","quantity":0}]}""".formatted(productId))
+			.andReturn();
+
+		assertInvalidFields(result, List.of("purchasePath"));
+	}
+
 	// ===== 도우미 =====
 
 	private static void assertInvalidFields(MvcResult result, List<String> fields) throws Exception {

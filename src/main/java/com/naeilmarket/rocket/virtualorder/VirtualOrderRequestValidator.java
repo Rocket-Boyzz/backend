@@ -26,6 +26,11 @@ final class VirtualOrderRequestValidator {
 
 	static final int MAX_PAY_LABEL_LENGTH = 50;
 
+	// virtualOrderItem.quantity CHECK (quantity between 1 and 99)와 같은 범위
+	static final int MIN_QUANTITY = 1;
+
+	static final int MAX_QUANTITY = 99;
+
 	// UUID.fromString은 "1-1-1-1-1" 같은 줄인 형식도 받아 주므로 8-4-4-4-12 자리를 직접 확인한다.
 	private static final Pattern UUID_FORMAT = Pattern
 		.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
@@ -35,7 +40,8 @@ final class VirtualOrderRequestValidator {
 
 	/**
 	 * @return 요청 순서대로의 상품·수량
-	 * @throws BusinessException 형식 오류가 하나라도 있으면 {@code INVALID_INPUT}
+	 * @throws BusinessException 형식 오류가 하나라도 있으면 {@code INVALID_INPUT}, 형식은 맞지만 수량이 1~99 밖이면
+	 * {@code INVALID_QUANTITY}
 	 */
 	static List<OrderLine> validate(VirtualOrderRequest request) {
 		List<Map<String, String>> fields = new ArrayList<>();
@@ -55,6 +61,10 @@ final class VirtualOrderRequestValidator {
 		if (!fields.isEmpty()) {
 			throw new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
 					Map.of("fields", fields));
+		}
+		// 수량 범위는 형식 오류가 없을 때만 따로 알려 준다.
+		if (lines.stream().anyMatch((line) -> line.quantity() < MIN_QUANTITY || line.quantity() > MAX_QUANTITY)) {
+			throw new BusinessException(ErrorCode.INVALID_QUANTITY);
 		}
 		return lines;
 	}
@@ -101,7 +111,8 @@ final class VirtualOrderRequestValidator {
 	}
 
 	/**
-	 * JSON 정수만 받는다. 1.5·"2"처럼 정수가 아닌 값은 형식 오류다.
+	 * JSON 정수만 받는다. 1.5·"2"처럼 정수가 아닌 값은 형식 오류다. int 범위를 넘는 정수는 범위 밖(INVALID_QUANTITY)으로
+	 * 보이도록 {@link Integer#MAX_VALUE}로 바꾼다.
 	 */
 	private static Integer quantity(JsonNode value, String name, List<Map<String, String>> fields) {
 		if (value == null || value.isNull() || value.isMissingNode()) {
@@ -112,7 +123,7 @@ final class VirtualOrderRequestValidator {
 			fields.add(field(name, "수량은 정수로 입력해 주세요."));
 			return null;
 		}
-		return value.intValue();
+		return value.canConvertToInt() ? value.intValue() : Integer.MAX_VALUE;
 	}
 
 	private static Map<String, String> field(String name, String reason) {
