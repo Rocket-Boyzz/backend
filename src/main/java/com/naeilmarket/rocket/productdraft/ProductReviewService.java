@@ -167,7 +167,7 @@ public class ProductReviewService {
 
 	/**
 	 * 운영자 심사 상세: 심사 대상 수정본 전체, 대표 이미지 메타데이터, 그 수정본의 최신 문구 검사(없으면 {@code null}), 이 등록
-	 * 건의 다른 심사 이력(최근 것부터).
+	 * 건의 이전 심사 이력(이 심사보다 먼저 제출된 것, 최근 것부터).
 	 * @throws BusinessException 심사가 없으면 404 {@code NOT_FOUND}
 	 */
 	@Transactional(readOnly = true)
@@ -187,7 +187,7 @@ public class ProductReviewService {
 			.orElse(null);
 		List<ProductReview> history = this.reviews.findByProductDraftIdOrderBySubmittedAtDescIdDesc(draft.getId())
 			.stream()
-			.filter((other) -> !other.getId().equals(review.getId()))
+			.filter((other) -> isSubmittedBefore(other, review))
 			.toList();
 		return new ReviewDetail(review, company, revision, image, latestCheck, history);
 	}
@@ -195,7 +195,7 @@ public class ProductReviewService {
 	/**
 	 * 심사 대기 중인 진열 요청을 승인하고 진열 상품을 만든다(첫 승인).
 	 * @throws BusinessException 심사가 없으면 404 {@code NOT_FOUND}, 대기 중이 아니면 409 {@code REVIEW_ALREADY_DECIDED},
-	 * 등록 건에 이미 진열 상품이 있으면 409 {@code CONFLICT}
+	 * 등록 건이 pending이 아니거나 이미 진열 상품이 있으면 409 {@code CONFLICT}
 	 */
 	@Transactional
 	public Approved approve(AuthenticatedAccount account, UUID productReviewId) {
@@ -207,7 +207,8 @@ public class ProductReviewService {
 			throw new BusinessException(ErrorCode.REVIEW_ALREADY_DECIDED);
 		}
 		ProductDraft draft = this.drafts.findByIdForUpdate(review.getProductDraftId()).orElseThrow();
-		if (draft.getProductId() != null) {
+		if (!ProductDraft.STATUS_PENDING.equals(draft.getStatus()) || draft.getProductId() != null) {
+			// 대기 중인 심사의 등록 건은 언제나 pending이고 진열 상품이 없다. 어긋난 데이터(직접 수정 등)로 진열하지 않게 막는다.
 			// 첫 승인만 다룬다. 재승인(이미 진열 상품이 있는 등록 건)은 지금 흐름상 생기지 않는다(진열 중 수정은 ROC-132).
 			throw new BusinessException(ErrorCode.CONFLICT);
 		}
@@ -223,6 +224,16 @@ public class ProductReviewService {
 		review.approve(operatorId, now);
 		draft.approved(product.getId(), now);
 		return new Approved(review, draft, product);
+	}
+
+	/**
+	 * 목록 정렬(submittedAt 내림차순, 같으면 id 내림차순)에서 {@code other}가 {@code review}보다 뒤, 즉 먼저 제출된 심사인지.
+	 */
+	private static boolean isSubmittedBefore(ProductReview other, ProductReview review) {
+		int bySubmittedAt = other.getSubmittedAt().compareTo(review.getSubmittedAt());
+		// UUID.compareTo는 부호 있는 비교라 PostgreSQL uuid 순서(바이트 순)와 다르다. 소문자 hex 문자열 비교가 PostgreSQL과 같다.
+		return bySubmittedAt < 0
+				|| (bySubmittedAt == 0 && other.getId().toString().compareTo(review.getId().toString()) < 0);
 	}
 
 	/**

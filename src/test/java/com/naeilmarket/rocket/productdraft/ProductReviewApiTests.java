@@ -474,6 +474,23 @@ class ProductReviewApiTests {
 	}
 
 	@Test
+	@DisplayName("대기 중인 심사라도 등록 건이 pending이 아니면(어긋난 데이터) 409 CONFLICT이고 진열 상품이 생기지 않는다")
+	void approveRejectsDraftNotPending() throws Exception {
+		Fixture f = fixture();
+		for (String draftStatus : List.of("draft", "rejected")) {
+			Draft draft = draftWithRevision(f, "그래놀라바", null);
+			this.jdbc.update("update \"productDraft\" set status = ? where id = ?", draftStatus, draft.id());
+			UUID reviewId = insertReview(draft.id(), draft.revisionId(), "pending", null, Instant.now());
+
+			assertError(approve(insertOperator(), reviewId).andReturn(), 409, ErrorCode.CONFLICT);
+			assertThat(this.jdbc.queryForObject("select status from \"productReview\" where id = ?", String.class,
+					reviewId)).isEqualTo("pending");
+			assertThat(draftRow(draft.id())).containsEntry("status", draftStatus);
+		}
+		assertThat(productsOf(f.companyId())).isZero();
+	}
+
+	@Test
 	@DisplayName("같은 심사를 동시에 4번 승인해도 하나만 성공하고 진열 상품은 하나다")
 	void concurrentApprovalsCreateOneProduct() throws Exception {
 		Fixture f = fixture();
@@ -688,6 +705,26 @@ class ProductReviewApiTests {
 	}
 
 	@Test
+	@DisplayName("상세 history는 이 심사보다 먼저 제출된 심사만(submittedAt이 같으면 id가 작은 것) 최근 것부터 준다")
+	void detailHistoryHasOnlyEarlierReviews() throws Exception {
+		Fixture f = fixture();
+		Draft draft = draftWithRevision(f, "그래놀라바", null);
+		Instant base = Instant.parse("2026-10-23T00:00:00Z");
+		UUID first = insertReview(draft.id(), draft.revisionId(), "rejected", "사유1", base);
+		UUID tieA = insertReview(draft.id(), draft.revisionId(), "rejected", "사유2", base.plusSeconds(30));
+		UUID tieB = insertReview(draft.id(), draft.revisionId(), "rejected", "사유3", base.plusSeconds(30));
+		UUID last = insertReview(draft.id(), draft.revisionId(), "pending", null, base.plusSeconds(120));
+		boolean aIsLarger = tieA.toString().compareTo(tieB.toString()) > 0;
+		UUID tieLarger = aIsLarger ? tieA : tieB;
+		UUID tieSmaller = aIsLarger ? tieB : tieA;
+
+		assertThat(historyIds(last)).containsExactly(tieLarger.toString(), tieSmaller.toString(), first.toString());
+		assertThat(historyIds(tieLarger)).containsExactly(tieSmaller.toString(), first.toString());
+		assertThat(historyIds(tieSmaller)).containsExactly(first.toString());
+		assertThat(historyIds(first)).isEmpty();
+	}
+
+	@Test
 	@DisplayName("문구 검사가 없고 다른 심사도 없으면 latestProductCheck는 null, history는 빈 목록이다")
 	void detailWithoutCheckAndHistory() throws Exception {
 		Fixture f = fixture();
@@ -786,6 +823,10 @@ class ProductReviewApiTests {
 			.andExpect(status().isCreated())
 			.andReturn();
 		return UUID.fromString(JsonPath.read(body(result), "$.productReviewId"));
+	}
+
+	private List<String> historyIds(UUID reviewId) throws Exception {
+		return JsonPath.read(body(detail(reviewId).andExpect(status().isOk()).andReturn()), "$.history[*].id");
 	}
 
 	private static String submitPath(UUID draftId) {
