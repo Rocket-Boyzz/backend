@@ -127,7 +127,8 @@ Spring Security가 컨트롤러보다 먼저 역할을 거릅니다. 아직 구�
 ```java
 @GetMapping("/api/v1/company/products/{productId}/metrics")
 MetricsResponse metrics(@PathVariable UUID productId, @AuthenticationPrincipal AuthenticatedAccount account) {
-	Product product = products.findById(productId).orElseThrow(() -> new BusinessException(ErrorCode.PRODUCT_NOT_FOUND));
+	// 없는 자원은 각 API의 404 코드(명세 오류 표, 아직 ErrorCode에 없으면 API를 만들 때 추가)로 응답한다. 여기서는 공통 NOT_FOUND.
+	Product product = products.findById(productId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
 	Ownership.requireOwnedBy(account, product.getCompanyId()); // 응답을 만들기 전에
 	return metricsService.metricsOf(product);
 }
@@ -139,6 +140,7 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 - **소유 확인은 자원 데이터를 응답에 싣기 전에 합니다.** AI 서버 호출·쓰기 같은 부수 효과보다도 먼저 합니다. 오류 메시지·`details`에 자원 값을 넣지 않습니다(BR-006, AC-10).
 - 목록은 하나씩 걸러 내지 말고 토큰의 계정 ID를 조회 조건으로 씁니다.
 - 없는 자원은 각 API의 404 코드, 있지만 남의 것이면 403입니다(명세 오류 표).
+- **`Ownership` 호출은 관례로만 강제됩니다.** 경로 규칙과 달리 빠뜨려도 빌드·기존 테스트가 잡지 못합니다. 그래서 기업·소비자 소유 자원을 다루는 기능 API는 완료 기준에 "다른 기업(소비자)의 토큰으로 요청하면 403(`FORBIDDEN_COMPANY`·`FORBIDDEN_ORDER`)이고 응답 본문에 상대 데이터가 없다"는 API 테스트를 넣습니다(예: `RoleAccessApiTests.companyCannotReadOtherCompanyProduct`).
 
 ## 오류 응답
 
