@@ -340,7 +340,7 @@ src/main/java/com/naeilmarket/rocket/
 │   └── service/                             소비자 상태·상품 확인, 서버 값 채우기(BehaviorEventService), 필수값 검사(ReceivedEventParser → ReceivedEvent)
 ├── shopping/                                장보기 상품 목록·상세 API(controller/ShoppingProductController)·service/ShoppingProductService. 엔티티 없이 조회 전용 SQL
 │                                            (persistence/ShoppingProductQuery)로 읽고, 응답(dto)에 기업 정보를 넣지 않는다
-├── virtualorder/                            가상 주문 저장. 실제 결제 없음, 구매 이벤트 기록은 ROC-117(공통 ADR-028)
+├── virtualorder/                            가상 주문 저장. 실제 결제 없음, 같은 트랜잭션에서 품목마다 virtual_purchase 이벤트 기록(ROC-117, 공통 ADR-028)
 │   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse
 │   ├── persistence/                         엔티티 없이 JDBC로 저장(VirtualOrderStore), orderNo 일별 순번(VirtualOrderNumberGenerator)
 │   └── service/                             VirtualOrderService, 요청 검사(VirtualOrderRequestValidator)

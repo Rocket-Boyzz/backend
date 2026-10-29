@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.event.persistence;
 
+import java.time.Instant;
 import java.util.List;
 
 import com.naeilmarket.rocket.common.error.ErrorCode;
@@ -47,5 +48,19 @@ public interface BehaviorEventRecorder {
 	 * @return 새로 저장한 id와 중복으로 건너뛴 id(각각 요청 순서)
 	 */
 	BehaviorEventRecordResult record(List<NewBehaviorEvent> events);
+
+	/**
+	 * 행동 이벤트 묶음을 지정한 수신 시각으로 저장한다. 서버가 수신 시각을 정하는 경우에 쓴다. 예를 들어 가상 주문의 구매
+	 * 이벤트(virtual_purchase)는 receivedAt이 주문 createdAt과 같아야 한다(공통 ADR-028 결정 3). 브라우저가 보낸 이벤트는
+	 * {@link #record(List)}로 저장해 DB 기본값 {@code now()}를 쓴다.
+	 *
+	 * <p>
+	 * 묶음의 모든 이벤트에 같은 receivedAt을 넣고, occurredAt처럼 timestamptz 정밀도(마이크로초)로 잘라 저장한다. 중복 판정과
+	 * 부르는 쪽 조건은 {@link #record(List)}와 같고, 이미 저장된 id의 receivedAt은 처음 값 그대로다.
+	 * @param events 필수값 검사와 서버 값 채우기를 마친 이벤트
+	 * @param receivedAt 저장할 수신 시각. {@code null}이면 {@link NullPointerException}
+	 * @return 새로 저장한 id와 중복으로 건너뛴 id(각각 요청 순서)
+	 */
+	BehaviorEventRecordResult record(List<NewBehaviorEvent> events, Instant receivedAt);
 
 }

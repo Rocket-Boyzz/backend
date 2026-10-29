@@ -15,7 +15,7 @@ import org.springframework.stereotype.Repository;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
 
 /**
- * 가상 주문을 SQL로 읽고 쓴다. 상품은 엔티티 없이 주문에 필요한 컬럼(id·name·price)만 읽는다.
+ * 가상 주문을 SQL로 읽고 쓴다. 상품은 엔티티 없이 주문과 구매 이벤트에 필요한 컬럼(id·name·price·categoryId)만 읽는다.
  */
 @Repository
 public class VirtualOrderStore {
@@ -31,12 +31,12 @@ public class VirtualOrderStore {
 	 */
 	public List<ListedProduct> findListedProducts(Collection<UUID> productIds) {
 		String sql = """
-				select id, name, price
+				select id, name, price, "categoryId"
 				from product
 				where id in (:ids) and status = 'listed'""";
 		return this.jdbc.query(sql, new MapSqlParameterSource("ids", productIds),
 				(rs, rowNum) -> new ListedProduct(rs.getObject("id", UUID.class), rs.getString("name"),
-						rs.getInt("price")));
+						rs.getInt("price"), rs.getInt("categoryId")));
 	}
 
 	/**
@@ -75,7 +75,10 @@ public class VirtualOrderStore {
 		this.jdbc.batchUpdate(sql, batch);
 	}
 
-	public record ListedProduct(UUID id, String name, int price) {
+	/**
+	 * @param categoryId 주문 시점 상품의 세부 카테고리. 구매 이벤트(virtual_purchase)의 categoryId가 된다
+	 */
+	public record ListedProduct(UUID id, String name, int price, int categoryId) {
 	}
 
 }
