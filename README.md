@@ -62,13 +62,13 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/product-drafts` | 등록 건 생성(기업, `{ entryPath: analysis\|direct }`). 201 `{ id, entryPath, status, latestProductRevisionId, productId, createdAt }` |
 | `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/product-drafts/{productDraftId}` | 자사 등록 건 상세(기업). 200 `{ id, entryPath, status, productId, latestRevision, latestProductCheck, reviews, updatedAt }` |
-| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck: { result, hits, checkedAt }, createdAt }`. 저장 때마다 문구 검사(아래 「문구 검사」). 금지어가 있어도 저장은 201(`result: "fail"`) |
-| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/submit` | 진열 요청(기업, 헤더 `Idempotency-Key` 필수). 201 `{ productReviewId, productDraftId, status: "pending", message }`. 필수 정보·대표 이미지가 없으면 400 `REQUIRED_FIELD_MISSING`, 최신 수정본의 최신 문구 검사가 pass가 아니면 400 `CONTENT_CHECK_FAILED`(`details.hits`) |
+| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck: { result, hits, checkedAt }, createdAt }`. 저장 때마다 문구 검사(아래 「문구 검사」). 금지어가 있어도 저장은 201(`result: "fail"`). 승인된 등록 건(상품을 내린 것 포함)이면 409 `PRODUCT_LISTED`(확인 순서 404 → 403 → 409 → 입력 검증). 심사 대기(pending) 중 저장은 허용 |
+| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/submit` | 진열 요청(기업, 헤더 `Idempotency-Key` 필수). 201 `{ productReviewId, productDraftId, status: "pending", message }`. 필수 정보·대표 이미지가 없으면 400 `REQUIRED_FIELD_MISSING`, 최신 수정본의 최신 문구 검사가 pass가 아니면 400 `CONTENT_CHECK_FAILED`(`details.hits`). 승인된 등록 건이면 409 `PRODUCT_LISTED`(재심사 없음, 같은 키 재요청은 처음 응답 재생) |
 | `GET http://localhost:8080/api/v1/operator/product-reviews?status=&companyId=&cursor=&size=` | 운영자 심사 목록(운영자). 200 `{ items: [{ id, company: { id, name }, productName, status, submittedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}` | 운영자 심사 상세(운영자). 200 `{ id, status, submittedAt, reviewedAt, reason, company, productDraftId, revision, mainProductImage, latestProductCheck, history }` |
 | `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/approve` | 승인(운영자). 진열 상품을 만든다. 200 `{ productReviewId, status, productDraftStatus, productId, listedAt }`. 반려는 ROC-130 |
 
-상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에 있습니다.
+상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에, 진열 중 수정·재심사 차단(`PRODUCT_LISTED`)은 `docs/adr/2026-10-29-listed-product-edit-lock.md`에 있습니다.
 
 ## 문구 검사 (금지어, ROC-129)
 
@@ -89,7 +89,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | hit | `{ text, field, start, end }`. 위치는 원문 문자열 기준 UTF-16 인덱스(end 제외), `text`는 원문에서 잘라 낸 부분(사이 공백 포함). 같은 위치 중복은 하나만, 필드 순서 다음 start·end 순 |
 | 결과 | hit가 없으면 `pass`, 하나라도 있으면 `fail` |
 
-진열 요청 확인 순서: 404 → 403 → 헤더 400 → 같은 키 재생 → 상태 409 → `NO_REVISION` → `REQUIRED_FIELD_MISSING`(필수 텍스트 비었음·이미지 행 없음·다른 기업 이미지, 빠진 항목 모두 `details.fields`) → `CONTENT_CHECK_FAILED`(`details.hits` = 그 검사의 hits). 검사 행이 없는 최신 수정본(ROC-129 이전 저장)은 진열 요청 때 먼저 검사해 행을 따로 커밋하고 그 결과로 판단합니다. 실패한 진열 요청은 멱등 기록이 롤백되므로, 고친 수정본을 저장한 뒤 같은 키로 다시 보내면 다시 실행됩니다.
+진열 요청 확인 순서: 404 → 403 → 헤더 400 → 같은 키 재생 → 상태 409(승인 `PRODUCT_LISTED`·대기 `REVIEW_ALREADY_PENDING`·반려 `CONFLICT`) → `NO_REVISION` → `REQUIRED_FIELD_MISSING`(필수 텍스트 비었음·이미지 행 없음·다른 기업 이미지, 빠진 항목 모두 `details.fields`) → `CONTENT_CHECK_FAILED`(`details.hits` = 그 검사의 hits). 검사 행이 없는 최신 수정본(ROC-129 이전 저장)은 진열 요청 때 먼저 검사해 행을 따로 커밋하고 그 결과로 판단합니다. 실패한 진열 요청은 멱등 기록이 롤백되므로, 고친 수정본을 저장한 뒤 같은 키로 다시 보내면 다시 실행됩니다.
 
 테스트:
 
@@ -103,6 +103,7 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 - 테스트 상품의 진열 상품(`product`) 행은 운영자 승인 때만 생깁니다. 승인 전 등록 건에는 행이 없습니다(BR-002, AC-07).
 - 공개 상품 API(`GET /products`, `GET /products/{id}`)는 `product.status = 'listed'`인 상품만 돌려주고, 소비자 응답에 `companyId`·회사명을 넣지 않습니다(BR-003). `product` 표에는 브랜드·회사명 컬럼이 없습니다.
+- 진열된 상품의 내용은 수정하지 않습니다(BR-018, ADR-006). `Product` 엔티티에는 내용 필드 setter가 없고, 승인된 등록 건의 수정본 저장·진열 재요청은 409 `PRODUCT_LISTED`입니다(ROC-132). 상품 내리기(`status = hidden`, ROC-131) 외의 product 수정 경로를 만들지 않습니다.
 
 ## 중복 요청 방지 (Idempotency-Key)
 
