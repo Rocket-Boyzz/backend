@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -37,6 +39,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
+import com.naeilmarket.rocket.common.web.RequestIdFilter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -253,7 +256,83 @@ class VirtualOrderApiTests {
 			.isZero();
 	}
 
+	// ===== 권한·계정 상태 =====
+
+	@Test
+	@DisplayName("토큰 없이 부르면 401 UNAUTHORIZED이고 아무것도 저장하지 않는다")
+	void anonymousIsUnauthorized() throws Exception {
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		int before = countAllOrders();
+
+		MvcResult result = this.mvc
+			.perform(post(VIRTUAL_ORDERS).contentType(MediaType.APPLICATION_JSON).content(directOrder(productId, 1)))
+			.andReturn();
+
+		assertError(result, 401, "UNAUTHORIZED");
+		assertThat(countAllOrders()).isEqualTo(before);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = AccountRole.class, names = { "COMPANY", "OPERATOR" })
+	@DisplayName("기업·운영자 토큰이면 403 FORBIDDEN이고 아무것도 저장하지 않는다")
+	void companyAndOperatorAreForbidden(AccountRole role) throws Exception {
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		UUID accountId = UUID.randomUUID();
+
+		MvcResult result = this.mvc
+			.perform(as(post(VIRTUAL_ORDERS), accountId, role).contentType(MediaType.APPLICATION_JSON)
+				.content(directOrder(productId, 1)))
+			.andReturn();
+
+		assertError(result, 403, "FORBIDDEN");
+		assertThat(countOrders(accountId)).isZero();
+	}
+
+	@Test
+	@DisplayName("탈퇴한 소비자의 아직 유효한 토큰이면 403 ACCOUNT_WITHDRAWN이고 아무것도 저장하지 않는다")
+	void withdrawnConsumerIsRejected() throws Exception {
+		UUID consumerId = insertConsumer("withdrawn");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		MvcResult result = order(consumerId, directOrder(productId, 1)).andReturn();
+
+		assertError(result, 403, "ACCOUNT_WITHDRAWN");
+		assertThat(countOrders(consumerId)).isZero();
+	}
+
+	@Test
+	@DisplayName("토큰의 소비자 계정이 없으면 401 UNAUTHORIZED이다(토큰 갱신과 같은 처리)")
+	void unknownConsumerIsUnauthorized() throws Exception {
+		UUID consumerId = UUID.randomUUID();
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		MvcResult result = order(consumerId, directOrder(productId, 1)).andReturn();
+
+		assertError(result, 401, "UNAUTHORIZED");
+		assertThat(countOrders(consumerId)).isZero();
+	}
+
 	// ===== 도우미 =====
+
+	/** 공통 오류 형식 { "error": { code, message, requestId, details } }. */
+	private static void assertError(MvcResult result, int status, String code) throws Exception {
+		assertThat(result.getResponse().getStatus()).as(body(result)).isEqualTo(status);
+		assertThat(result.getResponse().getContentType()).startsWith("application/json");
+		String body = body(result);
+		assertThat(JsonPath.<Map<String, Object>>read(body, "$")).containsOnlyKeys("error");
+		assertThat(JsonPath.<Map<String, Object>>read(body, "$.error")).containsOnlyKeys("code", "message",
+				"requestId", "details");
+		assertThat((String) JsonPath.read(body, "$.error.code")).isEqualTo(code);
+		assertThat((String) JsonPath.read(body, "$.error.message")).isNotBlank();
+		assertThat((String) JsonPath.read(body, "$.error.requestId"))
+			.isEqualTo(result.getResponse().getHeader(RequestIdFilter.HEADER))
+			.startsWith("req_");
+		assertThat((Object) JsonPath.read(body, "$.error.details")).isInstanceOf(Map.class);
+	}
+
+	private int countAllOrders() {
+		return this.jdbc.queryForObject("select count(*) from \"virtualOrder\"", Integer.class);
+	}
 
 	private ResultActions order(UUID consumerId, String body) throws Exception {
 		return this.mvc.perform(as(post(VIRTUAL_ORDERS), consumerId, AccountRole.CONSUMER)

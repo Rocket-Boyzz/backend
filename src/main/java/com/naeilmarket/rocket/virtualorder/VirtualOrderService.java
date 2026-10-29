@@ -12,7 +12,12 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
+import com.naeilmarket.rocket.consumer.Consumer;
+import com.naeilmarket.rocket.consumer.ConsumerRepository;
 import com.naeilmarket.rocket.virtualorder.VirtualOrderStore.ListedProduct;
 
 /**
@@ -32,18 +37,25 @@ public class VirtualOrderService {
 
 	private final VirtualOrderNumberGenerator orderNumbers;
 
-	VirtualOrderService(VirtualOrderStore store, VirtualOrderNumberGenerator orderNumbers) {
+	private final ConsumerRepository consumers;
+
+	VirtualOrderService(VirtualOrderStore store, VirtualOrderNumberGenerator orderNumbers,
+			ConsumerRepository consumers) {
 		this.store = store;
 		this.orderNumbers = orderNumbers;
+		this.consumers = consumers;
 	}
 
 	/**
 	 * 주문을 저장하고 저장한 주문을 돌려준다.
 	 * @param account 토큰의 계정. 주문자는 항상 이 계정이다
 	 * @param request 요청 본문
+	 * @throws BusinessException 소비자가 아니면 {@code FORBIDDEN}, 소비자 계정이 없으면 {@code UNAUTHORIZED},
+	 * 탈퇴한 소비자면 {@code ACCOUNT_WITHDRAWN}
 	 */
 	@Transactional
 	public VirtualOrderResponse place(AuthenticatedAccount account, VirtualOrderRequest request) {
+		checkConsumer(account);
 		List<OrderLine> lines = request.items()
 			.stream()
 			.map((item) -> new OrderLine(UUID.fromString(item.productId()), item.quantity().intValue()))
@@ -70,6 +82,22 @@ public class VirtualOrderService {
 		this.store.insertItems(orderId, items);
 		return new VirtualOrderResponse(orderId, orderNo, request.purchasePath(), totalAmount, request.payLabel(),
 				items, createdAt);
+	}
+
+	/**
+	 * 주문할 수 있는 소비자인지 확인한다. accessToken은 탈퇴 뒤에도 만료까지 유효하므로(ADR-008) 주문 트랜잭션에서
+	 * 계정 상태를 다시 본다. 계정이 없으면 토큰 갱신(TokenRefreshService)과 같이 401로 둔다.
+	 */
+	private void checkConsumer(AuthenticatedAccount account) {
+		// 역할별 경로 규칙은 ROC-110에서 붙인다. 그 전까지 기업·운영자는 여기서 막는다.
+		if (account.role() != AccountRole.CONSUMER) {
+			throw new BusinessException(ErrorCode.FORBIDDEN);
+		}
+		Consumer consumer = this.consumers.findById(account.id())
+			.orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+		if (consumer.isWithdrawn()) {
+			throw new BusinessException(ErrorCode.ACCOUNT_WITHDRAWN);
+		}
 	}
 
 	private record OrderLine(UUID productId, int quantity) {
