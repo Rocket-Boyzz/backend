@@ -70,7 +70,9 @@ public enum ErrorCode {
 	UPLOAD_FAILED(HttpStatus.BAD_GATEWAY, "이미지를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 
 	// 행동 이벤트 (API 명세서 §9). details.eventIds에 문제가 된 이벤트 id 목록(문자열 배열)을 담는다.
-	INVALID_EVENT(HttpStatus.BAD_REQUEST, "행동 이벤트에 빠진 필수 값이나 허용되지 않은 값이 있습니다.");
+	INVALID_EVENT(HttpStatus.BAD_REQUEST, "행동 이벤트에 빠진 필수 값이나 허용되지 않은 값이 있습니다."),
+	// 장보기 상품 (API 명세서 §8). 없는 상품과 진열되지 않은(hidden) 상품을 구분하지 않는다.
+	PRODUCT_NOT_FOUND(HttpStatus.NOT_FOUND, "상품을 찾을 수 없습니다.");
 
 	private final HttpStatus status;
 
