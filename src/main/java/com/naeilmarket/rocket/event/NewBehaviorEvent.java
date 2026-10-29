@@ -20,7 +20,7 @@ import com.naeilmarket.rocket.consumer.Gender;
  * @param presentedPrice 화면에 제시한 가격(원)
  * @param quantity 가상 구매일 때만 1~99, 그 밖에는 {@code null}
  * @param virtualOrderId 가상 구매일 때만 가상 주문 id, 그 밖에는 {@code null}
- * @param occurredAt 브라우저에서 행동이 일어난 시각. DB(timestamptz) 정밀도인 마이크로초로 잘라 저장·비교한다
+ * @param occurredAt 브라우저에서 행동이 일어난 시각. DB(timestamptz) 정밀도인 마이크로초로 잘라 저장한다
  */
 public record NewBehaviorEvent(UUID id, BehaviorEventType eventType, UUID consumerId, UUID productId, int categoryId,
 		AgeGroup ageGroup, Gender gender, int presentedPrice, Integer quantity, UUID virtualOrderId,
