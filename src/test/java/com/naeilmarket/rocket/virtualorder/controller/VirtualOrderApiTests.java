@@ -474,6 +474,22 @@ class VirtualOrderApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-112 개선: 상품 50개 중 내린 상품이 하나 섞여도 400 PRODUCT_NOT_LISTED이고 아무것도 저장하지 않는다")
+	void rejectsHiddenProductAmongManyItems() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		List<UUID> productIds = insertListedProducts(49);
+		productIds.add(25, insertProduct(insertCategory(), "옥수수차", 1_500, "hidden"));
+
+		MvcResult result = order(consumerId, cartOrder(productIds)).andReturn();
+
+		assertError(result, 400, "PRODUCT_NOT_LISTED");
+		assertThat(countOrders(consumerId)).isZero();
+		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"consumerId\" = ?",
+				Integer.class, consumerId))
+			.isZero();
+	}
+
+	@Test
 	@DisplayName("productId를 대문자로 보내도 같은 상품으로 찾는다")
 	void acceptsUpperCaseProductId() throws Exception {
 		UUID consumerId = insertConsumer("active");
