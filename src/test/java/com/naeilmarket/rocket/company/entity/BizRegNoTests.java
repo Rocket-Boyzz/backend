@@ -29,7 +29,7 @@ class BizRegNoTests {
 	// 10에서 뺀 값(10이면 0)이 마지막 자리다. 아래 값은 실제 사업자가 아닌 계산용 번호다.
 	@ParameterizedTest
 	@ValueSource(strings = { "1234567891", "9876543215", "1111111119", "5555555553", "1231231231", "1000000009",
-			"000-00-00000" })
+			"1000000090", "000-00-00000" })
 	@DisplayName("ROC-108: 마지막 자리가 검증 숫자와 맞으면 받는다(9번째 자리 × 5의 올림 포함)")
 	void acceptsValidCheckDigit(String input) {
 		assertThat(BizRegNo.normalize(input)).contains(input.replace("-", ""));

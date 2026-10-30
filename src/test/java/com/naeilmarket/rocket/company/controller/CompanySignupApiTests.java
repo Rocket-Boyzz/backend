@@ -2,7 +2,6 @@ package com.naeilmarket.rocket.company.controller;
 
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.ThreadLocalRandom;
 
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
@@ -10,6 +9,7 @@ import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.security.PasswordHasher;
 import com.naeilmarket.rocket.company.persistence.CompanyRepository;
+import com.naeilmarket.rocket.support.BizRegNos;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -310,20 +310,12 @@ class CompanySignupApiTests {
 		return (value != null) ? "\"" + value + "\"" : "null";
 	}
 
-	// 앞 9자리는 무작위, 마지막 자리는 검증 숫자로 맞춘다(ROC-108). 구현과 따로 계산해 테스트의 기준으로 쓴다.
 	private static String uniqueBizRegNo() {
-		String prefix = String.valueOf(ThreadLocalRandom.current().nextLong(100_000_000L, 1_000_000_000L));
-		int[] weights = { 1, 3, 7, 1, 3, 7, 1, 3, 5 };
-		int sum = 0;
-		for (int i = 0; i < weights.length; i++) {
-			sum += (prefix.charAt(i) - '0') * weights[i];
-		}
-		sum += (prefix.charAt(8) - '0') * 5 / 10;
-		return prefix + (10 - sum % 10) % 10;
+		return BizRegNos.unique();
 	}
 
 	private static String hyphenated(String digits) {
-		return digits.substring(0, 3) + "-" + digits.substring(3, 5) + "-" + digits.substring(5);
+		return BizRegNos.hyphenated(digits);
 	}
 
 	private static String uniqueLoginId() {
