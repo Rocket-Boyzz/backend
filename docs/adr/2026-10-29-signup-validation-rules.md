@@ -18,7 +18,8 @@ ROC-107 구현에서 이 부분을 정해야 했다.
 - 검증 순서(앞에서 걸린 하나만 응답)
   - 소비자: 제공자(`UNSUPPORTED_PROVIDER`) → providerUid(500) → 연령대·성별 누락(`PROFILE_REQUIRED`) → 허용 값(`INVALID_PROFILE_VALUE`) → 닉네임 공백(`INVALID_INPUT`) → 재가입(`CONFLICT`) → 닉네임 중복(`NICKNAME_TAKEN`). 수집 목적 안내가 닉네임 오류보다 먼저 나가게 한다.
   - 기업: 회사명(`COMPANY_NAME_REQUIRED`) → 사업자등록번호(`INVALID_BIZ_REG_NO`) → 아이디(`INVALID_LOGIN_ID`) → 비밀번호 길이(`PASSWORD_TOO_SHORT`) → 비밀번호 확인(`PASSWORD_MISMATCH`) → 아이디 중복(`LOGIN_ID_TAKEN`) → 사업자등록번호 중복(`BIZ_REG_NO_TAKEN`).
-- 사업자등록번호: 하이픈만 빼고 숫자 10자리인지 확인한다. 미입력과 형식 오류 모두 400 `INVALID_BIZ_REG_NO`. 검증 숫자 계산은 ROC-108에서 넣는다.
+- 사업자등록번호: 하이픈만 빼고 숫자 10자리인지 확인한다. 미입력과 형식 오류 모두 400 `INVALID_BIZ_REG_NO`. (2026-10-30 ROC-108에서 갱신: 마지막 자리가 검증 숫자와 맞아야 한다. 앞 9자리 × 가중치 1,3,7,1,3,7,1,3,5의 합에 9번째 자리 × 5의 십의 자리를 더하고 (10 − 합 % 10) % 10이 마지막 자리다. 틀려도 같은 400 `INVALID_BIZ_REG_NO`이고 메시지는 "올바른 사업자등록번호(숫자 10자리)를 입력해 주세요."로 바꿨다. 검증 숫자만 보고, 앞 3자리 세무서 코드(예: `000`)나 실제 등록 여부(국세청 진위 확인, FR-004 Should)는 보지 않는다(사용자 결정).)
+- 가입 1단계 `POST /companies/bizno-check`(ROC-108, 사용자 결정으로 이 Task에 포함): 요청 `{ name, bizRegNo }`, 200 `{ available: true, maskedBizRegNo }`. 가입과 같은 순서·코드로 회사명 → 형식·검증 숫자 → 중복(409 `BIZ_REG_NO_TAKEN`)을 보고, 계정은 만들지 않는다. 가입할 수 없는 번호는 오류로 알리므로 `available`은 언제나 true다. 가입(`POST /companies`)에서 다시 확인한다.
 - 비밀번호 해시
   - scrypt `SCryptPasswordEncoder.defaultsForSpringSecurity_v5_8()`: N=2^16, r=8, p=1, 키 32바이트, 솔트 16바이트(해시 하나에 메모리 약 64MiB).
   - 동시에 계산하는 해시 수를 `rocket.password-hash.max-concurrent`(기본 4)로 제한한다. 넘으면 공정 Semaphore로 순서대로 최대 `rocket.password-hash.max-wait`(기본 5초) 기다리고, 넘으면 429 `TOO_MANY_REQUESTS`("요청이 많아 잠시 후 다시 시도해 주세요.", 공통 상태 표의 429 요청 횟수 초과)로 거부한다. 가입·로그인 모두 `common.security.PasswordHasher`를 쓴다. (2026-10-29 ROC-109에서 갱신: 처음에는 대기 상한이 없었다.)
@@ -36,9 +37,10 @@ ROC-107 구현에서 이 부분을 정해야 했다.
 - 바뀌는 것: backend `ConsumerSignupService`, `CompanySignupService`, `PasswordHasher`, `ErrorCode`, `application.properties`(`logServerErrorDetail`, `rocket.password-hash.max-concurrent`).
 - `logServerErrorDetail=false`의 대가: 다른 DB 오류의 세부 정보도 예외·로그에서 빠진다. 제약 이름과 기본 메시지는 남는다.
 - 수정해야 할 문서: 백엔드 API 명세서 §4 오류 표(재가입 `CONFLICT`, 닉네임 공백 `INVALID_INPUT`, 사업자등록번호 미입력)
-- 후속 작업: ROC-108(검증 숫자), ROC-109(로그인에서 `PasswordHasher.matches` 사용)
+- 후속 작업: ROC-108(검증 숫자·가입 1단계 확인 API, 2026-10-30 완료), ROC-109(로그인에서 `PasswordHasher.matches` 사용)
 
 ## 확인 필요
 - 닉네임 길이·허용 문자 규칙.
+- `POST /companies/bizno-check`는 비회원이 부르므로 번호를 바꿔 가며 가입 여부를 알아볼 수 있다(명세가 정한 동작). 요청 횟수 제한은 로그인 무차별 대입 제한과 함께 정한다.
 - 운영 서버 메모리·부하에 맞춘 동시 수·대기 상한 값. `TOO_MANY_REQUESTS` 이름은 제안이다.
 - 오류 코드 이름은 제안이다. ROC-14(공통 오류 코드 목록 확정)에서 확정한다.

@@ -62,6 +62,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/hello?name=장보기왕` | 샘플 API |
 | `POST http://localhost:8080/api/v1/hello` (`{"name":"장보기왕"}`) | 요청 본문 검증 샘플 |
 | `http://localhost:8080/actuator/health` | 상태 확인 |
+| `POST http://localhost:8080/api/v1/companies/bizno-check` | 기업 가입 1단계(비회원, `{ name, bizRegNo }`). 회사명·사업자등록번호 형식·검증 숫자·중복 확인. 200 `{ available: true, maskedBizRegNo }`, 계정은 만들지 않음. 오류는 가입과 같은 `COMPANY_NAME_REQUIRED`·`INVALID_BIZ_REG_NO`·409 `BIZ_REG_NO_TAKEN` |
 | `POST http://localhost:8080/api/v1/companies` | 기업 가입(비회원). 201 `{ accessToken, tokenType, company: { id, name, maskedBizRegNo } }` + refreshToken 쿠키 |
 | `POST http://localhost:8080/api/v1/companies/login` | 기업 로그인(`{ loginId, password }`). 200, 응답은 가입과 같음 |
 | `POST http://localhost:8080/api/v1/operators/login` | 운영자 로그인. 200 `{ accessToken, tokenType, operator: { id, loginId } }` + refreshToken 쿠키 |
@@ -185,7 +186,7 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 결정 기록: `docs/adr/2026-10-29-jwt-auth.md`.
 
-- 위 표의 가입·로그인·갱신·로그아웃(소셜 로그인 포함), 샘플 API, `/actuator/health`와 아직 구현 전인 `POST /api/v1/companies/bizno-check`만 인증 없이 부릅니다. 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
+- 위 표의 가입·로그인·갱신·로그아웃(소셜 로그인 포함), 샘플 API, `/actuator/health`만 인증 없이 부릅니다(가입 1단계 `POST /api/v1/companies/bizno-check` 포함). 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
 - 예외: 가입 완료 `PUT /api/v1/consumers/me/profile`만 가입용 토큰(signupToken, 10분)도 받습니다. signupToken을 다른 경로에 보내면 401입니다. 이미 가입한 소비자의 accessToken으로 부르면 409 `CONFLICT`입니다.
 - accessToken은 30분, refreshToken은 14일입니다(`rocket.jwt.*`). refreshToken은 HttpOnly·Secure·SameSite=Lax 쿠키(Path=`/api/v1/auth`)로만 주고, 갱신 때는 accessToken만 새로 줍니다.
 - 토큰이 없거나 만료·잘못됐으면 401 `UNAUTHORIZED`(공통 오류 형식)입니다.
