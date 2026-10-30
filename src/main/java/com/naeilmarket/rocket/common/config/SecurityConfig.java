@@ -71,7 +71,7 @@ public class SecurityConfig {
 
 	/**
 	 * 인증 없이 부를 수 있는 경로. 이 경로에서는 Authorization 헤더를 읽지 않는다.
-	 * 사업자등록번호 확인(#4)은 아직 구현 전이지만 명세의 호출자(비회원)대로 미리 열어 둔다.
+	 * 사업자등록번호 확인(#4, ROC-108)은 기업 가입 1단계라 비회원이 부른다.
 	 */
 	static final RequestMatcher PUBLIC_PATHS = new OrRequestMatcher(List.of(
 			PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/consumers/oauth/{provider}"),
