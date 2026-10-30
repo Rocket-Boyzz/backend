@@ -68,7 +68,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/auth/refresh` | refreshToken 쿠키로 accessToken 재발급. 200 `{ accessToken, tokenType }` |
 | `POST http://localhost:8080/api/v1/auth/logout` | refreshToken 쿠키 삭제. 204 |
 | `POST http://localhost:8080/api/v1/consumers/oauth/{provider}` | 소비자 소셜 로그인(kakao·naver·google, `{ code, redirectUri, state }`). 기존 소비자 200 `{ accessToken, tokenType, consumer: { id, nickname, ageGroup, gender }, isNew: false, profileComplete: true }` + refreshToken 쿠키, 처음 온 소비자 200 `{ signupToken, isNew: true, profileComplete: false }` |
-| `PUT http://localhost:8080/api/v1/consumers/me/profile` | 가입 완료(`Authorization: Bearer {signupToken}`, `{ nickname, ageGroup, gender }`). 200 `{ id, nickname, ageGroup, gender, profileComplete: true, accessToken, tokenType }` + refreshToken 쿠키 |
+| `PUT http://localhost:8080/api/v1/consumers/me/profile` | 가입 완료(`Authorization: Bearer {signupToken}`, `{ nickname, ageGroup, gender }`, `ageGroup`은 10대·20대·30대·40대·50대+, `gender`는 여·남). 200 `{ id, nickname, ageGroup, gender, profileComplete: true, accessToken, tokenType }` + refreshToken 쿠키 |
 | `GET http://localhost:8080/api/v1/consumers/me` | 내 계정(소비자). 200 `{ id, nickname, ageGroup, gender, profileComplete: true }` |
 | `POST http://localhost:8080/api/v1/product-drafts` | 등록 건 생성(기업, `{ entryPath: analysis\|direct }`). 201 `{ id, entryPath, status, latestProductRevisionId, productId, createdAt }` |
 | `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
@@ -174,7 +174,7 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
-- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선)입니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165)입니다.
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -291,7 +291,8 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 src/main/resources/db/migration/
 ├── V1__init_schema.sql                      초기 스키마(표 15개)
 ├── V2__idempotency_record.sql               멱등 요청 기록 "idempotencyRecord"(진열 요청·가상 주문 공용)
-└── V3__virtual_order_total_amount_bigint.sql 가상 주문 합계 "virtualOrder"."totalAmount" integer → bigint
+├── V3__virtual_order_total_amount_bigint.sql 가상 주문 합계 "virtualOrder"."totalAmount" integer → bigint
+└── V4__age_group_five_groups.sql            연령대 6구간 → 5구간(10대~40대, 50대+). 기존 50대·60세 이상 행은 50대+로 옮김
 
 src/main/resources/content-check/
 └── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)

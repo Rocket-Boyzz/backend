@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V3</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V4</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>627d673</code>)에 V3(ROC-112 개선, <code>virtualOrder.totalAmount</code> bigint)를 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간)를 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -390,14 +390,14 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
 </div>
 
 <script>
-const AGE = ["10대","20대","30대","40대","50대","60세 이상"];
+const AGE = ["10대","20대","30대","40대","50대+"];
 const ID = (d) => ({ n: "id", t: "uuid", pk: 1, df: "gen_random_uuid()", d });
 const CREATED = (d) => ({ n: "createdAt", t: "timestamptz", nn: 1, df: "now()", d });
 
@@ -406,7 +406,7 @@ const DOMAINS = [
     { n: "consumer", ko: "소비자 계정", d: "장보기·가상 구매 화면만 쓰는 계정. 고객군 분석에 쓰는 연령대·성별을 필수로 받고 그 밖의 개인 정보는 받지 않는다.", cols: [
       ID("소비자 ID"),
       { n: "nickname", t: "text", nn: 1, uq: 1, d: "화면 표시 이름" },
-      { n: "ageGroup", t: "text", nn: 1, vals: AGE, d: "연령대" },
+      { n: "ageGroup", t: "text", nn: 1, vals: AGE, d: "연령대 5구간(10대·20대·30대·40대·50대+, 공통 ADR-027)" },
       { n: "gender", t: "text", nn: 1, vals: ["여","남"], d: "성별" },
       { n: "status", t: "text", nn: 1, df: "'active'", vals: ["active","withdrawn"], d: "탈퇴해도 행은 지우지 않는다(이벤트 보존)" },
       CREATED("가입 시각"),
@@ -557,7 +557,7 @@ const DOMAINS = [
       { n: "consumerId", t: "uuid", nn: 1, fk: "consumer", d: "행동한 소비자(로그인 필수)" },
       { n: "productId", t: "uuid", nn: 1, fk: "product", d: "상품" },
       { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "발생 시점 세부 카테고리(비교 집계용)" },
-      { n: "ageGroup", t: "text", nn: 1, vals: AGE, d: "서버가 프로필에서 채운 연령대" },
+      { n: "ageGroup", t: "text", nn: 1, vals: AGE, d: "서버가 프로필에서 채운 연령대. V4 전에 저장된 50대·60세 이상은 50대+로 옮겼다" },
       { n: "gender", t: "text", nn: 1, vals: ["여","남"], d: "서버가 프로필에서 채운 성별" },
       { n: "presentedPrice", t: "integer", nn: 1, ck: "> 0", d: "화면에 보여 준 가격" },
       { n: "quantity", t: "integer", ck: "1~99", d: "가상 구매 수량(구매일 때만)" },
