@@ -20,13 +20,14 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | 항목 | 문서 | 구현 | 근거 ADR · PR |
 |---|---|---|---|
 | 표 수 | 표 15개 · 관계 25개 · 컬럼 121개 | `idempotencyRecord` 표 추가(V2) → 표 16개 · 컬럼 129개 | product-review-submit-approve · #49 |
-| 기준 SQL | GitHub `docs/erd-schema-test` schema.sql(2026-10-20) | 값은 Confluence(연령대 6구간, `cart_add` 포함), 제약·인덱스·FK는 schema.sql을 따른 Flyway V1 | #41(병합됨) |
+| 기준 SQL | GitHub `docs/erd-schema-test` schema.sql(2026-10-20) | 값은 Confluence(연령대 6구간 → V4에서 5구간, `cart_add` 포함), 제약·인덱스·FK는 schema.sql을 따른 Flyway V1 | #41(병합됨) |
 | 마이그레이션 도구 | 문서에 없음 | Flyway, `src/main/resources/db/migration` | #41 |
 | consumer 생성 시점 | NOT NULL(ageGroup·gender·nickname) | NOT NULL 유지, 프로필 입력 때 consumer·consumerIdentity를 함께 생성 | consumer-signup-flow · #42 |
 | productImage.storageKey | "오브젝트 저장소 경로" | `product-images/{imageId}.{jpg\|png\|webp}`(기업 ID 미포함) | product-image-upload · #48 |
 | productCheck 설명 | "규칙 세부는 확인 중" | 금지어 목록·매칭 규칙 확정(목록은 예시, 팀 검토 필요) | content-check · #50 |
 | consumerIdentity 저장 값 | provider·providerUid | 그대로. 제공자에서 고유 ID(카카오 `id`, 네이버 `response.id`, Google `sub`)만 읽고 이메일·이름·제공자 토큰은 저장하지 않음 | oauth-social-login · #54 |
 | virtualOrder.totalAmount | integer, `>= 0` | bigint(V3), `>= 0` 유지. 단가(`product.price` 등)는 integer 그대로 | 2026-10-30-virtual-order-limits.md · #72 |
+| consumer·behaviorEvent `ageGroup` 허용 값 | 6구간 `'10대','20대','30대','40대','50대','60세 이상'` | 5구간 `'10대','20대','30대','40대','50대+'`(V4). 이미 저장된 `50대`·`60세 이상`은 두 표 모두 `50대+`로 옮김(behaviorEvent는 이 마이그레이션만 예외로 고침) | 공통 ADR-027 · ROC-165 |
 
 ### 백엔드 API 명세서 (3440715, 초안)
 
@@ -40,6 +41,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §4 `POST /consumers/oauth/{provider}` 요청·응답 | "요청 본문은 소셜 로그인 흐름이 정해지면 채움" | 본문 `{ code, redirectUri, state }`(인가 코드를 백엔드가 client secret으로 교환, `state`는 네이버만 쓰고 서버는 확인 안 함). 기존 회원 200 `{ accessToken, tokenType, consumer, isNew: false, profileComplete: true }` + refreshToken 쿠키, 신규 200 `{ signupToken, isNew: true, profileComplete: false }`. 같은 provider + providerUid만 같은 계정(다른 제공자 연결 API 없음). `redirectUri`는 `OAUTH_ALLOWED_REDIRECT_URIS`와 정확히 같아야 함 | oauth-social-login · #54 |
 | §4 `POST /consumers/oauth/{provider}` 오류 | 400 `UNSUPPORTED_PROVIDER`, 403 `ACCOUNT_WITHDRAWN`, 409 `NICKNAME_TAKEN` | `UNSUPPORTED_PROVIDER`에 키 미설정 포함, 400 `INVALID_INPUT`(code·redirectUri·네이버 state 누락, 허용 안 된 redirectUri, 제공자가 거부한 인가 코드), 제공자 장애 500 `INTERNAL_ERROR`(502 코드 없음, 후보 `OAUTH_PROVIDER_FAILED`), `NICKNAME_TAKEN`은 `PUT /consumers/me/profile`로 옮김 | oauth-social-login · #54 |
 | §4 `PUT /consumers/me/profile` | "연령대·성별 저장", 400 `PROFILE_REQUIRED`·`INVALID_PROFILE_VALUE` | 가입 완료 전용. `Authorization: Bearer {signupToken}`(이 경로만 signupToken 허용), 요청에 `nickname` 추가, 200 응답에 `accessToken`·`tokenType` + refreshToken 쿠키. 추가 오류: 닉네임 공백 400 `INVALID_INPUT`, 401 `UNAUTHORIZED`, 기업·운영자 403 `FORBIDDEN`, 재가입·같은 signupToken 재사용·가입한 소비자의 accessToken 409 `CONFLICT`, 409 `NICKNAME_TAKEN`. 프로필 수정은 구현 안 함 | oauth-social-login · #54 |
+| §4 `PUT /consumers/me/profile` 허용 값 | `ageGroup` 10대·20대·30대·40대·50대·60세 이상(6구간, D-07) | `ageGroup` 10대·20대·30대·40대·50대+(5구간). `50대`·`60세 이상`은 400 `INVALID_PROFILE_VALUE`. 응답·이벤트의 `ageGroup`도 같은 5개 값 | 공통 ADR-027 · ROC-165 |
 | §4 `GET /consumers/me` | `PUT /consumers/me/profile` 성공 응답과 같음 | 200 `{ id, nickname, ageGroup, gender, profileComplete: true }`(토큰 없음). 401 `UNAUTHORIZED`(토큰 없음·계정 없음, signupToken도 401), 403 `FORBIDDEN`(기업·운영자), 403 `ACCOUNT_WITHDRAWN` | oauth-social-login · #54 |
 | §4 JWT | 만료·갱신 미정 | access 30분, refresh 14일 HttpOnly 쿠키(`Path=/api/v1/auth`), **새 경로** `POST /auth/refresh`, `POST /auth/logout` 204 + 쿠키 삭제 | jwt-auth · #43 |
 | §4 가입·로그인 오류 | 일부 경우 코드 없음 | 재가입 409 `CONFLICT`, 닉네임 공백 `INVALID_INPUT`, 해시 대기 초과 429 `TOO_MANY_REQUESTS` | signup-validation-rules · jwt-auth |
@@ -58,6 +60,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 - ADR-018: 제공자 키는 환경변수(`KAKAO_*`·`NAVER_*`·`GOOGLE_*`, `OAUTH_ALLOWED_REDIRECT_URIS`)로 받고, 제공자 응답에서는 고유 ID만 읽는다(oauth-social-login).
 - ADR-011: 405·406·415 처리와 새 오류 코드들(모두 제안 이름)이 생겼다. 공통 오류 코드 목록은 ROC-14에서 확정한다.
 - ADR-020: 형식 판정 방식·storageKey·저장소 추상화가 정해졌다(product-image-upload).
+- ADR-027(제안): 연령대 5구간(`50대+`)을 구현했다. 미정이던 기존 데이터 처리(consumer·behaviorEvent 모두 `50대+`로 옮김)와 담당 Jira(ROC-165)를 정했다.
 
 ## 고려한 대안
 - Confluence 원문을 직접 고침: 팀이 보는 문서가 리뷰 전에 바뀌어 고르지 않았다.

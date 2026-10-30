@@ -48,7 +48,7 @@ public class ConsumerSignupService {
 	 * @param provider OAuth 제공자 코드(kakao·naver·google)
 	 * @param providerUid 제공자가 준 고유 ID
 	 * @param nickname 소비자가 직접 입력한 닉네임
-	 * @param ageGroup 연령대 6구간 값(예: "20대", "60세 이상")
+	 * @param ageGroup 연령대 5구간 값(예: "20대", "50대+")
 	 * @param gender 성별 값("여", "남")
 	 * @throws BusinessException 입력이 규칙에 맞지 않거나 이미 쓰는 닉네임·로그인 수단일 때
 	 */

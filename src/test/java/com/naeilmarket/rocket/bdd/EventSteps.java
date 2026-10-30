@@ -76,9 +76,9 @@ public class EventSteps {
 	}
 
 	/**
-	 * 예: "20대 여성 소비자 C1이 로그인해 있고". 연령대는 그대로("20대"), 성별은 저장 값("여"·"남")으로 받는다.
+	 * 예: "20대 여성 소비자 C1이 로그인해 있고". 연령대는 그대로("20대"·"50대+"), 성별은 저장 값("여"·"남")으로 받는다.
 	 */
-	@Given("^(\\d+대|60세 이상) (여|남)성 소비자 C1이 로그인해 있고$")
+	@Given("^(\\d+대\\+?) (여|남)성 소비자 C1이 로그인해 있고$")
 	public void consumerLoggedIn(String ageGroup, String gender) {
 		this.consumerId = this.jdbc.queryForObject("""
 				insert into consumer (nickname, "ageGroup", gender) values (?, ?, ?) returning id
