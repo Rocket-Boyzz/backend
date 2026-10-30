@@ -29,7 +29,7 @@ public enum ErrorCode {
 
 	// 기업 가입 (API 명세서 §4). 메시지·details에 비밀번호·사업자등록번호 원문을 넣지 않는다(§13).
 	COMPANY_NAME_REQUIRED(HttpStatus.BAD_REQUEST, "회사명을 입력해 주세요."),
-	INVALID_BIZ_REG_NO(HttpStatus.BAD_REQUEST, "사업자등록번호는 숫자 10자리로 입력해 주세요."),
+	INVALID_BIZ_REG_NO(HttpStatus.BAD_REQUEST, "올바른 사업자등록번호(숫자 10자리)를 입력해 주세요."),
 	INVALID_LOGIN_ID(HttpStatus.BAD_REQUEST, "아이디는 영문 소문자·숫자·밑줄 4~20자로 입력해 주세요."),
 	PASSWORD_TOO_SHORT(HttpStatus.BAD_REQUEST, "비밀번호는 8자 이상이어야 합니다."),
 	PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "비밀번호 확인이 일치하지 않습니다."),

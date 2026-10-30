@@ -316,7 +316,7 @@ src/main/java/com/naeilmarket/rocket/
 │   ├── service/                             가입(ConsumerSignupService), 소셜 로그인(ConsumerOAuthLoginService), 가입 완료·내 계정(ConsumerAccountService)
 │   └── oauth/                               제공자 클라이언트(카카오·네이버·Google), 설정(rocket.oauth.*)
 ├── company/                                 기업: 가입·로그인 API(CompanyController)·서비스, Company 엔티티,
-│                                            사업자등록번호 형식·마스킹(entity/BizRegNo)
+│                                            사업자등록번호 형식·검증 숫자·마스킹(entity/BizRegNo)
 ├── operator/                                운영자: 로그인 API(OperatorController)·서비스, Operator 엔티티
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(service/TokenRefreshService)
 ├── category/                                카테고리 엔티티(읽기 전용)·Repository
