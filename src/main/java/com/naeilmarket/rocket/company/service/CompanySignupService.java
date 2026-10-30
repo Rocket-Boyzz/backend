@@ -42,12 +42,21 @@ public class CompanySignupService {
 		this.passwordHasher = passwordHasher;
 	}
 
-	public Company signUp(String name, String bizRegNo, String loginId, String password, String passwordConfirm) {
-		if (name == null || name.isBlank()) {
-			throw new BusinessException(ErrorCode.COMPANY_NAME_REQUIRED);
+	/**
+	 * 가입 1단계 사업자등록번호 확인(API 명세서 §4 {@code POST /companies/bizno-check}, ROC-108). 가입과 같은 순서·같은 코드로
+	 * 회사명 → 형식·검증 숫자 → 중복을 본다. 계정은 만들지 않으며, 가입할 때 다시 확인한다.
+	 * @return 하이픈을 뺀 숫자 10자리
+	 */
+	public String checkBizRegNo(String name, String bizRegNo) {
+		String digits = validateNameAndBizRegNo(name, bizRegNo);
+		if (this.companies.existsByBizRegNo(digits)) {
+			throw new BusinessException(ErrorCode.BIZ_REG_NO_TAKEN);
 		}
-		String digits = BizRegNo.normalize(bizRegNo)
-			.orElseThrow(() -> new BusinessException(ErrorCode.INVALID_BIZ_REG_NO));
+		return digits;
+	}
+
+	public Company signUp(String name, String bizRegNo, String loginId, String password, String passwordConfirm) {
+		String digits = validateNameAndBizRegNo(name, bizRegNo);
 		if (loginId == null || !LOGIN_ID.matcher(loginId).matches()) {
 			throw new BusinessException(ErrorCode.INVALID_LOGIN_ID);
 		}
@@ -83,6 +92,14 @@ public class CompanySignupService {
 			}
 			throw ex;
 		}
+	}
+
+	// 가입과 가입 1단계 확인이 같은 순서로 검사한다: 회사명 → 사업자등록번호 형식·검증 숫자.
+	private static String validateNameAndBizRegNo(String name, String bizRegNo) {
+		if (name == null || name.isBlank()) {
+			throw new BusinessException(ErrorCode.COMPANY_NAME_REQUIRED);
+		}
+		return BizRegNo.normalize(bizRegNo).orElseThrow(() -> new BusinessException(ErrorCode.INVALID_BIZ_REG_NO));
 	}
 
 }

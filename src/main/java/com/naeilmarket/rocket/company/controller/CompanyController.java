@@ -11,10 +11,13 @@ import org.springframework.web.bind.annotation.RestController;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthTokenIssuer;
 import com.naeilmarket.rocket.common.security.AuthTokenIssuer.IssuedTokens;
+import com.naeilmarket.rocket.company.dto.BizNoCheckRequest;
+import com.naeilmarket.rocket.company.dto.BizNoCheckResponse;
 import com.naeilmarket.rocket.company.dto.CompanyAuthResponse;
 import com.naeilmarket.rocket.company.dto.CompanyLoginRequest;
 import com.naeilmarket.rocket.company.dto.CompanySignupRequest;
 import com.naeilmarket.rocket.company.dto.CompanySummary;
+import com.naeilmarket.rocket.company.entity.BizRegNo;
 import com.naeilmarket.rocket.company.entity.Company;
 import com.naeilmarket.rocket.company.service.CompanyLoginService;
 import com.naeilmarket.rocket.company.service.CompanySignupService;
@@ -50,6 +53,16 @@ public class CompanyController {
 		Company company = this.signupService.signUp(request.name(), request.bizRegNo(), request.loginId(),
 				request.password(), request.passwordConfirm());
 		return respond(HttpStatus.CREATED, company);
+	}
+
+	/**
+	 * 가입 1단계: 회사명과 사업자등록번호(형식·검증 숫자·중복)를 확인한다(ROC-108). 계정은 만들지 않는다.
+	 * 가입할 수 없으면 가입 API와 같은 오류 코드로 거부하므로, 성공 응답의 available은 언제나 true다.
+	 */
+	@PostMapping("/bizno-check")
+	public BizNoCheckResponse checkBizRegNo(@RequestBody BizNoCheckRequest request) {
+		String digits = this.signupService.checkBizRegNo(request.name(), request.bizRegNo());
+		return new BizNoCheckResponse(true, BizRegNo.mask(digits));
 	}
 
 	@PostMapping("/login")
