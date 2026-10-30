@@ -271,9 +271,9 @@ class VirtualOrderApiTests {
 				select "productName", "presentedPrice" from "virtualOrderItem" where "virtualOrderId" = ?""", orderId))
 			.containsEntry("productName", "보리차")
 			.containsEntry("presentedPrice", 1_200);
-		assertThat(this.jdbc.queryForObject("select \"totalAmount\" from \"virtualOrder\" where id = ?", Integer.class,
+		assertThat(this.jdbc.queryForObject("select \"totalAmount\" from \"virtualOrder\" where id = ?", Long.class,
 				orderId))
-			.isEqualTo(2_400);
+			.isEqualTo(2_400L);
 	}
 
 	// ===== 구매 이벤트 (ROC-117, 공통 ADR-028) =====
@@ -601,6 +601,24 @@ class VirtualOrderApiTests {
 		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"consumerId\" = ?",
 				Integer.class, consumerId))
 			.isZero();
+	}
+
+	@Test
+	@DisplayName("ROC-112 개선: items 상한 오류는 항목별 오류 없이 purchasePath·payLabel 오류와 함께 검사 순서대로 모아 알린다")
+	void itemsLimitErrorIsCollectedWithOtherFields() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		List<UUID> productIds = insertListedProducts(50);
+		// 51번째 항목은 productId 형식이 틀렸지만 상한을 넘었으므로 항목별 오류(items[50].productId)는 나오지 않아야 한다.
+		String body = cartOrder(productIds).replace("\"purchasePath\":\"cart\"",
+				"\"purchasePath\":\"gift\",\"payLabel\":\"" + "a".repeat(51) + "\"")
+			.replace("]}", ",{\"productId\":\"abc\",\"quantity\":1}]}");
+
+		MvcResult result = order(consumerId, body).andReturn();
+
+		assertError(result, 400, "INVALID_INPUT");
+		List<String> fields = JsonPath.read(body(result), "$.error.details.fields[*].field");
+		assertThat(fields).containsExactly("purchasePath", "items", "payLabel");
+		assertThat(countOrders(consumerId)).isZero();
 	}
 
 	@Test
