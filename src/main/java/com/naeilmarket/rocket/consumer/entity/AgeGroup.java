@@ -5,7 +5,8 @@ import java.util.Optional;
 import jakarta.persistence.AttributeConverter;
 
 /**
- * 소비자 연령대 6구간(03 FR-001, 2026-10-21 정합성 결정). 저장·응답 값은 {@link #label()} 문자열 그대로다.
+ * 소비자 연령대 5구간(공통 ADR-027, Figma Guide D20). 저장·응답 값은 {@link #label()} 문자열 그대로이고 화면 표시값과 같다.
+ * 6구간의 50대·60세 이상은 V4 마이그레이션에서 50대+로 옮겼다.
  */
 public enum AgeGroup {
 
@@ -13,8 +14,7 @@ public enum AgeGroup {
 	TWENTIES("20대"),
 	THIRTIES("30대"),
 	FORTIES("40대"),
-	FIFTIES("50대"),
-	SIXTY_AND_OVER("60세 이상");
+	FIFTIES_AND_OVER("50대+");
 
 	private final String label;
 
