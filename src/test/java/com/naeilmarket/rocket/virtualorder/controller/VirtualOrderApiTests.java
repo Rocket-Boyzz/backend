@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
@@ -552,6 +553,41 @@ class VirtualOrderApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-112 개선: items는 50개까지 받는다")
+	void acceptsUpTo50Items() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		List<UUID> productIds = insertListedProducts(50);
+
+		MvcResult result = order(consumerId, cartOrder(productIds)).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.items.length()").value(50))
+			.andExpect(jsonPath("$.totalAmount").value(1_200 * 50))
+			.andReturn();
+
+		UUID orderId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrderItem\" where \"virtualOrderId\" = ?",
+				Integer.class, orderId))
+			.isEqualTo(50);
+	}
+
+	@Test
+	@DisplayName("ROC-112 개선: items가 51개면 400 INVALID_INPUT(fields: items)이고 주문·항목·이벤트를 남기지 않는다")
+	void rejectsMoreThan50Items() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		List<UUID> productIds = insertListedProducts(51);
+
+		MvcResult result = order(consumerId, cartOrder(productIds)).andReturn();
+
+		assertInvalidFields(result, List.of("items"));
+		assertThat(countOrders(consumerId)).isZero();
+		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrderItem\" where \"productId\" = any(?)",
+				Integer.class, (Object) productIds.toArray(UUID[]::new)))
+			.isZero();
+		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"consumerId\" = ?",
+				Integer.class, consumerId))
+			.isZero();
+	}
+
+	@Test
 	@DisplayName("payLabel은 50자(코드 포인트 기준)까지 받는다")
 	void acceptsPayLabelUpTo50Characters() throws Exception {
 		UUID consumerId = insertConsumer("active");
@@ -667,6 +703,24 @@ class VirtualOrderApiTests {
 		return """
 				{"purchasePath":"direct","items":[{"productId":"%s","quantity":%d}],"payLabel":"내일페이"}"""
 			.formatted(productId, quantity);
+	}
+
+	/** 상품마다 수량 1인 장바구니 주문 본문. */
+	private static String cartOrder(List<UUID> productIds) {
+		String items = productIds.stream()
+			.map((productId) -> "{\"productId\":\"%s\",\"quantity\":1}".formatted(productId))
+			.collect(Collectors.joining(","));
+		return "{\"purchasePath\":\"cart\",\"items\":[" + items + "]}";
+	}
+
+	/** 한 카테고리에 1,200원짜리 진열 중 상품을 count개 넣는다. */
+	private List<UUID> insertListedProducts(int count) {
+		int categoryId = insertCategory();
+		List<UUID> productIds = new ArrayList<>(count);
+		for (int i = 0; i < count; i++) {
+			productIds.add(insertProduct(categoryId, "보리차 " + i, 1_200, "listed"));
+		}
+		return productIds;
 	}
 
 	/** 시각의 한국 날짜를 yyyyMMdd로. */
