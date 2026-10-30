@@ -1,6 +1,6 @@
 # 가상 주문 API는 주문 저장만 하고, orderNo는 KST 날짜별 순번을 advisory lock으로 만든다
 
-- 상태: 확정(일부 대체됨 → 2026-10-29-virtual-order-purchase-event.md: 구현의 `product` 읽기 컬럼에 `categoryId` 추가, 구매 이벤트 기록 구현)
+- 상태: 확정(일부 대체됨 → 2026-10-29-virtual-order-purchase-event.md: 구현의 `product` 읽기 컬럼에 `categoryId` 추가, 구매 이벤트 기록 구현; 2026-10-30-virtual-order-limits.md: `items` 상한 50개, 합계 long·bigint, 상품 조회 `= any(?)`)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: 문주현
@@ -33,7 +33,7 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
 
   - 검사 순서: 역할 → 소비자 상태 → `INVALID_INPUT` → `INVALID_QUANTITY` → `PRODUCT_NOT_LISTED`. 오류가 나면 아무것도 저장하지 않는다.
   - `INVALID_INPUT` 경우: `purchasePath` 없음 또는 `cart`·`direct`가 아님(대소문자 구분), `items` 없음·빈 배열, 항목 `null`, `productId` 없음·8-4-4-4-12 16진수 형식이 아님, 같은 `productId` 두 번(대소문자 무시, 합치지 않고 거부), `quantity` 없음·JSON 정수가 아님(`1.5`, `"2"`, `2.0`), `payLabel` 50자 초과(코드 포인트 기준).
-  - `items` 개수 상한은 두지 않는다. `payLabel`은 선택이고, 없으면 NULL. 빈 문자열·공백은 그대로 저장한다.
+  - ~~`items` 개수 상한은 두지 않는다.~~ (대체됨 → 2026-10-30-virtual-order-limits.md: 50개까지) `payLabel`은 선택이고, 없으면 NULL. 빈 문자열·공백은 그대로 저장한다.
 - 응답: 201, 본문은 명세 §8의 7개 필드(`id`, `orderNo`, `purchasePath`, `totalAmount`, `payLabel`, `items[{productId, productName, presentedPrice, quantity}]`, `createdAt`). `Location` 헤더는 넣지 않는다.
 - 구현: 새 패키지 `virtualorder`. 열린 PR과 겹치지 않도록 `product.Product` 엔티티 대신 JDBC로 `product`의 `id, name, price`만 읽고, 마이그레이션은 추가하지 않는다(표는 V1).
 
@@ -56,5 +56,5 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
 
 ## 확인 필요
 - `PRODUCT_NOT_LISTED`·`INVALID_QUANTITY`에서 어느 항목이 문제인지 `details`로 알려 줄지(프론트 장바구니 화면)
-- `items` 개수 상한. 상한이 없어 매우 많은 항목이나 매우 큰 단가는 500이 날 수 있다(합계 int 초과, 바인드 변수 65,535개 초과)
+- ~~`items` 개수 상한. 상한이 없어 매우 많은 항목이나 매우 큰 단가는 500이 날 수 있다(합계 int 초과, 바인드 변수 65,535개 초과)~~ (대체됨 → 2026-10-30-virtual-order-limits.md)
 - 빈 `payLabel`을 NULL로 바꿀지
