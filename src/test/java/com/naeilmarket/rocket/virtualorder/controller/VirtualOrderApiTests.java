@@ -125,7 +125,7 @@ class VirtualOrderApiTests {
 		assertThat(saved).containsEntry("orderNo", JsonPath.read(body(result), "$.orderNo"))
 			.containsEntry("consumerId", consumerId)
 			.containsEntry("purchasePath", "cart")
-			.containsEntry("totalAmount", 15_900)
+			.containsEntry("totalAmount", 15_900L)
 			.containsEntry("payLabel", "내일페이");
 		assertThat(((Timestamp) saved.get("createdAt")).toInstant())
 			.isEqualTo(Instant.parse(JsonPath.read(body(result), "$.createdAt")));
@@ -135,6 +135,24 @@ class VirtualOrderApiTests {
 		assertThat(items).containsExactly(
 				Map.of("productId", noodle, "quantity", 2, "presentedPrice", 4_500, "productName", "불맛 마라 비빔면"),
 				Map.of("productId", dumpling, "quantity", 1, "presentedPrice", 6_900, "productName", "새우 물만두"));
+	}
+
+	@Test
+	@DisplayName("ROC-112 개선: 합계가 int 최대를 넘어도 201이고 응답과 DB의 totalAmount는 정확한 long 값이다")
+	void totalAmountBeyondIntRange() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "고가 한정판", 2_000_000_000, "listed");
+		long expected = 4_000_000_000L;
+
+		MvcResult result = order(consumerId, directOrder(productId, 2)).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.totalAmount").value(expected))
+			.andExpect(jsonPath("$.items[0].presentedPrice").value(2_000_000_000))
+			.andReturn();
+
+		UUID orderId = UUID.fromString(JsonPath.read(body(result), "$.id"));
+		assertThat(this.jdbc.queryForObject("select \"totalAmount\" from \"virtualOrder\" where id = ?", Long.class,
+				orderId))
+			.isEqualTo(expected);
 	}
 
 	@Test

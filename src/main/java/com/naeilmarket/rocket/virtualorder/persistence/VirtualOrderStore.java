@@ -42,7 +42,7 @@ public class VirtualOrderStore {
 	/**
 	 * 주문 한 행을 넣고 만든 주문 ID를 돌려준다.
 	 */
-	public UUID insertOrder(String orderNo, UUID consumerId, String purchasePath, int totalAmount, String payLabel,
+	public UUID insertOrder(String orderNo, UUID consumerId, String purchasePath, long totalAmount, String payLabel,
 			Instant createdAt) {
 		String sql = """
 				insert into "virtualOrder" ("orderNo", "consumerId", "purchasePath", "totalAmount", "payLabel",
