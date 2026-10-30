@@ -201,8 +201,9 @@ class CompanySignupApiTests {
 
 	@ParameterizedTest
 	@NullAndEmptySource
-	@ValueSource(strings = { "12345", "123456789a", "12345678901", "123 45 67890", "１２３４５６７８９０" })
-	@DisplayName("숫자 10자리가 아닌 사업자등록번호는 INVALID_BIZ_REG_NO")
+	@ValueSource(strings = { "12345", "123456789a", "12345678901", "123 45 67890", "１２３４５６７８９０", "1234567890",
+			"123-45-67892" })
+	@DisplayName("숫자 10자리가 아니거나 마지막 자리가 검증 숫자와 다른(ROC-108) 사업자등록번호는 INVALID_BIZ_REG_NO")
 	void rejectsInvalidBizRegNo(String bizRegNo) throws Exception {
 		expectError("가온식품", bizRegNo, uniqueLoginId(), PASSWORD, PASSWORD, 400, "INVALID_BIZ_REG_NO");
 	}
@@ -309,8 +310,16 @@ class CompanySignupApiTests {
 		return (value != null) ? "\"" + value + "\"" : "null";
 	}
 
+	// 앞 9자리는 무작위, 마지막 자리는 검증 숫자로 맞춘다(ROC-108). 구현과 따로 계산해 테스트의 기준으로 쓴다.
 	private static String uniqueBizRegNo() {
-		return String.valueOf(ThreadLocalRandom.current().nextLong(1_000_000_000L, 10_000_000_000L));
+		String prefix = String.valueOf(ThreadLocalRandom.current().nextLong(100_000_000L, 1_000_000_000L));
+		int[] weights = { 1, 3, 7, 1, 3, 7, 1, 3, 5 };
+		int sum = 0;
+		for (int i = 0; i < weights.length; i++) {
+			sum += (prefix.charAt(i) - '0') * weights[i];
+		}
+		sum += (prefix.charAt(8) - '0') * 5 / 10;
+		return prefix + (10 - sum % 10) % 10;
 	}
 
 	private static String hyphenated(String digits) {
