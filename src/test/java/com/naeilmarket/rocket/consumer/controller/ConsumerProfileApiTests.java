@@ -146,6 +146,31 @@ class ConsumerProfileApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-165: 연령대 '50대+'로 가입하면 응답과 내 계정의 ageGroup이 '50대+'다")
+	void signupWithFiftiesAndOver() throws Exception {
+		MvcResult result = completeSignup(this.tokens.issueSignupToken("kakao", uniqueUid()),
+				profile(uniqueNickname(), "50대+", "남"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.ageGroup").value("50대+"))
+			.andReturn();
+
+		String accessToken = JsonPath.read(result.getResponse().getContentAsString(), "$.accessToken");
+		this.mvc.perform(get(ME_PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.ageGroup").value("50대+"));
+	}
+
+	@Test
+	@DisplayName("ROC-165: 6구간 시절 연령대 '50대'·'60세 이상'은 400 INVALID_PROFILE_VALUE다")
+	void rejectsSixGroupAgeGroups() throws Exception {
+		String signupToken = this.tokens.issueSignupToken("kakao", uniqueUid());
+
+		expectError(completeSignup(signupToken, profile(uniqueNickname(), "50대", "여")), 400, "INVALID_PROFILE_VALUE");
+		expectError(completeSignup(signupToken, profile(uniqueNickname(), "60세 이상", "여")), 400,
+				"INVALID_PROFILE_VALUE");
+	}
+
+	@Test
 	@DisplayName("가입용 토큰이 없거나 만료·위조·용도가 다르면 401 UNAUTHORIZED다")
 	void rejectsInvalidSignupTokens() throws Exception {
 		String body = profile(uniqueNickname(), "30대", "여");
@@ -170,7 +195,7 @@ class ConsumerProfileApiTests {
 		UUID consumerId = insertConsumer("active");
 
 		expectError(completeSignup(this.tokens.issueAccessToken(consumerId, AccountRole.CONSUMER),
-				profile(uniqueNickname(), "50대", "남")), 409, "CONFLICT");
+				profile(uniqueNickname(), "50대+", "남")), 409, "CONFLICT");
 
 		assertThat(this.jdbc.queryForObject("select \"ageGroup\" from consumer where id = ?", String.class,
 				consumerId)).isEqualTo("20대");
