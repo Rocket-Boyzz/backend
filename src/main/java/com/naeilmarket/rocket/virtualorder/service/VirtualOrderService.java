@@ -78,7 +78,9 @@ public class VirtualOrderService {
 			.collect(Collectors.toMap(ListedProduct::id, Function.identity()));
 
 		List<OrderedItem> orderedItems = new ArrayList<>(lines.size());
-		int totalAmount = 0;
+		// 합계는 long으로 센다. 단가 최대(int 최대) × 수량 99 × 항목 50도 약 1.06e13이라 long에서 넘치지 않는다
+		// (docs/adr/2026-10-30-virtual-order-limits.md). addExact·multiplyExact는 그 가정이 깨졌을 때를 위한 안전장치다.
+		long totalAmount = 0;
 		for (OrderLine line : lines) {
 			ListedProduct product = products.get(line.productId());
 			// 없는 상품과 내린 상품을 구분하지 않는다. 하나라도 있으면 주문 전체를 거부한다.
@@ -88,7 +90,7 @@ public class VirtualOrderService {
 			orderedItems.add(new OrderedItem(
 					new VirtualOrderResponse.Item(product.id(), product.name(), product.price(), line.quantity()),
 					product.categoryId()));
-			totalAmount = Math.addExact(totalAmount, Math.multiplyExact(product.price(), line.quantity()));
+			totalAmount = Math.addExact(totalAmount, Math.multiplyExact((long) product.price(), line.quantity()));
 		}
 		List<VirtualOrderResponse.Item> items = orderedItems.stream().map(OrderedItem::item).toList();
 

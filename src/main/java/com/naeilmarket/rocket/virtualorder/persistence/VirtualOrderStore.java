@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.virtualorder.persistence;
 
+import java.sql.PreparedStatement;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -20,6 +21,11 @@ import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
 @Repository
 public class VirtualOrderStore {
 
+	private static final String LISTED_PRODUCTS_SQL = """
+			select id, name, price, "categoryId"
+			from product
+			where id = any(?) and status = 'listed'""";
+
 	private final NamedParameterJdbcTemplate jdbc;
 
 	VirtualOrderStore(NamedParameterJdbcTemplate jdbc) {
@@ -28,21 +34,25 @@ public class VirtualOrderStore {
 
 	/**
 	 * 진열 중(status = 'listed')인 상품만 읽는다. 없거나 내린 상품은 결과에서 빠진다.
+	 *
+	 * <p>
+	 * id 목록은 배열 바인드 변수 하나({@code = any(?)})로 넘긴다. {@code in (:ids)}는 id마다 바인드 변수를 펼쳐서
+	 * PostgreSQL 바인드 변수 한도(65,535개)를 넘으면 실패한다. 행동 이벤트의 상품 확인(BehaviorEventService)과 같은 방식이다.
 	 */
 	public List<ListedProduct> findListedProducts(Collection<UUID> productIds) {
-		String sql = """
-				select id, name, price, "categoryId"
-				from product
-				where id in (:ids) and status = 'listed'""";
-		return this.jdbc.query(sql, new MapSqlParameterSource("ids", productIds),
-				(rs, rowNum) -> new ListedProduct(rs.getObject("id", UUID.class), rs.getString("name"),
-						rs.getInt("price"), rs.getInt("categoryId")));
+		Object[] ids = productIds.toArray();
+		return this.jdbc.getJdbcOperations().query((connection) -> {
+			PreparedStatement ps = connection.prepareStatement(LISTED_PRODUCTS_SQL);
+			ps.setArray(1, connection.createArrayOf("uuid", ids));
+			return ps;
+		}, (rs, rowNum) -> new ListedProduct(rs.getObject("id", UUID.class), rs.getString("name"), rs.getInt("price"),
+				rs.getInt("categoryId")));
 	}
 
 	/**
 	 * 주문 한 행을 넣고 만든 주문 ID를 돌려준다.
 	 */
-	public UUID insertOrder(String orderNo, UUID consumerId, String purchasePath, int totalAmount, String payLabel,
+	public UUID insertOrder(String orderNo, UUID consumerId, String purchasePath, long totalAmount, String payLabel,
 			Instant createdAt) {
 		String sql = """
 				insert into "virtualOrder" ("orderNo", "consumerId", "purchasePath", "totalAmount", "payLabel",

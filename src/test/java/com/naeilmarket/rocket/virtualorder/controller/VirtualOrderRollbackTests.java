@@ -82,7 +82,7 @@ class VirtualOrderRollbackTests {
 			.andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));
 
 		// 주문 행은 실제로 넣은 뒤에 실패했다.
-		verify(this.store).insertOrder(anyString(), eq(consumerId), eq("direct"), eq(1_200), isNull(), any());
+		verify(this.store).insertOrder(anyString(), eq(consumerId), eq("direct"), eq(1_200L), isNull(), any());
 		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrder\" where \"consumerId\" = ?",
 				Integer.class, consumerId))
 			.isZero();

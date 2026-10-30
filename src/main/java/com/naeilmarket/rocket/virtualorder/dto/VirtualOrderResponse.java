@@ -8,7 +8,7 @@ import java.util.UUID;
  * 저장한 가상 주문(API 명세서 §8). 필드 이름은 virtualOrder·virtualOrderItem 컬럼 이름과 같다.
  * {@code id}는 구매 이벤트(virtual_purchase)의 {@code virtualOrderId}가 된다(ROC-117, 공통 ADR-028).
  */
-public record VirtualOrderResponse(UUID id, String orderNo, String purchasePath, int totalAmount, String payLabel,
+public record VirtualOrderResponse(UUID id, String orderNo, String purchasePath, long totalAmount, String payLabel,
 		List<Item> items, Instant createdAt) {
 
 	/**

@@ -32,6 +32,9 @@ final class VirtualOrderRequestValidator {
 
 	static final int MAX_QUANTITY = 99;
 
+	// 한 주문의 상품 수 상한(docs/adr/2026-10-30-virtual-order-limits.md). 합계(long) 계산 범위의 근거이기도 하다.
+	static final int MAX_ITEMS = 50;
+
 	// UUID.fromString은 "1-1-1-1-1" 같은 줄인 형식도 받아 주므로 8-4-4-4-12 자리를 직접 확인한다.
 	private static final Pattern UUID_FORMAT = Pattern
 		.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
@@ -74,6 +77,11 @@ final class VirtualOrderRequestValidator {
 			List<Map<String, String>> fields) {
 		if (items == null || items.isEmpty()) {
 			fields.add(field("items", "주문할 상품을 하나 이상 넣어 주세요."));
+			return List.of();
+		}
+		// 상한을 넘으면 항목을 하나씩 보지 않고 바로 알려 준다. 항목마다 오류를 늘어놓지 않기 위해서다.
+		if (items.size() > MAX_ITEMS) {
+			fields.add(field("items", "한 번에 " + MAX_ITEMS + "개 상품까지 주문할 수 있습니다."));
 			return List.of();
 		}
 		List<OrderLine> lines = new ArrayList<>(items.size());

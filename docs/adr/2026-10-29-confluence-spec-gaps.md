@@ -26,6 +26,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | productImage.storageKey | "오브젝트 저장소 경로" | `product-images/{imageId}.{jpg\|png\|webp}`(기업 ID 미포함) | product-image-upload · #48 |
 | productCheck 설명 | "규칙 세부는 확인 중" | 금지어 목록·매칭 규칙 확정(목록은 예시, 팀 검토 필요) | content-check · #50 |
 | consumerIdentity 저장 값 | provider·providerUid | 그대로. 제공자에서 고유 ID(카카오 `id`, 네이버 `response.id`, Google `sub`)만 읽고 이메일·이름·제공자 토큰은 저장하지 않음 | oauth-social-login · #54 |
+| virtualOrder.totalAmount | integer, `>= 0` | bigint(V3), `>= 0` 유지. 단가(`product.price` 등)는 integer 그대로 | 2026-10-30-virtual-order-limits.md · #72 |
 
 ### 백엔드 API 명세서 (3440715, 초안)
 
@@ -48,6 +49,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §6 진열 요청 | 확인 순서·재요청 규칙 없음 | 404→403→헤더→재생→상태 409→`NO_REVISION`→`REQUIRED_FIELD_MISSING`→`CONTENT_CHECK_FAILED`, 반려된 등록 건 409 `CONFLICT`(승인된 등록 건은 아래 `PRODUCT_LISTED`) | product-review-submit-approve · content-check |
 | §6 수정본 저장·진열 요청 `PRODUCT_LISTED` | 수정본 저장 409 `PRODUCT_LISTED`(범위·순서 없음), `REVIEW_PENDING`은 확인 필요, 진열 요청 오류 표에 없음 | 승인된 등록 건(상품을 내린 것 포함)은 수정본 저장 409 `PRODUCT_LISTED`(404→403→409→입력 검증), 진열 요청도 409 `PRODUCT_LISTED`(같은 키 재생이 먼저), `REVIEW_PENDING`은 넣지 않음(대기 중 저장 허용) | listed-product-edit-lock · #52 |
 | §7 운영자 심사 | 상세 응답 예시 없음 | 상세 모양 정함, 없는 심사 404 `NOT_FOUND`, 재승인 409 `CONFLICT` | product-review-submit-approve · #49 |
+| §8 `POST /virtual-orders` items·totalAmount | `items` 상한 없음, `totalAmount` 타입·범위 없음(예시 4500) | `items` 최대 50개(51개 이상이면 400 `INVALID_INPUT`, `details.fields`에 `items`), `totalAmount`는 int 범위를 넘을 수 있음(long) | 2026-10-30-virtual-order-limits.md · #72 |
 | §14 결정 필요 | JWT·소셜 로그인 흐름·페이지네이션 등 | 위 항목으로 정함(페이지네이션은 임시) | 위 ADR들 |
 
 ### 공통 ADR (4390926)
