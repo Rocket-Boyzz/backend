@@ -6,7 +6,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import jakarta.servlet.http.Cookie;
 import com.jayway.jsonpath.JsonPath;
@@ -23,19 +25,24 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.common.config.JwtProperties;
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.support.BizRegNos;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -45,7 +52,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * <ul>
  * <li>요청마다 접근 로그 한 줄(메서드·쿼리스트링을 뺀 경로·상태·처리 시간 ms·오류 code)이 응답 헤더와 같은 requestId로 남는다.</li>
  * <li>4xx는 WARN, 5xx는 ERROR로 code와 원인을 남겨 requestId로 원인 로그를 찾을 수 있다.</li>
- * <li>비밀번호·사업자등록번호 원문·토큰은 어떤 로그 줄에도 남지 않는다(DEBUG 포함).</li>
+ * <li>비밀번호·사업자등록번호 원문·토큰은 어떤 로그 줄에도 남지 않는다. 기본 레벨에 더해 이 저장소·Spring Security DEBUG와
+ * Spring Web TRACE를 켠 상태까지 확인한다. Hibernate 바인딩 값 TRACE({@code org.hibernate.orm.jdbc.bind})는 SQL 파라미터 원문을
+ * 그대로 찍으므로 확인 대상에서 빼고 운영에서 켜지 않는다(docs/adr/2026-11-02-request-error-logging.md).</li>
  * </ul>
  * TC 시나리오 없음: ROC-106 — 요청·오류 로그 형식과 민감값 제외.
  */
@@ -56,6 +65,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class RequestLoggingApiTests {
 
 	private static final String FAILING_PATH = "/test/request-logging/fail";
+
+	private static final String UPLOAD_FAILED_PATH = "/test/request-logging/upload-failed";
+
+	private static final String BAD_GATEWAY_PATH = "/test/request-logging/bad-gateway";
+
+	/** 접근 로그 로거 이름(AccessLogFilter). 구현 상수가 아니라 결정 문서의 이름으로 고정한다. */
+	private static final String ACCESS_LOGGER = "access";
 
 	private static final String FAILURE_CAUSE = "request-logging-failure-cause";
 
@@ -143,6 +159,7 @@ class RequestLoggingApiTests {
 		MvcResult result = this.mvc.perform(get("/api/v1/products")).andReturn();
 
 		assertThat(result.getResponse().getStatus()).isEqualTo(401);
+		assertWarn(output, requestId(result), "UNAUTHORIZED");
 		assertThat(accessLines(output, requestId(result))).singleElement()
 			.satisfies((line) -> assertThat(line)
 				.containsPattern(Pattern.compile(" : GET /api/v1/products 401 \\d+ms code=UNAUTHORIZED$")));
@@ -161,10 +178,12 @@ class RequestLoggingApiTests {
 			.andReturn();
 
 		assertThat(products.getResponse().getStatus()).isEqualTo(403);
+		assertWarn(output, requestId(products), "FORBIDDEN");
 		assertThat(accessLines(output, requestId(products))).singleElement()
 			.satisfies((line) -> assertThat(line)
 				.containsPattern(Pattern.compile(" : GET /api/v1/products 403 \\d+ms code=FORBIDDEN$")));
 		assertThat(orders.getResponse().getStatus()).isEqualTo(403);
+		assertWarn(output, requestId(orders), "CONSUMER_ONLY");
 		assertThat(accessLines(output, requestId(orders))).singleElement()
 			.satisfies((line) -> assertThat(line)
 				.containsPattern(Pattern.compile(" : GET /api/v1/virtual-orders 403 \\d+ms code=CONSUMER_ONLY$")));
@@ -191,11 +210,101 @@ class RequestLoggingApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-106 가입·로그인·갱신·잘못된 토큰 요청에서 비밀번호·사업자등록번호 원문·토큰이 어떤 로그에도 남지 않는다(DEBUG 포함)")
+	@DisplayName("ROC-106 없는 경로(404 NoResourceFound)는 WARN에 NOT_FOUND를, 접근 로그에 code를 같은 requestId로 남긴다")
+	void logsNoResourceFound(CapturedOutput output) throws Exception {
+		MvcResult result = this.mvc.perform(get("/api/v1/no-such-path").header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andReturn();
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(404);
+		String requestId = requestId(result);
+		assertWarn(output, requestId, "NOT_FOUND", "reason=NoResourceFoundException");
+		assertThat(accessLines(output, requestId)).singleElement()
+			.satisfies((line) -> assertThat(line)
+				.containsPattern(Pattern.compile(" : GET /api/v1/no-such-path 404 \\d+ms code=NOT_FOUND$")));
+	}
+
+	@Test
+	@DisplayName("ROC-106 지원하지 않는 메서드(405)는 WARN에 METHOD_NOT_ALLOWED를, 접근 로그에 code를 같은 requestId로 남긴다")
+	void logsMethodNotAllowed(CapturedOutput output) throws Exception {
+		MvcResult result = this.mvc.perform(delete("/api/v1/hello")).andReturn();
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(405);
+		String requestId = requestId(result);
+		assertWarn(output, requestId, "METHOD_NOT_ALLOWED", "reason=HttpRequestMethodNotSupportedException");
+		assertThat(accessLines(output, requestId)).singleElement()
+			.satisfies((line) -> assertThat(line)
+				.containsPattern(Pattern.compile(" : DELETE /api/v1/hello 405 \\d+ms code=METHOD_NOT_ALLOWED$")));
+	}
+
+	@Test
+	@DisplayName("ROC-106 5xx 업무 오류(UPLOAD_FAILED)는 WARN이 아니라 ERROR와 스택을 같은 requestId로 남긴다")
+	void logsServerBusinessErrorAsError(CapturedOutput output) throws Exception {
+		MvcResult result = this.mvc.perform(get(UPLOAD_FAILED_PATH).header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andReturn();
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(502);
+		String requestId = requestId(result);
+		assertThat(linesWith(output, requestId)).anySatisfy((line) -> assertThat(line)
+			.contains("ERROR [" + requestId + "]")
+			.contains("code=UPLOAD_FAILED"));
+		assertThat(linesWith(output, requestId)).noneSatisfy((line) -> assertThat(line).contains(" WARN ["));
+		assertThat(output.getAll()).contains(BusinessException.class.getName() + ": ");
+		assertThat(accessLines(output, requestId)).singleElement()
+			.satisfies((line) -> assertThat(line).containsPattern(
+					Pattern.compile(" : GET " + UPLOAD_FAILED_PATH + " 502 \\d+ms code=UPLOAD_FAILED$")));
+	}
+
+	@Test
+	@DisplayName("ROC-106 상태를 가진 Spring 예외가 5xx면 WARN 없이 ERROR와 스택을 남기고 500 INTERNAL_ERROR로 응답한다")
+	void springServerStatusIsInternalError(CapturedOutput output) throws Exception {
+		MvcResult result = this.mvc.perform(get(BAD_GATEWAY_PATH).header(HttpHeaders.AUTHORIZATION, bearer()))
+			.andReturn();
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(500);
+		String requestId = requestId(result);
+		assertThat(result.getResponse().getContentAsString()).contains("\"code\":\"INTERNAL_ERROR\"");
+		assertThat(linesWith(output, requestId)).anySatisfy((line) -> assertThat(line)
+			.contains("ERROR [" + requestId + "]")
+			.contains("code=INTERNAL_ERROR"));
+		assertThat(linesWith(output, requestId)).noneSatisfy((line) -> assertThat(line).contains(" WARN ["));
+		assertThat(output.getAll()).contains(ResponseStatusException.class.getName());
+		assertThat(accessLines(output, requestId)).singleElement()
+			.satisfies((line) -> assertThat(line).containsPattern(
+					Pattern.compile(" : GET " + BAD_GATEWAY_PATH + " 500 \\d+ms code=INTERNAL_ERROR$")));
+	}
+
+	@Test
+	@DisplayName("ROC-106 /actuator 상태 확인 요청의 접근 로그는 INFO가 아니라 DEBUG로 남긴다")
+	void logsActuatorRequestsAtDebug(CapturedOutput output) throws Exception {
+		MvcResult quiet = this.mvc.perform(get("/actuator/health")).andReturn();
+
+		assertThat(quiet.getResponse().getStatus()).isEqualTo(200);
+		assertThat(accessLines(output, requestId(quiet))).isEmpty();
+
+		LoggingSystem logging = LoggingSystem.get(getClass().getClassLoader());
+		logging.setLogLevel(ACCESS_LOGGER, LogLevel.DEBUG);
+		try {
+			MvcResult verbose = this.mvc.perform(get("/actuator/health")).andReturn();
+			String requestId = requestId(verbose);
+			assertThat(accessLines(output, requestId)).singleElement()
+				.satisfies((line) -> assertThat(line).contains("DEBUG [" + requestId + "]")
+					.containsPattern(Pattern.compile(" : GET /actuator/health 200 \\d+ms$")));
+		}
+		finally {
+			logging.setLogLevel(ACCESS_LOGGER, null);
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-106 가입·로그인·갱신·잘못된 토큰 요청에서 비밀번호·사업자등록번호 원문·토큰이 어떤 로그에도 남지 않는다"
+			+ "(이 저장소·Spring Security DEBUG, Spring Web TRACE 포함)")
 	void doesNotLogSecrets(CapturedOutput output) throws Exception {
 		LoggingSystem logging = LoggingSystem.get(getClass().getClassLoader());
-		List<String> loggers = List.of("com.naeilmarket.rocket", "org.springframework.security", "access");
-		loggers.forEach((name) -> logging.setLogLevel(name, LogLevel.DEBUG));
+		List<String> debugLoggers = List.of("com.naeilmarket.rocket", "org.springframework.security", ACCESS_LOGGER);
+		// Spring Web TRACE는 요청·응답 본문 객체(DTO toString)를 줄이지 않고 찍는다.
+		List<String> traceLoggers = List.of("org.springframework.web");
+		debugLoggers.forEach((name) -> logging.setLogLevel(name, LogLevel.DEBUG));
+		traceLoggers.forEach((name) -> logging.setLogLevel(name, LogLevel.TRACE));
 		try {
 			String password = "Pw-" + randomHex(16);
 			String wrongPassword = "Wrong-" + randomHex(16);
@@ -236,6 +345,8 @@ class RequestLoggingApiTests {
 			this.mvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refreshToken", malformedRefresh)));
 
 			String all = output.getAll();
+			// Spring Web TRACE가 실제로 켜져 본문 객체를 찍었는지 확인한다.
+			assertThat(all).contains("CompanySignupRequest[").contains("CompanyAuthResponse[");
 			assertThat(all).contains(" : POST /api/v1/companies 201 ")
 				.contains(" : POST /api/v1/companies/login 401 ")
 				.contains(" : GET /api/v1/product-drafts 401 ");
@@ -254,8 +365,24 @@ class RequestLoggingApiTests {
 			}
 		}
 		finally {
-			loggers.forEach((name) -> logging.setLogLevel(name, null));
+			Stream.concat(debugLoggers.stream(), traceLoggers.stream())
+				.forEach((name) -> logging.setLogLevel(name, null));
 		}
+	}
+
+	private String bearer() {
+		return "Bearer " + this.tokens.issueAccessToken(UUID.randomUUID(), AccountRole.COMPANY);
+	}
+
+	private static void assertWarn(CapturedOutput output, String requestId, String code, String... reasons) {
+		assertThat(linesWith(output, requestId)).anySatisfy((line) -> {
+			assertThat(line).contains(" WARN [" + requestId + "]")
+				.contains("GlobalExceptionHandler")
+				.contains("code=" + code + " ");
+			for (String reason : reasons) {
+				assertThat(line).contains(reason);
+			}
+		});
 	}
 
 	private MvcResult signUp(String bizRegNo, String loginId, String password) throws Exception {
@@ -305,13 +432,13 @@ class RequestLoggingApiTests {
 	}
 
 	private static String durationOf(String accessLine) {
-		java.util.regex.Matcher matcher = Pattern.compile(" (\\d+)ms").matcher(accessLine);
+		Matcher matcher = Pattern.compile(" (\\d+)ms").matcher(accessLine);
 		assertThat(matcher.find()).isTrue();
 		return matcher.group(1);
 	}
 
 	private static List<String> concat(List<String> first, List<String> second) {
-		return java.util.stream.Stream.concat(first.stream(), second.stream()).toList();
+		return Stream.concat(first.stream(), second.stream()).toList();
 	}
 
 	private static String randomHex(int length) {
@@ -328,6 +455,16 @@ class RequestLoggingApiTests {
 		@GetMapping(FAILING_PATH)
 		void fail() {
 			throw new IllegalStateException(FAILURE_CAUSE);
+		}
+
+		@GetMapping(UPLOAD_FAILED_PATH)
+		void uploadFailed() {
+			throw new BusinessException(ErrorCode.UPLOAD_FAILED);
+		}
+
+		@GetMapping(BAD_GATEWAY_PATH)
+		void badGateway() {
+			throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "upstream-detail");
 		}
 
 	}
