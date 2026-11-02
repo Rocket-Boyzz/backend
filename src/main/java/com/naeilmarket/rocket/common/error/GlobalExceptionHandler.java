@@ -101,14 +101,15 @@ public class GlobalExceptionHandler {
 	ResponseEntity<ErrorResponse> handleUnexpected(Exception ex, HttpServletRequest request) {
 		// Spring MVC 예외(415·406, 바인딩 오류, ResponseStatusException 등)는 스스로 상태를 갖고 있다.
 		// 공통 상태 표에 없는 상태도 그대로 두고 본문만 공통 형식으로 맞춘다.
-		// ErrorCode에 없는 4xx(예: 413)는 입력 형식 위반(400)으로 돌려준다.
+		// ErrorCode에 없는 4xx(예: 413)는 입력 형식 위반(400)으로 돌려준다. 5xx는 상태와 관계없이 500 INTERNAL_ERROR다.
 		if (ex instanceof org.springframework.web.ErrorResponse errorResponse) {
 			HttpStatusCode status = errorResponse.getStatusCode();
 			ErrorCode code = ErrorCode.fromStatus(status.value());
 			if (code == null && status.is4xxClientError()) {
 				code = ErrorCode.INVALID_INPUT;
 			}
-			if (code != null && code != ErrorCode.INTERNAL_ERROR) {
+			// 5xx 상태는 아래에서 500 INTERNAL_ERROR와 ERROR 로그로 처리한다(ADR 2026-10-28-unlisted-http-status).
+			if (code != null && status.is4xxClientError()) {
 				warnByType(code, ex);
 				return respond(code, code.message(), Map.of(), request);
 			}
