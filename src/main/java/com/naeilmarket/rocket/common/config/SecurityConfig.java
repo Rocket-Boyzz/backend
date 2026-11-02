@@ -25,7 +25,9 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
@@ -45,6 +47,7 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.common.security.RoleAccessRules;
+import com.naeilmarket.rocket.common.web.AccessLogFilter;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
 
 /**
@@ -98,13 +101,14 @@ public class SecurityConfig {
 
 	/**
 	 * 인증이 없거나 토큰이 잘못됐을 때. 만료·서명 불일치·형식 오류·typ 불일치 모두 같은 401로 응답하고,
-	 * 이유는 DEBUG 로그에만 남긴다(토큰 원문은 남기지 않는다).
+	 * 이유는 DEBUG 로그에만 남긴다. 토큰 원문이 섞이지 않게 예외 메시지 대신 예외 클래스 이름과 OAuth2 오류 코드만 남긴다
+	 * (ROC-106). 지금 라이브러리 메시지에는 토큰이 들어가지 않지만, 메시지 문구는 라이브러리 버전마다 바뀔 수 있다.
 	 */
 	@Bean
 	AuthenticationEntryPoint authenticationEntryPoint(
 			@Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) {
 		return (request, response, ex) -> {
-			logger.debug("Authentication failed: {}", ex.getMessage());
+			logger.debug("Authentication failed: {}", reason(ex));
 			respond(exceptionResolver, request, response, ErrorCode.UNAUTHORIZED);
 		};
 	}
@@ -192,6 +196,12 @@ public class SecurityConfig {
 		};
 	}
 
+	private static String reason(AuthenticationException ex) {
+		String type = ex.getClass().getSimpleName();
+		return (ex instanceof OAuth2AuthenticationException oauth2) ? type + " " + oauth2.getError().getErrorCode()
+				: type;
+	}
+
 	/**
 	 * GlobalExceptionHandler를 거쳐 공통 오류 형식으로 응답한다. 처리하지 못하면(예: 이 설정만 쓰는 테스트처럼
 	 * 해당 ControllerAdvice가 없는 구성) 같은 형식을 직접 쓴다. sendError로 넘기면 /error 페이지가 다른 형식으로 응답한다.
@@ -213,6 +223,7 @@ public class SecurityConfig {
 			return;
 		}
 		response.resetBuffer();
+		AccessLogFilter.recordErrorCode(request, code.name());
 		response.setStatus(code.status().value());
 		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 		response.setCharacterEncoding(StandardCharsets.UTF_8.name());
