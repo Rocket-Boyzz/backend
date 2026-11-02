@@ -247,6 +247,61 @@ class ProductMetricsApiTests {
 		assertRange(body, "2026-10-26", "2026-11-08");
 	}
 
+	@Test
+	@DisplayName("ROC-178: 내린 상품의 운영 기간 끝은 내린 날(KST)이다. 그 뒤 날짜를 요청하면 내린 날까지로 잘리고, 진열 중 상품의 끝은 오늘 그대로다")
+	void hiddenProductEndsOnHiddenDay() throws Exception {
+		Owned hidden = ownedProduct();
+		Owned listed = ownedProduct();
+		this.data.view(hidden.product(), this.data.insertConsumer(), Instant.parse("2026-11-04T03:00:00Z"));
+		// 내린 날 뒤의 이벤트(정상 경로로는 생기지 않음)는 운영 기간 밖이라 세지 않는다
+		this.data.view(hidden.product(), this.data.insertConsumer(), Instant.parse("2026-11-06T03:00:00Z"));
+		this.data.view(listed.product(), this.data.insertConsumer(), Instant.parse("2026-11-06T03:00:00Z"));
+		// 2026-11-05 10:00 KST
+		this.data.hide(hidden.product(), Instant.parse("2026-11-05T01:00:00Z"));
+
+		String whole = okBody(metrics(hidden));
+		String wide = okBody(metrics(hidden, "from", "2026-10-20", "to", "2026-11-15"));
+		String fromOnly = okBody(metrics(hidden, "from", "2026-11-01"));
+		String listedWide = okBody(metrics(listed, "from", "2026-10-20", "to", "2026-11-15"));
+
+		assertRange(whole, "2026-10-26", "2026-11-05");
+		assertCore(whole, 1, 0, 1, 0);
+		assertRange(wide, "2026-10-26", "2026-11-05");
+		assertCore(wide, 1, 0, 1, 0);
+		assertRange(fromOnly, "2026-11-01", "2026-11-05");
+		assertRange(listedWide, "2026-10-26", "2026-11-08");
+		assertCore(listedWide, 1, 0, 1, 0);
+	}
+
+	@Test
+	@DisplayName("ROC-178: 내린 날 뒤의 날짜만 요청하면 200 데이터 없음(core 0, conversionRate null)이고 range는 요청 기간이다")
+	void afterHiddenDayMeansNoData() throws Exception {
+		Owned owned = ownedProduct();
+		UUID consumer = this.data.insertConsumer();
+		this.data.view(owned.product(), consumer, IN_PERIOD);
+		this.data.purchase(owned.product(), consumer, IN_PERIOD);
+		this.data.view(owned.product(), this.data.insertConsumer(), Instant.parse("2026-11-06T03:00:00Z"));
+		this.data.hide(owned.product(), Instant.parse("2026-11-05T01:00:00Z"));
+
+		String after = okBody(metrics(owned, "from", "2026-11-06", "to", "2026-11-08"));
+
+		assertRange(after, "2026-11-06", "2026-11-08");
+		assertCore(after, 0, 0, 0, 0);
+		assertThat((Object) JsonPath.read(after, "$.conversionRate")).isNull();
+		// from만 보내면 끝을 운영 기간 끝(내린 날 11-05)으로 채워 뒤집히므로 진열 중 상품과 같이 400이다
+		assertError(metrics(owned, "from", "2026-11-06"), 400, ErrorCode.INVALID_RANGE);
+	}
+
+	@ParameterizedTest(name = "[{index}] {0} → {1}")
+	@CsvSource({ "2026-11-04T14:59:59Z, 2026-11-04", "2026-11-04T15:00:00Z, 2026-11-05" })
+	@DisplayName("ROC-178: 내린 날은 hiddenAt의 KST 날짜다. 2026-11-04T14:59:59Z는 11-04, 15:00:00Z는 11-05")
+	void hiddenDayIsKstDate(String hiddenAt, String expectedTo) throws Exception {
+		Owned owned = ownedProduct();
+		this.data.hide(owned.product(), Instant.parse(hiddenAt));
+
+		assertRange(okBody(metrics(owned)), "2026-10-26", expectedTo);
+	}
+
 	// ===== 기간 =====
 
 	@Test

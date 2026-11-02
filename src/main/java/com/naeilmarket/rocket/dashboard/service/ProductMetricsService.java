@@ -100,7 +100,8 @@ public class ProductMetricsService {
 		// 기존 상품은 companyId가 NULL이라 여기서 FORBIDDEN_COMPANY로 거부된다.
 		Ownership.requireOwnedBy(account, product.getCompanyId());
 
-		KstDateRange operating = KstDateRange.operatingPeriod(product.getListedAt(), this.clock.instant());
+		KstDateRange operating = KstDateRange.operatingPeriod(product.getListedAt(), product.getHiddenAt(),
+				this.clock.instant());
 		KstDateRange requested = requestedRange(from, to, operating);
 		MetricsUnit metricsUnit = parseUnit(unit);
 
@@ -161,7 +162,7 @@ public class ProductMetricsService {
 			// 보낸 쪽을 알려 준다. 둘 다 보냈으면 from.
 			String name = (fromDate != null) ? "from" : "to";
 			throw invalidRange(List.of(field(name,
-					"시작일이 종료일보다 늦습니다. 생략한 쪽은 운영 기간의 시작일(진열일)·종료일(오늘)로 채웁니다.")));
+					"시작일이 종료일보다 늦습니다. 생략한 쪽은 운영 기간의 시작일(진열일)·종료일(오늘, 내린 상품은 내린 날)로 채웁니다.")));
 		}
 		return new KstDateRange(start, end);
 	}

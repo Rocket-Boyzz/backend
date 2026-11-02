@@ -10,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
- * ROC-134 조회 기간: Asia/Seoul 날짜로 양 끝을 포함하고, 운영 기간(진열일 ~ 오늘)과 겹치는 부분만 쓴다(지표 정의 초안 3.1~3.3절).
+ * ROC-134 조회 기간: Asia/Seoul 날짜로 양 끝을 포함하고, 운영 기간(진열일 ~ 오늘, 내린 상품은 내린 날. ROC-178)과 겹치는 부분만 쓴다(지표
+ * 정의 초안 3.1~3.3절).
  */
 class KstDateRangeTests {
 
@@ -35,9 +36,9 @@ class KstDateRangeTests {
 	}
 
 	@Test
-	@DisplayName("ROC-134: 운영 기간은 진열 시각의 KST 날짜 ~ 오늘(KST)이다")
+	@DisplayName("ROC-134: 진열 중 상품의 운영 기간은 진열 시각의 KST 날짜 ~ 오늘(KST)이다")
 	void operatingPeriod() {
-		KstDateRange period = KstDateRange.operatingPeriod(Instant.parse("2026-10-25T16:00:00Z"),
+		KstDateRange period = KstDateRange.operatingPeriod(Instant.parse("2026-10-25T16:00:00Z"), null,
 				Instant.parse("2026-11-08T14:59:59Z"));
 
 		assertThat(period).isEqualTo(new KstDateRange(LocalDate.of(2026, 10, 26), LocalDate.of(2026, 11, 8)));
@@ -46,10 +47,35 @@ class KstDateRangeTests {
 	@Test
 	@DisplayName("ROC-134: 시계 차이로 오늘이 진열일보다 앞이어도 운영 기간은 진열일 하루다")
 	void operatingPeriodNeverInverted() {
-		KstDateRange period = KstDateRange.operatingPeriod(Instant.parse("2026-11-01T15:00:00Z"),
+		KstDateRange period = KstDateRange.operatingPeriod(Instant.parse("2026-11-01T15:00:00Z"), null,
 				Instant.parse("2026-11-01T14:59:59Z"));
 
 		assertThat(period).isEqualTo(new KstDateRange(NOV_2, NOV_2));
+	}
+
+	@Test
+	@DisplayName("ROC-178: 내린 상품의 운영 기간 끝은 내린 시각(hiddenAt)의 KST 날짜다. 14:59:59Z는 그날, 15:00:00Z는 다음 날")
+	void operatingPeriodEndsOnHiddenDay() {
+		Instant listedAt = Instant.parse("2026-10-25T16:00:00Z");
+		Instant now = Instant.parse("2026-11-08T03:00:00Z");
+
+		assertThat(KstDateRange.operatingPeriod(listedAt, Instant.parse("2026-10-31T14:59:59Z"), now))
+			.isEqualTo(new KstDateRange(LocalDate.of(2026, 10, 26), LocalDate.of(2026, 10, 31)));
+		assertThat(KstDateRange.operatingPeriod(listedAt, Instant.parse("2026-10-31T15:00:00Z"), now))
+			.isEqualTo(new KstDateRange(LocalDate.of(2026, 10, 26), NOV_1));
+	}
+
+	@Test
+	@DisplayName("ROC-178: 진열한 날 바로 내렸으면 운영 기간은 진열일 하루다. 시계 차이로 내린 날이 진열일보다 앞이어도 같다")
+	void hiddenOnListedDayIsOneDay() {
+		Instant now = Instant.parse("2026-11-08T03:00:00Z");
+
+		assertThat(KstDateRange.operatingPeriod(Instant.parse("2026-11-01T15:00:00Z"),
+				Instant.parse("2026-11-02T14:00:00Z"), now))
+			.isEqualTo(new KstDateRange(NOV_2, NOV_2));
+		assertThat(KstDateRange.operatingPeriod(Instant.parse("2026-11-01T15:00:00Z"),
+				Instant.parse("2026-11-01T14:59:59Z"), now))
+			.isEqualTo(new KstDateRange(NOV_2, NOV_2));
 	}
 
 	@Test
