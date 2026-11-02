@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.product.dto.CompanyProductResponse;
 import com.naeilmarket.rocket.product.service.CompanyProductService;
+import com.naeilmarket.rocket.product.service.CompanyProductService.HiddenProduct;
 
 /**
  * 자사 상품 관리 API(API 명세서 §7). 기업만 부른다(경로 규칙 {@code /company/**}). 지금은 상품 내리기만 있다(ROC-131). 자사 상품
@@ -34,7 +35,8 @@ public class CompanyProductController {
 	@PatchMapping("/{productId}")
 	public CompanyProductResponse hide(@PathVariable UUID productId, @RequestBody(required = false) JsonNode body,
 			@AuthenticationPrincipal AuthenticatedAccount account) {
-		return CompanyProductResponse.from(this.service.hide(account, productId, body));
+		HiddenProduct hidden = this.service.hide(account, productId, body);
+		return CompanyProductResponse.from(hidden.product(), hidden.productDraftId());
 	}
 
 }
