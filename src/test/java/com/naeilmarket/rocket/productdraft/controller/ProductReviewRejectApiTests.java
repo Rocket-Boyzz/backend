@@ -296,6 +296,47 @@ class ProductReviewRejectApiTests {
 		}
 	}
 
+	@Test
+	@DisplayName("ROC-130 기업·소비자 토큰이면 사유가 비어 있어도 403 FORBIDDEN이다(역할 확인이 사유 검사보다 먼저)")
+	void forbiddenBeforeReasonCheck() throws Exception {
+		Fixture f = fixture();
+		Submitted s = submitted(f, "그래놀라바");
+
+		for (String reason : List.of("", "   ")) {
+			MockHttpServletRequestBuilder request = post(rejectPath(s.reviewId()))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(reasonBody(reason));
+			assertError(this.mvc.perform(as(request, f.companyId(), AccountRole.COMPANY)).andReturn(), 403,
+					ErrorCode.FORBIDDEN);
+			assertError(this.mvc.perform(as(request, UUID.randomUUID(), AccountRole.CONSUMER)).andReturn(), 403,
+					ErrorCode.FORBIDDEN);
+		}
+		assertError(this.mvc.perform(as(post(rejectPath(s.reviewId())), f.companyId(), AccountRole.COMPANY))
+			.andReturn(), 403, ErrorCode.FORBIDDEN);
+		assertThat(reviewRow(s.reviewId())).containsEntry("status", "pending");
+	}
+
+	@Test
+	@DisplayName("ROC-130 등록 건이 pending인데 진열 상품(productId)이 있으면(어긋난 데이터) 반려는 409 CONFLICT이고 아무것도 바뀌지 않는다")
+	void rejectDraftWithProduct() throws Exception {
+		Fixture f = fixture();
+		Submitted s = submitted(f, "그래놀라바");
+		UUID productId = this.jdbc.queryForObject("""
+				insert into product ("productType", "categoryId", "companyId", name, price, "unitLabel", description,
+				  keywords, "mainProductImageId", "publishedProductRevisionId")
+				values ('upcoming', ?, ?, '그래놀라바', 3000, '120g', '기업이 쓴 상품 설명', array['그래놀라'], ?, ?) returning id
+				""", UUID.class, f.leafCategoryId(), f.companyId(), f.imageId(), s.revisionId());
+		this.jdbc.update("update \"productDraft\" set \"productId\" = ? where id = ?", productId, s.draftId());
+
+		assertError(reject(insertOperator(), s.reviewId(), REASON).andReturn(), 409, ErrorCode.CONFLICT);
+
+		Map<String, Object> review = reviewRow(s.reviewId());
+		assertThat(review).containsEntry("status", "pending");
+		assertThat(review.get("reason")).isNull();
+		assertThat(review.get("reviewedAt")).isNull();
+		assertThat(draftRow(s.draftId())).containsEntry("status", "pending").containsEntry("productId", productId);
+	}
+
 	// ===== 반려 뒤 재요청 =====
 
 	@Test
@@ -449,6 +490,62 @@ class ProductReviewRejectApiTests {
 		savedRevisionId(f, s.draftId(), "또 고친 그래놀라바", "기업이 쓴 상품 설명");
 		submit(f.companyId(), s.draftId(), "submit-" + UUID.randomUUID()).andExpect(status().isCreated());
 		assertThat(reviewsOf(s.draftId())).isEqualTo(3);
+	}
+
+	@Test
+	@DisplayName("ROC-130 심사 대기 중에 저장한 수정본 B가 최신이면 그 심사(A 대상)가 반려된 뒤 아무것도 저장하지 않고 새 키로 요청해도 201이고 새 심사 대상은 B다")
+	void revisionSavedWhilePendingAllowsResubmit() throws Exception {
+		Fixture f = fixture();
+		Submitted s = submitted(f, "그래놀라바 A");
+		UUID revisionB = savedRevisionId(f, s.draftId(), "그래놀라바 B", "기업이 쓴 상품 설명");
+		reject(insertOperator(), s.reviewId(), REASON).andExpect(status().isOk());
+		assertThat(reviewRow(s.reviewId())).containsEntry("productRevisionId", s.revisionId());
+
+		MvcResult result = submit(f.companyId(), s.draftId(), "submit-" + UUID.randomUUID())
+			.andExpect(status().isCreated())
+			.andReturn();
+
+		UUID newReview = UUID.fromString(JsonPath.read(body(result), "$.productReviewId"));
+		assertThat(reviewRow(newReview)).containsEntry("status", "pending").containsEntry("productRevisionId", revisionB);
+		assertThat(draftRow(s.draftId())).containsEntry("status", "pending")
+			.containsEntry("latestProductRevisionId", revisionB);
+		assertThat(reviewsOf(s.draftId())).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-130 심사 기록이 없는 rejected 등록 건(어긋난 데이터)에 진열 요청하면 409 CONFLICT이고 심사가 생기지 않는다")
+	void rejectedDraftWithoutReviewConflicts() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId());
+		savedRevisionId(f, draftId, "그래놀라바", "기업이 쓴 상품 설명");
+		this.jdbc.update("update \"productDraft\" set status = 'rejected' where id = ?", draftId);
+
+		assertError(submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn(), 409,
+				ErrorCode.CONFLICT);
+		assertThat(reviewsOf(draftId)).isZero();
+		assertThat(draftRow(draftId)).containsEntry("status", "rejected");
+	}
+
+	@Test
+	@DisplayName("ROC-130 반려 뒤 수정 없이 키 K로 요청해 409를 받아도 멱등 기록이 롤백돼, 수정본을 저장한 뒤 같은 K로 요청하면 201이다")
+	void sameKeyAfterConflictAndRevision() throws Exception {
+		Fixture f = fixture();
+		Submitted s = submitted(f, "그래놀라바");
+		reject(insertOperator(), s.reviewId(), REASON).andExpect(status().isOk());
+		String key = "submit-" + UUID.randomUUID();
+
+		assertError(submit(f.companyId(), s.draftId(), key).andReturn(), 409, ErrorCode.CONFLICT);
+		assertThat(this.jdbc.queryForObject("""
+				select count(*) from "idempotencyRecord" where "accountId" = ? and "idempotencyKey" = ?
+				""", Integer.class, f.companyId(), key)).isZero();
+		UUID newRevision = savedRevisionId(f, s.draftId(), "로고 지운 그래놀라바", "기업이 쓴 상품 설명");
+
+		MvcResult result = submit(f.companyId(), s.draftId(), key).andExpect(status().isCreated()).andReturn();
+
+		UUID newReview = UUID.fromString(JsonPath.read(body(result), "$.productReviewId"));
+		assertThat(reviewRow(newReview)).containsEntry("status", "pending")
+			.containsEntry("productRevisionId", newRevision);
+		assertThat(reviewsOf(s.draftId())).isEqualTo(2);
 	}
 
 	// ===== 도우미 =====
