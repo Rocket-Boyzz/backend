@@ -565,14 +565,25 @@ class BehaviorEventApiTests {
 	}
 
 	@Test
-	@DisplayName("숨김(hidden) 상품의 이벤트는 이번 범위에서 막지 않는다")
-	void acceptsHiddenProduct() throws Exception {
-		this.jdbc.update("update product set status = 'hidden' where id = ?", this.productId);
-		Map<String, Object> event = view();
+	@DisplayName("ROC-131: 내린(hidden) 상품을 가리키는 이벤트는 없는 상품과 같이 400 INVALID_EVENT(요청 순서)이고 묶음 전체를 저장하지 않는다")
+	void rejectsHiddenProduct() throws Exception {
+		int hiddenCategoryId = insertCategory();
+		UUID hiddenProductId = insertProduct(hiddenCategoryId);
+		this.jdbc.update("update product set status = 'hidden' where id = ?", hiddenProductId);
+		Map<String, Object> valid = view();
+		Map<String, Object> hiddenView = view();
+		hiddenView.put("productId", hiddenProductId.toString());
+		Map<String, Object> unknownView = view();
+		unknownView.put("productId", UUID.randomUUID().toString());
 
-		send(this.consumerId, event).andExpect(status().isAccepted());
+		MvcResult result = send(this.consumerId, unknownView, valid, hiddenView).andReturn();
 
-		assertThat(countRows(idOf(event))).isOne();
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		assertThat(detailKeys(result)).containsExactly(BehaviorEventRecorder.EVENT_IDS_DETAIL);
+		assertThat(ids(result, "$.error.details." + BehaviorEventRecorder.EVENT_IDS_DETAIL))
+			.containsExactly(idOf(unknownView), idOf(hiddenView));
+		assertThat(countRows(idOf(valid))).isZero();
+		assertThat(countRows(idOf(hiddenView))).isZero();
 	}
 
 	@Test
