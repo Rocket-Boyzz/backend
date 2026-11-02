@@ -28,6 +28,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * <li>남기는 것은 메서드, 쿼리스트링을 뺀 경로, 상태, 처리 시간(ms), 오류 code뿐이다. 본문·헤더·쿼리스트링·쿠키에는
  * 비밀번호·사업자등록번호·토큰이 실릴 수 있어 남기지 않는다(API 명세서 §13, ADR-018·019).</li>
  * <li>오류 code는 오류 응답을 만드는 곳이 {@link #recordErrorCode}로 요청 속성에 넣는다.</li>
+ * <li>{@code /actuator} 아래 요청(상태 확인)은 주기적으로 들어와 로그를 불리므로 INFO 대신 DEBUG로 남긴다.</li>
  * </ul>
  */
 @Component
@@ -38,6 +39,9 @@ public class AccessLogFilter extends OncePerRequestFilter {
 	public static final String LOGGER_NAME = "access";
 
 	static final String ERROR_CODE_ATTRIBUTE = AccessLogFilter.class.getName() + ".errorCode";
+
+	/** Actuator 기본 경로(management.endpoints.web.base-path 기본값). */
+	private static final String ACTUATOR_PATH = "/actuator";
 
 	private static final Logger accessLogger = LoggerFactory.getLogger(LOGGER_NAME);
 
@@ -71,9 +75,19 @@ public class AccessLogFilter extends OncePerRequestFilter {
 			// 예외가 밖으로 나가면 응답 상태는 아직 정해지지 않았고, 컨테이너가 500으로 응답한다.
 			int status = (failed && !response.isCommitted()) ? HttpStatus.INTERNAL_SERVER_ERROR.value()
 					: response.getStatus();
-			accessLogger.info(line(request.getMethod(), request.getRequestURI(), status, elapsedMs,
-					request.getAttribute(ERROR_CODE_ATTRIBUTE)));
+			String path = request.getRequestURI();
+			String line = line(request.getMethod(), path, status, elapsedMs, request.getAttribute(ERROR_CODE_ATTRIBUTE));
+			if (isActuator(path)) {
+				accessLogger.debug(line);
+			}
+			else {
+				accessLogger.info(line);
+			}
 		}
+	}
+
+	private static boolean isActuator(String path) {
+		return path.equals(ACTUATOR_PATH) || path.startsWith(ACTUATOR_PATH + "/");
 	}
 
 	static String line(String method, String path, int status, long elapsedMs, Object errorCode) {
