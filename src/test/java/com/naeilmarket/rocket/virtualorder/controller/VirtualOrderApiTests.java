@@ -66,6 +66,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>
  * 소비자·카테고리·이미지·상품은 테스트마다 새로 넣는다. 저장 결과는 그 테스트의 소비자 ID나 주문 ID로 좁혀 확인한다.
+ *
+ * <p>
+ * {@code Idempotency-Key}는 필수다(ROC-126). {@link #order(UUID, String)}는 요청마다 새 키를 붙이고, 같은 키를 다시 쓰는
+ * 테스트는 {@link #order(UUID, String, String)}로 키를 정한다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -411,8 +415,7 @@ class VirtualOrderApiTests {
 				List.of(new VirtualOrderRequest.Item(productId.toString(), IntNode.valueOf(1))), null);
 
 		assertThatExceptionOfType(BusinessException.class)
-			.isThrownBy(() -> this.service.place(new AuthenticatedAccount(accountId, role), request,
-					() -> "order-" + UUID.randomUUID()))
+			.isThrownBy(() -> this.service.place(new AuthenticatedAccount(accountId, role), request, () -> newKey()))
 			.satisfies((ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
 		assertThat(countOrders(accountId)).isZero();
 	}
@@ -485,6 +488,8 @@ class VirtualOrderApiTests {
 		MvcResult result = order(consumerId, cartOrder(productIds)).andReturn();
 
 		assertError(result, 400, "PRODUCT_NOT_LISTED");
+		assertThat(JsonPath.<List<String>>read(body(result), "$.error.details.productIds"))
+			.containsExactly(productIds.get(25).toString());
 		assertThat(countOrders(consumerId)).isZero();
 		assertThat(this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where \"consumerId\" = ?",
 				Integer.class, consumerId))
@@ -694,6 +699,283 @@ class VirtualOrderApiTests {
 		assertInvalidFields(result, List.of("purchasePath"));
 	}
 
+	// ===== 중복 요청: Idempotency-Key (ROC-126, 공통 ADR-012·ADR-028) =====
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("invalidKeys")
+	@DisplayName("ROC-126: Idempotency-Key가 없거나 비었거나 255바이트를 넘으면 400 INVALID_INPUT(fields: Idempotency-Key)이고 아무것도 저장하지 않는다")
+	void rejectsMissingOrInvalidKey(String description, String key) throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		MvcResult result = order(consumerId, key, directOrder(productId, 1)).andReturn();
+
+		assertInvalidFields(result, List.of(IdempotencyService.HEADER));
+		assertNothingSaved(consumerId);
+	}
+
+	static Stream<Arguments> invalidKeys() {
+		return Stream.of(arguments("헤더 없음", null), arguments("빈 값", ""), arguments("공백뿐", "   "),
+				arguments("256바이트", "k".repeat(IdempotencyService.MAX_KEY_LENGTH + 1)));
+	}
+
+	@Test
+	@DisplayName("ROC-126: Idempotency-Key는 255바이트까지 받는다")
+	void acceptsKeyOf255Bytes() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		order(consumerId, "k".repeat(IdempotencyService.MAX_KEY_LENGTH), directOrder(productId, 1))
+			.andExpect(status().isCreated());
+	}
+
+	@Test
+	@DisplayName("ROC-126: 검사 순서 — 탈퇴한 소비자는 헤더가 없어도 403 ACCOUNT_WITHDRAWN이다(소비자 상태 → 헤더)")
+	void consumerStatusComesBeforeKey() throws Exception {
+		UUID consumerId = insertConsumer("withdrawn");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+
+		assertError(order(consumerId, null, directOrder(productId, 1)).andReturn(), 403, "ACCOUNT_WITHDRAWN");
+	}
+
+	@Test
+	@DisplayName("ROC-126: 검사 순서 — 헤더가 없으면 본문 형식 오류보다 먼저 헤더만 알린다(헤더 → INVALID_INPUT)")
+	void keyComesBeforeBodyValidation() throws Exception {
+		UUID consumerId = insertConsumer("active");
+
+		MvcResult result = order(consumerId, null, """
+				{"purchasePath":"gift","items":[{"productId":"abc","quantity":0}]}""").andReturn();
+
+		assertInvalidFields(result, List.of(IdempotencyService.HEADER));
+	}
+
+	@Test
+	@DisplayName("ROC-126: 같은 키·같은 본문으로 다시 보내면 처음 201 본문을 그대로 돌려주고 주문·구매 이벤트를 새로 만들지 않는다")
+	void replaysSameKeyAndBody() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		int categoryId = insertCategory();
+		UUID noodle = insertProduct(categoryId, "불맛 마라 비빔면", 4_500, "listed");
+		UUID dumpling = insertProduct(categoryId, "새우 물만두", 6_900, "listed");
+		// 응답 항목 순서가 상품 ID 순서와 다르게 되도록 큰 ID를 앞에 둔다(재생 응답도 요청 순서여야 한다).
+		List<UUID> requestOrder = (noodle.toString().compareTo(dumpling.toString()) > 0) ? List.of(noodle, dumpling)
+				: List.of(dumpling, noodle);
+		String body = """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":2},{"productId":"%s","quantity":1}],
+				 "payLabel":"내일페이"}""".formatted(requestOrder.get(0), requestOrder.get(1));
+		String key = newKey();
+
+		MvcResult first = order(consumerId, key, body).andExpect(status().isCreated()).andReturn();
+		UUID orderId = UUID.fromString(JsonPath.read(body(first), "$.id"));
+		List<UUID> eventIds = eventIds(consumerId);
+
+		MvcResult second = order(consumerId, key, body).andExpect(status().isCreated()).andReturn();
+
+		assertThat(body(second)).isEqualTo(body(first));
+		assertThat((String) JsonPath.read(body(second), "$.items[0].productId"))
+			.isEqualTo(requestOrder.get(0).toString());
+		assertThat(countOrders(consumerId)).isEqualTo(1);
+		assertThat(eventIds).hasSize(2);
+		assertThat(eventIds(consumerId)).containsExactlyInAnyOrderElementsOf(eventIds);
+		assertThat(this.jdbc.queryForObject("""
+				select count(*) from "behaviorEvent" where "virtualOrderId" = ?""", Integer.class, orderId))
+			.isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-126: 요청 해시는 정규화한 본문이다 — productId 대소문자, 무시하는 필드, 필드 순서, payLabel 생략과 null은 같은 요청이다")
+	void hashUsesNormalizedBody() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		String key = newKey();
+
+		MvcResult first = order(consumerId, key, """
+				{"purchasePath":"direct","items":[{"productId":"%s","quantity":2}]}""".formatted(productId))
+			.andExpect(status().isCreated())
+			.andReturn();
+		MvcResult second = order(consumerId, key, """
+				{"items":[{"quantity":2,"price":1,"productId":"%s"}],"payLabel":null,"purchasePath":"direct",
+				 "totalAmount":1}""".formatted(productId.toString().toUpperCase()))
+			.andExpect(status().isCreated())
+			.andReturn();
+
+		assertThat(body(second)).isEqualTo(body(first));
+		assertThat(countOrders(consumerId)).isEqualTo(1);
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("changedBodies")
+	@DisplayName("ROC-126: 같은 키로 다른 본문을 보내면 409 CONFLICT(details 없음)이고 새 주문을 만들지 않는다")
+	void rejectsSameKeyWithDifferentBody(String description, String changedTemplate) throws Exception {
+		UUID consumerId = insertConsumer("active");
+		int categoryId = insertCategory();
+		UUID first = insertProduct(categoryId, "보리차", 1_200, "listed");
+		UUID second = insertProduct(categoryId, "옥수수차", 1_500, "listed");
+		String key = newKey();
+		order(consumerId, key, """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}],
+				 "payLabel":"내일페이"}""".formatted(first, second))
+			.andExpect(status().isCreated());
+
+		MvcResult result = order(consumerId, key,
+				changedTemplate.replace("P1", first.toString()).replace("P2", second.toString()))
+			.andReturn();
+
+		assertError(result, 409, "CONFLICT");
+		assertThat(JsonPath.<Map<String, Object>>read(body(result), "$.error.details")).isEmpty();
+		assertThat(countOrders(consumerId)).isEqualTo(1);
+		assertThat(eventIds(consumerId)).hasSize(2);
+	}
+
+	static Stream<Arguments> changedBodies() {
+		return Stream.of(
+				arguments("수량이 다름", """
+						{"purchasePath":"cart","items":[{"productId":"P1","quantity":2},{"productId":"P2","quantity":1}],
+						 "payLabel":"내일페이"}"""),
+				arguments("항목 순서가 다름", """
+						{"purchasePath":"cart","items":[{"productId":"P2","quantity":1},{"productId":"P1","quantity":1}],
+						 "payLabel":"내일페이"}"""),
+				arguments("payLabel이 다름", """
+						{"purchasePath":"cart","items":[{"productId":"P1","quantity":1},{"productId":"P2","quantity":1}],
+						 "payLabel":"다른페이"}"""),
+				arguments("본문 형식 오류", """
+						{"purchasePath":"gift","items":[{"productId":"P1","quantity":1}]}"""));
+	}
+
+	@Test
+	@DisplayName("ROC-126: 다른 키로 같은 본문을 보내면 반복 구매로 보고 주문을 2건 만든다(AC-09·BR-007)")
+	void differentKeysCreateSeparateOrders() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		String body = directOrder(productId, 1);
+
+		MvcResult first = order(consumerId, newKey(), body).andExpect(status().isCreated()).andReturn();
+		MvcResult second = order(consumerId, newKey(), body).andExpect(status().isCreated()).andReturn();
+
+		assertThat((String) JsonPath.read(body(second), "$.id")).isNotEqualTo(JsonPath.read(body(first), "$.id"));
+		assertThat(countOrders(consumerId)).isEqualTo(2);
+		assertThat(eventIds(consumerId)).hasSize(2);
+	}
+
+	@Test
+	@DisplayName("ROC-126: 다른 소비자가 같은 키를 써도 서로 별개의 주문이다")
+	void sameKeyOfDifferentConsumersIsIndependent() throws Exception {
+		UUID consumerA = insertConsumer("active");
+		UUID consumerB = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		String key = newKey();
+
+		MvcResult a = order(consumerA, key, directOrder(productId, 1)).andExpect(status().isCreated()).andReturn();
+		MvcResult b = order(consumerB, key, directOrder(productId, 2)).andExpect(status().isCreated()).andReturn();
+
+		assertThat((String) JsonPath.read(body(b), "$.id")).isNotEqualTo(JsonPath.read(body(a), "$.id"));
+		assertThat(countOrders(consumerA)).isEqualTo(1);
+		assertThat(countOrders(consumerB)).isEqualTo(1);
+		assertThat((Integer) JsonPath.read(body(b), "$.items[0].quantity")).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-126: 같은 키로 동시에 보내도 주문은 1건이고 모두 같은 201 본문을 받는다")
+	void concurrentSameKeyCreatesOneOrder() throws Exception {
+		int requestCount = 6;
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		String key = newKey();
+		String body = directOrder(productId, 1);
+		CountDownLatch start = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(requestCount);
+		try {
+			List<Future<MvcResult>> futures = new ArrayList<>();
+			for (int i = 0; i < requestCount; i++) {
+				futures.add(executor.submit(() -> {
+					start.await();
+					return order(consumerId, key, body).andReturn();
+				}));
+			}
+			start.countDown();
+
+			Set<String> bodies = new HashSet<>();
+			for (Future<MvcResult> future : futures) {
+				MvcResult result = future.get(30, TimeUnit.SECONDS);
+				assertThat(result.getResponse().getStatus()).as(body(result)).isEqualTo(201);
+				bodies.add(body(result));
+			}
+			assertThat(bodies).hasSize(1);
+			assertThat(countOrders(consumerId)).isEqualTo(1);
+			assertThat(eventIds(consumerId)).hasSize(1);
+		}
+		finally {
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-126: 주문 뒤 상품을 내리고 이름·가격이 바뀌어도 같은 키 재요청은 처음 201 본문을 재생한다")
+	void replaysAfterProductHidden() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
+		String key = newKey();
+		String body = directOrder(productId, 2);
+		MvcResult first = order(consumerId, key, body).andExpect(status().isCreated()).andReturn();
+
+		this.jdbc.update("update product set status = 'hidden', name = '보리차 리뉴얼', price = 9900 where id = ?",
+				productId);
+		MvcResult second = order(consumerId, key, body).andExpect(status().isCreated()).andReturn();
+
+		assertThat(body(second)).isEqualTo(body(first));
+		assertThat(countOrders(consumerId)).isEqualTo(1);
+		assertThat(eventIds(consumerId)).hasSize(1);
+		// 새 키로 같은 본문을 보내면 지금 상태로 검사해 거부한다.
+		assertError(order(consumerId, newKey(), body).andReturn(), 400, "PRODUCT_NOT_LISTED");
+	}
+
+	@Test
+	@DisplayName("ROC-126: 내린 상품과 없는 상품이 섞이면 400 PRODUCT_NOT_LISTED, details.productIds에 요청 순서대로 모두 담고 아무것도 저장하지 않는다")
+	void reportsAllUnlistedProductIdsInRequestOrder() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		int categoryId = insertCategory();
+		UUID listed = insertProduct(categoryId, "보리차", 1_200, "listed");
+		UUID otherListed = insertProduct(categoryId, "현미차", 1_300, "listed");
+		UUID hidden = insertProduct(categoryId, "옥수수차", 1_500, "listed");
+		this.jdbc.update("update product set status = 'hidden' where id = ?", hidden);
+		UUID unknown = UUID.randomUUID();
+		String body = """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1},
+				 {"productId":"%s","quantity":1},{"productId":"%s","quantity":1}]}"""
+			.formatted(listed, unknown, otherListed, hidden.toString().toUpperCase());
+
+		MvcResult result = order(consumerId, body).andReturn();
+
+		assertError(result, 400, "PRODUCT_NOT_LISTED");
+		assertThat(JsonPath.<Map<String, Object>>read(body(result), "$.error.details")).containsOnlyKeys("productIds");
+		assertThat(JsonPath.<List<String>>read(body(result), "$.error.details.productIds"))
+			.containsExactly(unknown.toString(), hidden.toString());
+		assertNothingSaved(consumerId);
+		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrderItem\" where \"productId\" = any(?)",
+				Integer.class, (Object) new UUID[] { listed, otherListed, hidden }))
+			.isZero();
+	}
+
+	@Test
+	@DisplayName("ROC-126: 업무 오류로 실패한 키는 기록이 남지 않아, 같은 키로 고친 본문을 보내면 201이다")
+	void failedKeyCanBeRetriedWithFixedBody() throws Exception {
+		UUID consumerId = insertConsumer("active");
+		int categoryId = insertCategory();
+		UUID listed = insertProduct(categoryId, "보리차", 1_200, "listed");
+		UUID hidden = insertProduct(categoryId, "옥수수차", 1_500, "hidden");
+		String key = newKey();
+
+		assertError(order(consumerId, key, """
+				{"purchasePath":"cart","items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1}]}"""
+			.formatted(listed, hidden)).andReturn(), 400, "PRODUCT_NOT_LISTED");
+		assertError(order(consumerId, key, directOrder(listed, 100)).andReturn(), 400, "INVALID_QUANTITY");
+		assertThat(countIdempotencyRecords(consumerId)).isZero();
+
+		order(consumerId, key, directOrder(listed, 1)).andExpect(status().isCreated());
+
+		assertThat(countOrders(consumerId)).isEqualTo(1);
+		assertThat(countIdempotencyRecords(consumerId)).isEqualTo(1);
+	}
+
 	// ===== 도우미 =====
 
 	private static void assertInvalidFields(MvcResult result, List<String> fields) throws Exception {
@@ -725,12 +1007,43 @@ class VirtualOrderApiTests {
 		return this.jdbc.queryForObject("select count(*) from \"virtualOrder\"", Integer.class);
 	}
 
-	/** Idempotency-Key는 필수다(ROC-126). 요청마다 새 키를 붙인다. */
+	/** 요청마다 새 Idempotency-Key를 붙여 주문한다. */
 	private ResultActions order(UUID consumerId, String body) throws Exception {
-		return this.mvc.perform(as(post(VIRTUAL_ORDERS), consumerId, AccountRole.CONSUMER)
-			.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())
+		return order(consumerId, newKey(), body);
+	}
+
+	/**
+	 * @param key Idempotency-Key 헤더 값. {@code null}이면 헤더를 보내지 않는다
+	 */
+	private ResultActions order(UUID consumerId, String key, String body) throws Exception {
+		MockHttpServletRequestBuilder request = as(post(VIRTUAL_ORDERS), consumerId, AccountRole.CONSUMER)
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body));
+			.content(body);
+		if (key != null) {
+			request.header(IdempotencyService.HEADER, key);
+		}
+		return this.mvc.perform(request);
+	}
+
+	private static String newKey() {
+		return "order-" + UUID.randomUUID();
+	}
+
+	/** 주문·구매 이벤트·멱등 기록이 하나도 없다. */
+	private void assertNothingSaved(UUID consumerId) {
+		assertThat(countOrders(consumerId)).isZero();
+		assertThat(eventIds(consumerId)).isEmpty();
+		assertThat(countIdempotencyRecords(consumerId)).isZero();
+	}
+
+	private List<UUID> eventIds(UUID consumerId) {
+		return this.jdbc.queryForList("select id from \"behaviorEvent\" where \"consumerId\" = ?", UUID.class,
+				consumerId);
+	}
+
+	private int countIdempotencyRecords(UUID consumerId) {
+		return this.jdbc.queryForObject("select count(*) from \"idempotencyRecord\" where \"accountId\" = ?",
+				Integer.class, consumerId);
 	}
 
 	private MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, UUID accountId, AccountRole role) {
