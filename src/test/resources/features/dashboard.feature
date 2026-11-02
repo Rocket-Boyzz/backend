@@ -60,7 +60,7 @@ Feature: 대시보드 지표
 
   # 설계 기법: 경계값 (Asia/Seoul 기준 날짜·주 경계)
   # 2026-11-01은 일요일, 2026-11-02는 월요일
-  @TC-DASH-007 @P0 @FR-035 @NFR-003 @BE @API @todo
+  @TC-DASH-007 @P0 @FR-035 @NFR-003 @BE @API
   Scenario Outline: 일별·주별 추이는 Asia/Seoul 기준 날짜와 월요일 시작 주로 나눈다
     Given 상품 A의 조회 이벤트 1건이 <발생 시각(UTC)>에 발생했고
     When 기업 K가 상품 A의 일별·주별 추이를 조회하면

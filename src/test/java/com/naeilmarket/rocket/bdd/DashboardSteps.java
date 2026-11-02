@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -23,12 +24,14 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.dashboard.MetricsTestData;
 import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
+import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 import com.naeilmarket.rocket.support.MutableClock;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,6 +47,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * 바뀌지 않게 하려는 것이다. 시나리오가 끝나면 시계를 되돌린다.</li>
  * <li>전환율 문장은 퍼센트("15%")로 말하고 응답은 0~1 비율이다. 응답 비율 × 100을 퍼센트 값과 비교한다(지표 정의 초안 6절, 15% =
  * 0.15 = 0.150).</li>
+ * <li>추이(ROC-135)는 같은 API의 {@code trend}다. "일별·주별 추이를 조회하면"은 {@code unit=day}·{@code week}를 각각 요청해 두 응답을
+ * 보관하고, 칸은 {@code period}(일 단위는 그 날짜, 주 단위는 그 주 월요일)로 찾는다. 없는 칸을 찾으면 실패한다.</li>
  * </ul>
  */
 public class DashboardSteps {
@@ -72,6 +77,9 @@ public class DashboardSteps {
 
 	private final Map<String, TestProduct> products = new HashMap<>();
 
+	/** 상품 별칭별 진열일(KST). 운영 기간 문장이 배경과 맞는지 볼 때 쓴다. */
+	private final Map<String, LocalDate> listedDates = new HashMap<>();
+
 	private final Map<String, UUID> consumers = new HashMap<>();
 
 	/** "그중 ~명" 문장이 가리키는 고유 조회자와 고유 구매자(앞 문장이 만든 순서). */
@@ -89,6 +97,12 @@ public class DashboardSteps {
 
 	private MvcResult result;
 
+	/** "일별·주별 추이를 조회하면"의 단위별 응답. */
+	private final Map<MetricsUnit, MvcResult> trendResults = new EnumMap<>(MetricsUnit.class);
+
+	/** "조회 이벤트 N건이 ~에 발생했고"로 넣은 조회 수. "그 조회는 ~에 포함된다"가 칸의 views와 비교한다. */
+	private int timedViews;
+
 	@After
 	public void resetClock() {
 		this.clock.reset();
@@ -100,6 +114,7 @@ public class DashboardSteps {
 		UUID companyId = this.companies.computeIfAbsent(company, (alias) -> data.insertCompany());
 		this.products.put(product,
 				data.insertListedProduct(companyId, MetricsTestData.kst(listedDate, LISTED_TIME)));
+		this.listedDates.put(product, listedDate);
 		this.eventTime = MetricsTestData.kst(listedDate.plusDays(1), NOON);
 		this.clock.fixAt(MetricsTestData.kst(listedDate.plusDays(OPERATING_DAYS_SO_FAR), NOON));
 	}
@@ -170,11 +185,48 @@ public class DashboardSteps {
 		}
 	}
 
+	/** 소비자는 조회마다 새로 만든다. 발생 시각은 문장의 UTC 시각 그대로다. */
+	@Given("상품 {word}의 조회 이벤트 {int}건이 {instant}에 발생했고")
+	public void viewsOccurredAt(String product, int count, Instant occurredAt) {
+		TestProduct target = product(product);
+		for (int i = 0; i < count; i++) {
+			data().view(target, data().insertConsumer(), occurredAt);
+		}
+		this.currentProduct = target;
+		this.timedViews += count;
+	}
+
+	/**
+	 * 운영 기간 = 진열일 ~ 오늘(KST)이라 끝 날짜 정오(KST)로 시계를 멈춘다. 시작은 배경의 진열일과 같아야 한다(다르면 문장끼리 맞지 않아
+	 * 실패한다).
+	 */
+	@Given("상품 {word}의 운영 기간이 {date}부터 {date}까지이고")
+	public void operatingPeriod(String product, LocalDate from, LocalDate to) {
+		this.currentProduct = product(product);
+		assertThat(from).as("배경의 진열일").isEqualTo(this.listedDates.get(product));
+		assertThat(to).as("운영 기간 끝").isAfterOrEqualTo(from);
+		this.clock.fixAt(MetricsTestData.kst(to, NOON));
+	}
+
 	@When("기업 {word}가 상품 {word}의 대시보드를 조회하면")
 	public void companyReadsDashboard(String company, String product) throws Exception {
-		String token = this.tokens.issueAccessToken(company(company), AccountRole.COMPANY);
-		this.result = this.mvc.perform(get(COMPANY_PRODUCTS + "/" + product(product).id() + "/metrics")
-			.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn();
+		this.result = requestMetrics(company, product(product));
+	}
+
+	@When("기업 {word}가 상품 {word}의 일별·주별 추이를 조회하면")
+	public void companyReadsDailyAndWeeklyTrend(String company, String product) throws Exception {
+		TestProduct target = product(product);
+		for (MetricsUnit unit : MetricsUnit.values()) {
+			this.trendResults.put(unit, requestMetrics(company, target, "unit", unit.value()));
+		}
+	}
+
+	/** 문장에 상품이 없어 앞 문장(운영 기간)이 가리킨 상품을 조회한다. */
+	@When("기업 {word}가 {date}부터 {date}까지의 일별 추이를 조회하면")
+	public void companyReadsDailyTrendBetween(String company, LocalDate from, LocalDate to) throws Exception {
+		assertThat(this.currentProduct).as("앞 문장이 가리킨 상품").isNotNull();
+		this.result = requestMetrics(company, this.currentProduct, "from", from.toString(), "to", to.toString(), "unit",
+				MetricsUnit.DAY.value());
 	}
 
 	@Then("조회 수는 {int}이고 고유 조회자 수는 {int}이다")
@@ -202,6 +254,22 @@ public class DashboardSteps {
 		assertThat(actualPercent).isEqualByComparingTo(BigDecimal.valueOf(percent));
 	}
 
+	@Then("그 조회는 {date} 일별 값과 {date} 주별 값에 포함된다")
+	public void viewsFallInDayAndWeek(LocalDate day, LocalDate weekStart) throws Exception {
+		assertThat(this.timedViews).as("앞 문장이 넣은 조회 수").isPositive();
+		assertThat(trendViews(MetricsUnit.DAY, day)).as("일별 " + day + " views").isEqualTo(this.timedViews);
+		assertThat(trendViews(MetricsUnit.WEEK, weekStart)).as("주별 " + weekStart + " views")
+			.isEqualTo(this.timedViews);
+	}
+
+	@Then("추이의 첫 날짜는 {date}이고 마지막 날짜는 {date}이다")
+	public void trendFirstAndLastPeriod(LocalDate first, LocalDate last) throws Exception {
+		List<String> periods = JsonPath.read(okBody(), "$.trend[*].period");
+		assertThat(periods).as("trend 칸").isNotEmpty();
+		assertThat(periods.get(0)).isEqualTo(first.toString());
+		assertThat(periods.get(periods.size() - 1)).isEqualTo(last.toString());
+	}
+
 	/** 응답 JSON의 모든 키를 훑어 이름에 cart가 들어간 키(cartAdds·cartAddRate 등)가 없는지 본다. */
 	@Then("응답에 장바구니 관련 지표가 없다")
 	public void noCartMetrics() throws Exception {
@@ -221,13 +289,38 @@ public class DashboardSteps {
 		data().event(product, consumerId, eventType, this.eventTime);
 	}
 
+	/** 소유 기업 토큰으로 지표 API를 부른다. params는 이름, 값, 이름, 값… 순서. */
+	private MvcResult requestMetrics(String company, TestProduct product, String... params) throws Exception {
+		String token = this.tokens.issueAccessToken(company(company), AccountRole.COMPANY);
+		MockHttpServletRequestBuilder request = get(COMPANY_PRODUCTS + "/" + product.id() + "/metrics")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+		for (int i = 0; i < params.length; i += 2) {
+			request.param(params[i], params[i + 1]);
+		}
+		return this.mvc.perform(request).andReturn();
+	}
+
+	/** 그 단위 응답에서 period가 같은 칸의 views. 칸이 없거나 둘 이상이면 실패한다. */
+	private int trendViews(MetricsUnit unit, LocalDate period) throws Exception {
+		assertThat(this.trendResults).as("일별·주별 추이 응답").containsKey(unit);
+		String body = okBody(this.trendResults.get(unit));
+		List<Integer> views = JsonPath.read(body, "$.trend[?(@.period == '" + period + "')].views");
+		assertThat(views).as(unit.value() + " 추이의 " + period + " 칸: " + body).hasSize(1);
+		return views.get(0);
+	}
+
 	private int core(String key) throws Exception {
 		return JsonPath.read(okBody(), "$.core." + key);
 	}
 
 	private String okBody() throws Exception {
-		String body = this.result.getResponse().getContentAsString(StandardCharsets.UTF_8);
-		assertThat(this.result.getResponse().getStatus()).as(body).isEqualTo(200);
+		return okBody(this.result);
+	}
+
+	private static String okBody(MvcResult result) throws Exception {
+		assertThat(result).as("앞 문장의 조회 응답").isNotNull();
+		String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+		assertThat(result.getResponse().getStatus()).as(body).isEqualTo(200);
 		return body;
 	}
 
