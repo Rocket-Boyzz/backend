@@ -16,7 +16,7 @@ API 명세서 §10 원문은 "`trend` | 일 또는 주마다 조회 수·구매 
 
 ### 응답
 - 응답 끝에 `trend` 배열을 더한다. 칸은 `range.unit`(`day` 기본·`week`)에 따라 하루 또는 한 주다. 날짜 오름차순이다.
-- 칸 필드: `period`, `days`, `views`, `purchases`, `uniqueViewers`, `uniqueBuyers`, `conversionRate`(초안 7절 모양). `smallSample`(ROC-137)·`segments`(ROC-136)는 넣지 않았다.
+- 칸 필드: `period`, `days`, `views`, `purchases`, `uniqueViewers`, `uniqueBuyers`, `conversionRate`(초안 7절 모양). `smallSample`(ROC-137 → [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md))·`segments`(ROC-136)는 넣지 않았다.
 
 ### 칸 산식 (초안 3.4절)
 칸 T, 조회 범위 R(요청 기간 중 운영 기간과 겹친 계산 기간) 기준이다.
@@ -79,7 +79,7 @@ API 명세서 §10 원문은 "`trend` | 일 또는 주마다 조회 수·구매 
 - 바꾸지 않은 것: 마이그레이션, 기간 해석·확인 순서·오류 코드, `core`의 뜻.
 - frontend: `trend`가 빈 배열이면 데이터 없음 화면. 주 단위 칸은 `period`(월요일)와 `days`로 일부만 걸친 주를 표시할 수 있다. 추이의 `uniqueBuyers`·`conversionRate`는 "전환한 조회자" 기준이라 칸을 더해 전체 값으로 쓰지 않는다. 끝난 지 7일이 안 된 칸은 그 뒤 구매로 값이 조금 오를 수 있다(초안 3.4절, 따로 표시하지 않음).
 - 수정해야 할 문서: 백엔드 API 명세서 §10(`trend` 칸 필드·`days`·산식·빈 칸·데이터 없음). `2026-10-29-confluence-spec-gaps.md`에 한 줄 추가했다.
-- 후속 작업: ROC-136(`segments`), ROC-137(`smallSample` — 추이 칸마다 적용, 초안 5.1절), ROC-138(비교·AI 입력), QA에 TC-DASH-007 두 번째 시나리오 수정 요청.
+- 후속 작업: ROC-136(`segments`), ROC-137(`smallSample` — 추이 칸마다 적용, 초안 5.1절 → [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)), ROC-138(비교·AI 입력), QA에 TC-DASH-007 두 번째 시나리오 수정 요청.
 
 ## 확인 필요
 - 지표 정의 초안(ai PR #57)은 병합 전이다. 3.4절 산식·전환 기간·`days`가 바뀌면 이 API와 테스트를 맞춘다.

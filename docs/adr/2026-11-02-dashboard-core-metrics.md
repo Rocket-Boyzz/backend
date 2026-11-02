@@ -15,7 +15,7 @@ API 명세서 §10은 응답 모양(`range`·`collection`·`core`·`conversionRa
 
 ### 범위
 - 이번(ROC-134)에는 최소 API까지만 만든다. 응답은 `productId`, `range{from, to, unit, timezone}`, `collection{listedAt, basis}`, `core{views, purchases, uniqueViewers, uniqueBuyers}`, `conversionRate`.
-- 만들지 않은 것: 추이 `trend`(ROC-135), 고객군 `segments`(ROC-136), 소표본 `smallSample`(ROC-137), 비교·AI 입력 형식(ROC-138). 각 작업이 필드를 더하기 쉽게 집계 SQL(`dashboard/persistence/ProductMetricsQuery`)·서비스(`ProductMetricsService`)·응답(`ProductMetricsResponse`의 중첩 record)을 나눴다.
+- 만들지 않은 것: 추이 `trend`(ROC-135), 고객군 `segments`(ROC-136), 소표본 `smallSample`(ROC-137 → [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)), 비교·AI 입력 형식(ROC-138). 각 작업이 필드를 더하기 쉽게 집계 SQL(`dashboard/persistence/ProductMetricsQuery`)·서비스(`ProductMetricsService`)·응답(`ProductMetricsResponse`의 중첩 record)을 나눴다.
 - 장바구니 지표는 응답에 넣지 않는다(BR-008).
 
 ### 산식 (ROC-157 초안 1·2절)
@@ -73,7 +73,7 @@ API 명세서 §10은 응답 모양(`range`·`collection`·`core`·`conversionRa
 - 바꾸지 않은 것: 마이그레이션, 경로 규칙, 상품·이벤트·주문 코드.
 - frontend: `conversionRate`가 `null`이면 `-`와 "조회자 없음", `core`가 모두 0이면 "아직 수집된 반응이 없습니다."와 `collection.listedAt`. 퍼센트는 `conversionRate × 100`을 소수 첫째 자리로(0.15 → 15.0%). `range`는 실제 계산한 기간이라 요청과 다를 수 있다.
 - 수정해야 할 문서: 백엔드 API 명세서 §10(404, 확인 순서, null, 반올림, 기간 기본값·포함 규칙·겹침, `unit` 오류, `INVALID_RANGE` 메시지·details). `2026-10-29-confluence-spec-gaps.md`에 한 줄 추가했다.
-- 후속 작업: ROC-135(`trend`, `unit` 사용, 초안 3.4절 전환 귀속), ROC-136(`segments`), ROC-137(`smallSample`, 30명 기준 설정), ROC-138(비교·AI 입력). 모두 `ProductMetricsQuery`에 쿼리를 더하고 같은 기간 해석(`KstDateRange`)을 쓴다.
+- 후속 작업: ROC-135(`trend`, `unit` 사용, 초안 3.4절 전환 귀속), ROC-136(`segments`), ROC-137(`smallSample`, 30명 기준 설정 → [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)), ROC-138(비교·AI 입력). 모두 `ProductMetricsQuery`에 쿼리를 더하고 같은 기간 해석(`KstDateRange`)을 쓴다.
 
 ## 확인 필요
 - ROC-157 초안(ai PR #57)이 병합 전에 바뀌면(산식·반올림·null·기간 규칙) 이 API와 테스트를 맞춘다.
