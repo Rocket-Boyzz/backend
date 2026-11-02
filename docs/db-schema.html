@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V4</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V5</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간)를 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간)와 V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>)를 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -322,6 +322,7 @@ erDiagram
     integer quantity
     integer presentedPrice
     text productName
+    integer position
   }
   behaviorEvent {
     uuid id PK
@@ -390,7 +391,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -548,7 +549,8 @@ const DOMAINS = [
       { n: "quantity", t: "integer", nn: 1, ck: "1~99", d: "수량" },
       { n: "presentedPrice", t: "integer", nn: 1, ck: "> 0", d: "주문 때 보여 준 가격(behaviorEvent.presentedPrice와 같은 뜻)" },
       { n: "productName", t: "text", nn: 1, d: "주문 당시 상품명" },
-    ], indexes: ["productId"] },
+      { n: "position", t: "integer", nn: 1, ck: ">= 0", d: "주문 안의 항목 순서(0부터, 요청 items 순서). V5 전 항목은 productName, productId 순서로 채웠다" },
+    ], uniques: ["(virtualOrderId, position)"], indexes: ["productId"] },
   ]},
   { key: "event", name: "행동 이벤트", note: "대시보드 지표의 유일한 원천. 추가만 하고 고치지 않습니다.", tables: [
     { n: "behaviorEvent", ko: "행동 이벤트", d: "목록에 보인 상품은 상품마다 impression 한 행, 상세를 열면 product_view, 장바구니에 담으면 cart_add(지표에는 쓰지 않음), 가상 결제하면 virtual_purchase. id는 브라우저가 만들고 같은 ID는 한 번만 저장한다. 기업·운영자 행동은 기록하지 않는다.", cols: [

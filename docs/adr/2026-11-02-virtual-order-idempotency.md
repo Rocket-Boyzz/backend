@@ -1,6 +1,6 @@
 # 가상 주문은 Idempotency-Key를 필수로 받아 같은 키 재요청에 처음 201을 재생하고, 구매 불가 상품은 PRODUCT_NOT_LISTED 하나로 모두 알린다
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → [2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md): 항목 순서는 `virtualOrderItem."position"`으로 저장, 요청 본문 순서 정렬 제거)
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: Jh A
@@ -21,7 +21,7 @@ ROC-112는 헤더를 읽지 않았고, 본문·상품 검사를 먼저 해서 �
   - 컨트롤러는 `@RequestHeader`로 받지 않고 `IdempotencyService.header(request)`를 넘겨, 서비스가 소비자 상태 확인 뒤에 읽는다.
 - 같은 키 + 같은 본문: 주문·항목·`virtual_purchase` 이벤트를 새로 만들지 않고 **처음 201 본문을 그대로** 돌려준다. 그 사이 상품을 내리거나 이름·가격이 바뀌어도 같다.
   - 응답은 DB의 주문(`virtualOrder`)과 항목 스냅샷(`virtualOrderItem.productName`·`presentedPrice`·`quantity`)으로 만든다. 첫 요청의 응답도 같은 방법(저장한 행을 다시 읽음)으로 만들어 두 응답이 어긋나지 않게 했다.
-  - `virtualOrderItem`에는 순서 컬럼이 없다. 응답 항목은 요청 순서이고, 같은 키의 재요청은 요청 해시가 같아 항목 순서도 같으므로 요청 본문의 순서로 항목을 정렬한다. 마이그레이션은 추가하지 않았다.
+  - `virtualOrderItem`에는 순서 컬럼이 없다. 응답 항목은 요청 순서이고, 같은 키의 재요청은 요청 해시가 같아 항목 순서도 같으므로 요청 본문의 순서로 항목을 정렬한다. 마이그레이션은 추가하지 않았다. → ROC-128에서 `position` 컬럼(V5)으로 대체: [2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md)
   - 이벤트는 `execute`의 action 안에서만 기록되므로 재생 때는 기록하지 않는다(공통 ADR-028 결정 4).
 - 같은 키 + 다른 본문: 409 `CONFLICT`(details 없음). 본문 형식이 틀린 경우도 해시가 다르면 409다.
 - 다른 키 + 같은 본문: 반복 구매로 보고 새 주문을 만든다. 반복 구매는 제한하지 않는다.
@@ -73,7 +73,7 @@ ROC-112는 헤더를 읽지 않았고, 본문·상품 검사를 먼저 해서 �
 - 헤더를 선택으로 두고 없으면 매번 새 주문: 재전송 중복을 막지 못한다. 프론트가 이미 주문마다 키를 보내므로 필수로 했다(사용자 결정).
 - 응답 본문 전체를 멱등 기록에 저장(`responseBody jsonb`): 마이그레이션이 필요하고 응답 모양이 바뀌면 옛 기록이 맞지 않는다. 주문·항목 스냅샷으로 처음 응답을 다시 만들 수 있어 `resourceId`만 쓴다.
 - 재생 응답을 현재 상품 상태로 다시 계산: 상품을 내리면 같은 키 재요청이 400이 되어 "같은 키 → 같은 결과"(ADR-012)와 어긋난다.
-- 항목 순서 컬럼(`position`) 추가: 마이그레이션이 필요하다. 같은 키의 재요청은 항목 순서가 같은 본문이므로 요청 순서로 되살릴 수 있어 두지 않았다. 주문 조회(ROC-128)가 순서를 요구하면 그때 정한다.
+- 항목 순서 컬럼(`position`) 추가: 마이그레이션이 필요하다. 같은 키의 재요청은 항목 순서가 같은 본문이므로 요청 순서로 되살릴 수 있어 두지 않았다. 주문 조회(ROC-128)가 순서를 요구하면 그때 정한다. → ROC-128에서 position으로 대체: [2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md)
 - 요청 해시에 원문 바이트를 그대로: 필드 순서·공백·무시하는 필드만 달라도 409가 되어, 같은 주문을 다시 보낸 클라이언트가 실패한다.
 - 실패한 키를 기록해 두고 다시 오면 409: 처음 요청이 아무것도 만들지 않았는데 키를 버려야 하고, 진열 요청의 규칙과도 달라진다.
 - 없는 상품은 404, 내린 상품만 400 등으로 나누기: 명세 §8이 "진열되지 않은 상품" 하나로 정했다. 409로 바꾸지도 않았다(사용자 결정).
@@ -87,7 +87,7 @@ ROC-112는 헤더를 읽지 않았고, 본문·상품 검사를 먼저 해서 �
 - 수정해야 할 문서: Confluence 백엔드 API 명세서 §3(가상 주문 헤더 필수·요청 해시 정규화), §8(헤더 필수, 400 `INVALID_INPUT`·409 `CONFLICT` 오류 행, `PRODUCT_NOT_LISTED` `details.productIds`, 검사 순서). `2026-10-29-confluence-spec-gaps.md`에 ROC-126 행을 더했다.
 - 후속 작업
   - frontend: 주문마다 새 키(예: `order-{uuid}`, ASCII)를 만들고, 응답을 못 받아 다시 보낼 때만 같은 키를 쓴다. 400 `PRODUCT_NOT_LISTED`는 `details.productIds`로 장바구니에서 해당 상품을 표시한다. 409 `CONFLICT`는 키를 다른 본문에 다시 쓴 오류다.
-  - ROC-128(주문 조회): `VirtualOrderStore.findOrder`를 쓸 수 있다. 항목 순서를 정해야 한다.
+  - ROC-128(주문 조회): `VirtualOrderStore.findOrder`를 쓸 수 있다. 항목 순서를 정해야 한다. → [2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md)에서 `position`으로 정함
   - ROC-131(상품 내리기, [2026-11-02-product-hide.md](2026-11-02-product-hide.md)): 위 "다시 볼 조건"에 해당하면 주문에 상품 행 잠금을 넣는다.
 - 테스트: `VirtualOrderApiTests`(ROC-126 묶음)·`VirtualOrderRollbackTests`·`VirtualOrderRequestHashTests`로 확인한다. `shopping.feature` TC-SHOP-016 연결 코드는 주문마다 새 키를 보낸다.
 
