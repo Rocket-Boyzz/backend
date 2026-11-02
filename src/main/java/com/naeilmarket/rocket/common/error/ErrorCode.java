@@ -79,7 +79,8 @@ public enum ErrorCode {
 	// 장보기 상품 (API 명세서 §8). 없는 상품과 진열되지 않은(hidden) 상품을 구분하지 않는다.
 	PRODUCT_NOT_FOUND(HttpStatus.NOT_FOUND, "상품을 찾을 수 없습니다."),
 
-	// 가상 주문 (API 명세서 §8)
+	// 가상 주문 (API 명세서 §8). 다른 소비자의 주문은 FORBIDDEN_ORDER(위 역할·소유 확인).
+	ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "주문을 찾을 수 없습니다."),
 	PRODUCT_NOT_LISTED(HttpStatus.BAD_REQUEST, "진열 중이 아닌 상품입니다."),
 	INVALID_QUANTITY(HttpStatus.BAD_REQUEST, "수량은 1개부터 99개까지 주문할 수 있습니다.");
 
