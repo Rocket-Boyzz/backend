@@ -1,6 +1,6 @@
 # 공개 상품 목록·상세 API: 노출 범위, 필터, 임시 페이지네이션, 조회 전용 구현
 
-- 상태: 확정
+- 상태: 일부 대체됨(categoryId 하위 카테고리 포함, keyword 상품명 검색·50자 상한 → [2026-11-02-shopping-search.md](2026-11-02-shopping-search.md))
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: 문주현
@@ -30,7 +30,9 @@ API 명세서 §8 [초안]은 장보기 상품 목록(`GET /products`, 쿼리 `c
   - #47과 충돌하지 않게 공용 클래스를 만들지 않고 `shopping` 패키지 안에 `ShoppingProductCursor`를 따로 두었다.
 - 정렬: `listedAt` 내림차순, 같으면 `id` 내림차순.
 - `categoryId`: 그 카테고리와 정확히 같은 상품만 돌려준다. 하위 카테고리는 포함하지 않는다. int 범위 정수면 형식이 맞는 것으로 보고, 없는 카테고리는 빈 목록이다.
+  - ROC-125에서 대체: 하위 카테고리를 포함한다. [2026-11-02-shopping-search.md](2026-11-02-shopping-search.md)
 - `keyword`
+  - ROC-125에서 대체: 상품명(`product.name`)도 검색하고 50자(코드 포인트) 상한을 둔다. [2026-11-02-shopping-search.md](2026-11-02-shopping-search.md)
   - `keywords` 배열 원소 중 하나라도 검색어를 포함하면(부분 일치) 돌려준다. 상품명은 검색하지 않는다.
   - 대소문자를 구분하지 않는다(ILIKE).
   - 앞뒤 공백을 지우고, 빈 문자열이면 필터를 쓰지 않는다.
@@ -66,5 +68,5 @@ API 명세서 §8 [초안]은 장보기 상품 목록(`GET /products`, 쿼리 `c
 - 성능: keyset 정렬(`listedAt desc, id desc`)에 맞는 인덱스가 없다(지금 인덱스는 `(categoryId, status)`·GIN(keywords)). 키워드 부분 일치(ILIKE + unnest)도 GIN 인덱스를 쓰지 못한다. 상품 수가 늘면 `(status, listedAt, id)` 인덱스나 pg_trgm 등을 검토한다.
 - 공통 페이지네이션 규칙(ROC-14)이 확정되면 이 목록과 ROC-113 목록의 커서 클래스를 하나로 합친다.
 - #49 병합 뒤 조회 전용 SQL을 `product.Product` 엔티티로 바꿀지는 정하지 않았다.
-- keyword 길이 상한은 정하지 않았다.
+- keyword 길이 상한은 정하지 않았다. → ROC-125에서 대체: 50자. [2026-11-02-shopping-search.md](2026-11-02-shopping-search.md)
 - Confluence API 명세서 §8에 이 ADR 내용을 반영해야 한다.
