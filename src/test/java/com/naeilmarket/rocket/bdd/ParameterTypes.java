@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.bdd;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 
 import io.cucumber.java.ParameterType;
 
@@ -28,11 +29,12 @@ public class ParameterTypes {
 	}
 
 	/**
-	 * "2026-11-01T14:59:59Z"처럼 UTC(Z)로 쓴 시각. 이벤트 발생 시각({@code occurredAt})을 문장에 그대로 쓸 때 받는다.
+	 * 오프셋이 있는 ISO 8601 시각. "2026-11-01T14:59:59Z"(UTC)와 "2026-10-27T10:00:00+09:00"(KST)을 모두 받는다. 이벤트 발생 시각
+	 * ({@code occurredAt})을 문장에 그대로 쓸 때 받는다. 오프셋이 없는 시각은 시간대를 알 수 없어 받지 않는다.
 	 */
-	@ParameterType("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z")
+	@ParameterType("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})")
 	public Instant instant(String value) {
-		return Instant.parse(value);
+		return OffsetDateTime.parse(value).toInstant();
 	}
 
 	/**
