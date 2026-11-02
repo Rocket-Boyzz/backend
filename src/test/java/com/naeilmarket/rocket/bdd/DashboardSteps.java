@@ -46,12 +46,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  *
  * <ul>
  * <li>기업(K)·상품(A)·소비자(C1) 이름은 시나리오 안에서만 쓰는 별칭이다. 행은 시나리오마다 새로 넣는다.</li>
- * <li>이벤트는 {@link MetricsTestData}로 {@code behaviorEvent}에 직접 넣는다. 발생 시각은 진열 다음 날 정오(KST)로, 운영 기간 안이다.</li>
+ * <li>이벤트는 {@link MetricsTestData}로 {@code behaviorEvent}에 직접 넣는다. 발생 시각은 진열 다음 날 정오(KST)로, 운영 기간 안이다.
+ * 예외: "조회한 날·구매한 날" 표는 그 날짜의 조회 10:00·구매 15:00(KST)이고, {@code {instant}}로 시각을 쓴 문장은 그 시각 그대로다.</li>
  * <li>문장에 "오늘"이 없어, 진열일로부터 13일 뒤(운영 2주째)를 오늘로 두고 시계를 멈춘다. 운영 기간 끝(오늘)이 테스트를 실행한 날에 따라
  * 바뀌지 않게 하려는 것이다. "오늘이 ~이고"가 있으면 그 날 정오(KST)로 다시 멈춘다. 시나리오가 끝나면 시계를 되돌린다.</li>
  * <li>전환율 문장은 퍼센트("15%")로 말하고 응답은 0~1 비율이다. 응답 비율 × 100을 퍼센트 값과 비교한다(지표 정의 초안 6절, 15% =
  * 0.15 = 0.150).</li>
- * <li>비율로 쓴 전환율("0.123", "null")은 응답 숫자의 원문과 글자 그대로 비교한다. 끝의 0을 지우기로 했으므로(ROC-134) 0.150은 0.15와 다르다.</li>
+ * <li>비율로 쓴 전환율({@code {rate}}, "0.123")은 응답 숫자의 원문과 글자 그대로 비교한다. 끝의 0을 지우기로 했으므로(ROC-134) 0.150은
+ * 0.15와 다르다. {@code {rate}}는 숫자만 받는다. "null"은 별도 문장("전환율은 null이다")과 추이 표의 전환율 칸에서만 쓴다.</li>
  * <li>추이(ROC-135)는 같은 API의 {@code trend}다. "일별·주별 추이를 조회하면"은 {@code unit=day}·{@code week}를 각각 요청해 두 응답을
  * 보관하고, 칸은 {@code period}(일 단위는 그 날짜, 주 단위는 그 주 월요일)로 찾는다. 없는 칸을 찾으면 실패한다.</li>
  * </ul>
@@ -112,7 +114,7 @@ public class DashboardSteps {
 
 	private final Map<String, TestProduct> products = new HashMap<>();
 
-	/** 상품 별칭별 진열일(KST). 운영 기간 문장이 배경과 맞는지 볼 때 쓴다. */
+	/** 상품 별칭별 진열일(KST). "오늘이 ~이고"가 진열일보다 앞이 아닌지 볼 때 쓴다. */
 	private final Map<String, LocalDate> listedDates = new HashMap<>();
 
 	private final Map<String, UUID> consumers = new HashMap<>();
@@ -279,18 +281,6 @@ public class DashboardSteps {
 		this.timedViews += count;
 	}
 
-	/**
-	 * 운영 기간 = 진열일 ~ 오늘(KST)이라 끝 날짜 정오(KST)로 시계를 멈춘다. 시작은 배경의 진열일과 같아야 한다(다르면 문장끼리 맞지 않아
-	 * 실패한다).
-	 */
-	@Given("상품 {word}의 운영 기간이 {date}부터 {date}까지이고")
-	public void operatingPeriod(String product, LocalDate from, LocalDate to) {
-		this.currentProduct = product(product);
-		assertThat(from).as("배경의 진열일").isEqualTo(this.listedDates.get(product));
-		assertThat(to).as("운영 기간 끝").isAfterOrEqualTo(from);
-		this.clock.fixAt(MetricsTestData.kst(to, NOON));
-	}
-
 	@When("기업 {word}가 상품 {word}의 대시보드를 조회하면")
 	public void companyReadsDashboard(String company, String product) throws Exception {
 		this.readerCompany = company;
@@ -418,6 +408,8 @@ public class DashboardSteps {
 			List<Object> trend = JsonPath.read(body, "$.trend");
 			assertThat(trend).as(unit.value() + " trend: " + body).isEmpty();
 		}
+		// 지금은 segments를 평평한 목록으로 가정한다. 지표 정의 초안(ROC-157) 7절은
+		// segments: {ageGroup: [...], gender: [...], ageGroupGender: [...]} 객체 모양이다. ROC-136에서 응답 모양을 정할 때 이 단언을 맞춘다.
 		Map<String, Object> body = JsonPath.read(okBody(), "$");
 		assertThat(body).as("고객군 목록 segments(ROC-136)").containsKey("segments");
 		assertThat(body.get("segments")).as("segments").asInstanceOf(InstanceOfAssertFactories.LIST).isEmpty();
@@ -429,14 +421,6 @@ public class DashboardSteps {
 		assertThat(trendViews(MetricsUnit.DAY, day)).as("일별 " + day + " views").isEqualTo(this.timedViews);
 		assertThat(trendViews(MetricsUnit.WEEK, weekStart)).as("주별 " + weekStart + " views")
 			.isEqualTo(this.timedViews);
-	}
-
-	@Then("추이의 첫 날짜는 {date}이고 마지막 날짜는 {date}이다")
-	public void trendFirstAndLastPeriod(LocalDate first, LocalDate last) throws Exception {
-		List<String> periods = JsonPath.read(okBody(), "$.trend[*].period");
-		assertThat(periods).as("trend 칸").isNotEmpty();
-		assertThat(periods.get(0)).isEqualTo(first.toString());
-		assertThat(periods.get(periods.size() - 1)).isEqualTo(last.toString());
 	}
 
 	/** 응답 JSON의 모든 키를 훑어 이름에 cart가 들어간 키(cartAdds·cartAddRate 등)가 없는지 본다. */
