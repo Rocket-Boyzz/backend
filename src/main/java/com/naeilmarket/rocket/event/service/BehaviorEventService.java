@@ -36,6 +36,9 @@ import com.naeilmarket.rocket.event.persistence.BehaviorEventRecorder;
  * 값을 보내도 읽지 않는다.</li>
  * <li>저장기({@link BehaviorEventRecorder})는 외래 키를 업무 오류로 바꾸지 않으므로 상품이 있는지를 저장 전에 확인한다. 상품은
  * 이벤트마다 읽지 않고 묶음 단위로 한 번에 읽는다.</li>
+ * <li>진열 중({@code status = 'listed'})인 상품만 받는다. 내린(hidden) 상품은 없는 상품과 같이 400 {@code INVALID_EVENT}로 거부해
+ * 내린 뒤의 행동을 수집하지 않는다(FR-048, ROC-131). 내리기 전에 저장된 이벤트는 그대로 둔다. 상품 행을 잠그지 않으므로 내리기와 같은
+ * 순간에 커밋된 묶음은 받아질 수 있다(가상 주문의 상품 확인과 같음, ADR 2026-11-02-product-hide).</li>
  * <li>소비자 확인·참조 확인·저장을 한 트랜잭션에서 한다. 저장기는 이 트랜잭션에 합류하고(REQUIRED), 격리 수준은 PostgreSQL
  * 기본값 READ COMMITTED를 그대로 쓴다. 거부하면 아무것도 저장되지 않는다.</li>
  * </ul>
@@ -44,7 +47,7 @@ import com.naeilmarket.rocket.event.persistence.BehaviorEventRecorder;
 public class BehaviorEventService {
 
 	private static final String PRODUCT_CATEGORIES_SQL = """
-			select id, "categoryId" from product where id = any(?)
+			select id, "categoryId" from product where id = any(?) and status = 'listed'
 			""";
 
 	private final BehaviorEventRecorder recorder;
@@ -68,7 +71,7 @@ public class BehaviorEventService {
 		Consumer consumer = activeConsumer(consumerId);
 		List<ReceivedEvent> received = ReceivedEventParser.parseAll(events);
 		Map<UUID, Integer> categoryByProduct = categoriesOf(received);
-		rejectUnknownProducts(received, categoryByProduct);
+		rejectUnlistedProducts(received, categoryByProduct);
 		List<NewBehaviorEvent> toRecord = received.stream()
 			.map((event) -> event.toNew(consumer, categoryByProduct.get(event.productId())))
 			.toList();
@@ -76,7 +79,7 @@ public class BehaviorEventService {
 	}
 
 	/**
-	 * 묶음이 가리키는 상품의 현재 세부 카테고리. 상품마다 따로 읽지 않고 한 번에 읽는다. 없는 상품은 담기지 않는다.
+	 * 묶음이 가리키는 진열 중 상품의 현재 세부 카테고리. 상품마다 따로 읽지 않고 한 번에 읽는다. 없거나 내린 상품은 담기지 않는다.
 	 * 묶음 건수에 상한이 없으므로 id 목록을 배열 바인드 변수 하나({@code = any(?)})로 넘긴다. {@code in (?, ?, …)}
 	 * ({@code findAllById})은 서로 다른 상품이 PostgreSQL 바인드 변수 한도(65,535개)를 넘으면 실패한다.
 	 */
@@ -94,16 +97,16 @@ public class BehaviorEventService {
 	}
 
 	/**
-	 * 없는 상품을 가리키는 이벤트를 요청 순서대로 모두 담아 거부한다. 숨김(hidden) 상품은 여기서 막지 않는다
-	 * (진열 상태별 수집 규칙은 에픽 07-04).
+	 * 없거나 내린(hidden) 상품을 가리키는 이벤트를 요청 순서대로 모두 담아 거부한다. 둘을 구분하지 않는다(장보기 상세의
+	 * {@code PRODUCT_NOT_FOUND}와 같음). 프론트는 {@code details.eventIds}의 이벤트만 버리고 나머지를 다시 보낸다.
 	 */
-	private static void rejectUnknownProducts(List<ReceivedEvent> received, Map<UUID, Integer> categoryByProduct) {
-		List<String> unknownIds = received.stream()
+	private static void rejectUnlistedProducts(List<ReceivedEvent> received, Map<UUID, Integer> categoryByProduct) {
+		List<String> unlistedIds = received.stream()
 			.filter((event) -> !categoryByProduct.containsKey(event.productId()))
 			.map((event) -> event.id().toString())
 			.toList();
-		if (!unknownIds.isEmpty()) {
-			throw ReceivedEventParser.invalidEvent(unknownIds);
+		if (!unlistedIds.isEmpty()) {
+			throw ReceivedEventParser.invalidEvent(unlistedIds);
 		}
 	}
 
