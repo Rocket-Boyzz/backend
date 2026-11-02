@@ -31,6 +31,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
+import com.naeilmarket.rocket.consumer.entity.AgeGroup;
+import com.naeilmarket.rocket.consumer.entity.Gender;
 import com.naeilmarket.rocket.dashboard.MetricsTestData;
 import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
 import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
@@ -56,6 +58,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * 0.15와 다르다. {@code {rate}}는 숫자만 받는다. "null"은 별도 문장("전환율은 null이다")과 추이 표의 전환율 칸에서만 쓴다.</li>
  * <li>추이(ROC-135)는 같은 API의 {@code trend}다. "일별·주별 추이를 조회하면"은 {@code unit=day}·{@code week}를 각각 요청해 두 응답을
  * 보관하고, 칸은 {@code period}(일 단위는 그 날짜, 주 단위는 그 주 월요일)로 찾는다. 없는 칸을 찾으면 실패한다.</li>
+ * <li>고객군(ROC-136)은 같은 API의 {@code segments} 객체다. "연령대"·"성별"·"연령대×성별"은 {@code ageGroup}·{@code gender}·
+ * {@code ageGroupGender} 배열이고, 칸은 {@code group}(예: 30대, 여, 30대·여)으로 찾는다. 소비자의 연령대·성별은 이벤트 행에 기록 시점 값으로
+ * 들어간다({@link MetricsTestData}).</li>
  * </ul>
  */
 public class DashboardSteps {
@@ -92,6 +97,9 @@ public class DashboardSteps {
 
 	/** 응답 {@code segments} 객체의 세 축(연령대·성별·연령대×성별, 지표 정의 초안 4절). */
 	private static final List<String> SEGMENT_AXES = List.of("ageGroup", "gender", "ageGroupGender");
+
+	/** 문장의 고객군 목록("10대·20대·…")을 나누는 가운데 점(U+00B7). 교차 칸 이름의 점과 같은 글자다. */
+	private static final String SEGMENT_NAME_SEPARATOR = "\u00B7";
 
 	/**
 	 * 소수를 {@link BigDecimal}로 읽어 응답 원문의 자릿수(끝의 0까지)를 남긴다. JsonPath 기본 파서는 double로 읽어 0.750과 0.75를 구분하지
@@ -273,6 +281,28 @@ public class DashboardSteps {
 		this.currentProduct = target;
 	}
 
+	/**
+	 * 문장의 두 고객군(연령대·성별)을 뺀 나머지 연령대×성별 고객군마다 소비자 한 명이 배경의 발생 시각에 한 번 조회한다. 두 고객군이 같으면
+	 * 문장이 뜻하는 "두 칸"이 아니므로 실패한다.
+	 */
+	@Given("상품 {word}의 고유 조회자 중 {consumerProfile}과 {consumerProfile}이 한 명도 없고")
+	public void viewersExceptProfiles(String product, ConsumerProfile first, ConsumerProfile second) {
+		assertThat(first).as("조회자가 없는 두 고객군").isNotEqualTo(second);
+		TestProduct target = product(product);
+		for (AgeGroup ageGroup : AgeGroup.values()) {
+			for (Gender gender : Gender.values()) {
+				ConsumerProfile profile = new ConsumerProfile(ageGroup, gender);
+				if (profile.equals(first) || profile.equals(second)) {
+					continue;
+				}
+				UUID consumerId = data().insertConsumer(ageGroup, gender);
+				data().view(target, consumerId, this.eventTime);
+				this.viewers.add(consumerId);
+			}
+		}
+		this.currentProduct = target;
+	}
+
 	/** 소비자는 조회마다 새로 만든다. 발생 시각은 문장의 시각(오프셋 포함) 그대로다. */
 	@Given("상품 {word}의 조회 이벤트 {int}건이 {instant}에 발생했고")
 	public void viewsOccurredAt(String product, int count, Instant occurredAt) {
@@ -318,6 +348,33 @@ public class DashboardSteps {
 	@ParameterType("일별|주별")
 	public MetricsUnit trendUnit(String word) {
 		return "주별".equals(word) ? MetricsUnit.WEEK : MetricsUnit.DAY;
+	}
+
+	/**
+	 * "연령대"·"성별"·"연령대×성별"(응답 {@code segments}의 {@code ageGroup}·{@code gender}·{@code ageGroupGender}). 다른 낱말은 문장에
+	 * 맞지 않는다.
+	 */
+	@ParameterType("연령대×성별|연령대|성별")
+	public String segmentAxis(String word) {
+		return switch (word) {
+			case "연령대×성별" -> "ageGroupGender";
+			case "연령대" -> "ageGroup";
+			default -> "gender";
+		};
+	}
+
+	/** "30대 여성"처럼 쓴 소비자의 연령대·성별. 연령대는 5구간 저장값({@link AgeGroup#label()}), 성별은 남성·여성만 받는다. */
+	@ParameterType("(10대|20대|30대|40대|50대\\+) (남성|여성)")
+	public ConsumerProfile consumerProfile(String ageGroup, String gender) {
+		AgeGroup parsedAgeGroup = AgeGroup.fromLabel(ageGroup)
+			.orElseThrow(() -> new AssertionError("모르는 연령대: " + ageGroup));
+		return new ConsumerProfile(parsedAgeGroup, "남성".equals(gender) ? Gender.MALE : Gender.FEMALE);
+	}
+
+	/** "30대·여"처럼 쓴 연령대×성별 고객군 이름(가운데 점 U+00B7). 응답 {@code group}과 글자 그대로 비교한다. */
+	@ParameterType("(?:10대|20대|30대|40대|50대\\+)\u00B7(?:여|남)")
+	public String crossSegment(String group) {
+		return group;
 	}
 
 	@Then("조회 수는 {int}이고 고유 조회자 수는 {int}이다")
@@ -414,6 +471,35 @@ public class DashboardSteps {
 		}
 		for (Map.Entry<String, List<Object>> axis : segmentAxes(okBody()).entrySet()) {
 			assertThat(axis.getValue()).as("segments." + axis.getKey()).isEmpty();
+		}
+	}
+
+	/** 문장의 고객군 목록({@code ·}로 나눔)이 응답 그 축의 {@code group}과 순서·개수까지 같다. 목록 길이가 문장의 개수와 다르면 실패한다. */
+	@Then("{segmentAxis} 고객군은 {word} 순서로 {int}개다")
+	public void segmentsInOrder(String axis, String order, int count) throws Exception {
+		List<String> expected = List.of(order.split(SEGMENT_NAME_SEPARATOR));
+		assertThat(expected).as("문장의 고객군 목록").hasSize(count);
+		assertThat(segmentGroups(axis)).as("segments." + axis).containsExactlyElementsOf(expected);
+	}
+
+	@Then("{segmentAxis} 고객군은 {int}개다")
+	public void segmentCount(String axis, int count) throws Exception {
+		assertThat(segmentGroups(axis)).as("segments." + axis).hasSize(count).doesNotHaveDuplicates();
+	}
+
+	/**
+	 * 두 연령대×성별 칸의 고유 조회자 수와 빈 전환율({@code rate} 키가 있고 null), 소표본({@code smallSample} true)을 본다. 소표본은
+	 * ROC-137이 칸에 {@code smallSample}을 더해야 통과한다. 키가 없으면 소표본으로 치지 않고 실패한다.
+	 */
+	@Then("{crossSegment}과 {crossSegment} 고객군의 고유 조회자는 {int}이고 전환율은 null이고 소표본이다")
+	public void emptyCrossSegments(String first, String second, int uniqueViewers) throws Exception {
+		for (String group : List.of(first, second)) {
+			Map<String, Object> cell = segmentCell("ageGroupGender", group);
+			assertThat(count(cell, "uniqueViewers")).as(group + " uniqueViewers").isEqualTo(uniqueViewers);
+			assertThat(cell).as(group + " 칸 키").containsKey("rate");
+			assertThat(cell.get("rate")).as(group + " rate").isNull();
+			assertThat(cell).as(group + " 칸의 소표본 smallSample(ROC-137)").containsKey("smallSample");
+			assertThat(cell.get("smallSample")).as(group + " smallSample").isEqualTo(Boolean.TRUE);
 		}
 	}
 
@@ -601,6 +687,30 @@ public class DashboardSteps {
 		return new MetricsTestData(this.jdbc);
 	}
 
+	/** 앞 문장 응답의 그 축 {@code group} 목록(응답 순서). */
+	@SuppressWarnings("unchecked")
+	private List<String> segmentGroups(String axis) throws Exception {
+		List<String> groups = new ArrayList<>();
+		for (Object cell : segmentAxes(okBody()).get(axis)) {
+			assertThat(cell).as("segments." + axis + " 칸").isInstanceOf(Map.class);
+			groups.add((String) ((Map<String, Object>) cell).get("group"));
+		}
+		return groups;
+	}
+
+	/** 앞 문장 응답의 그 축에서 {@code group}이 같은 칸. 없거나 둘 이상이면 실패한다. */
+	@SuppressWarnings("unchecked")
+	private Map<String, Object> segmentCell(String axis, String group) throws Exception {
+		List<Map<String, Object>> found = new ArrayList<>();
+		for (Object cell : segmentAxes(okBody()).get(axis)) {
+			if (cell instanceof Map<?, ?> map && group.equals(map.get("group"))) {
+				found.add((Map<String, Object>) map);
+			}
+		}
+		assertThat(found).as("segments." + axis + "의 " + group + " 칸").hasSize(1);
+		return found.get(0);
+	}
+
 	/**
 	 * 응답 {@code segments} 객체의 세 축 배열을 {@link #SEGMENT_AXES} 순서로 꺼낸다. 소수는 {@link #decimalJson}으로 읽어 원문 자릿수를 남긴다.
 	 * {@code segments} 키가 없거나 객체가 아니거나, 축 키가 없거나 배열이 아니면 실패한다.
@@ -630,6 +740,10 @@ public class DashboardSteps {
 		else if (node instanceof List<?> list) {
 			list.forEach((value) -> collectKeys(value, keys));
 		}
+	}
+
+	/** 문장의 "30대 여성" 같은 소비자 연령대·성별. */
+	public record ConsumerProfile(AgeGroup ageGroup, Gender gender) {
 	}
 
 	/** 추이 표 한 줄. 전환율은 원문 문자열이고 빈 값이면 {@code null}이다. */
