@@ -1,0 +1,174 @@
+package com.naeilmarket.rocket.dashboard.service;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
+import com.naeilmarket.rocket.common.security.Ownership;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
+import com.naeilmarket.rocket.product.entity.Product;
+import com.naeilmarket.rocket.product.persistence.ProductRepository;
+
+/**
+ * 상품·기간별 핵심 지표(API 명세서 §10, FR-032~034, BR-007·008, 지표 정의 초안 ROC-157, ADR 2026-11-02-dashboard-core-metrics).
+ *
+ * <p>
+ * 지킬 것:
+ * <ul>
+ * <li>확인 순서: 기업 아님 403 {@code FORBIDDEN}(경로 규칙이 먼저 거른다) → 상품 없음 404 {@code PRODUCT_NOT_FOUND} → 다른 기업 상품·기업과
+ * 연결되지 않은 기존 상품 403 {@code FORBIDDEN_COMPANY} → 날짜 형식·순서 400 {@code INVALID_RANGE} → {@code unit} 400
+ * {@code INVALID_INPUT}. 소유 확인이 입력 검증보다 먼저라 남의 상품에는 쿼리 값과 관계없이 403이다.</li>
+ * <li>상품 상태로 막지 않는다. 내린(hidden) 상품도 소유 기업은 이미 수집된 지표를 본다(FR-048).</li>
+ * <li>기간은 Asia/Seoul 날짜로 양 끝을 포함한다. 생략한 쪽은 운영 기간(진열일 ~ 오늘)의 시작·끝으로 채우고, 운영 기간과 겹치는 부분만 센다.
+ * 겹치는 날이 없으면 데이터 없음 모양(core 0, conversionRate null)이다.</li>
+ * <li>전환율은 서버가 계산한다({@link ConversionRate}).</li>
+ * </ul>
+ */
+@Service
+public class ProductMetricsService {
+
+	/** 수집 기준 문구(API 명세서 §10 응답 예). 화면이 그대로 보인다. */
+	static final String COLLECTION_BASIS = "로그인한 소비자의 상세 조회·가상 구매";
+
+	private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+
+	private final ProductRepository products;
+
+	private final ProductMetricsQuery query;
+
+	private final Clock clock;
+
+	public ProductMetricsService(ProductRepository products, ProductMetricsQuery query, Clock clock) {
+		this.products = products;
+		this.query = query;
+		this.clock = clock;
+	}
+
+	/**
+	 * 자사 상품의 핵심 지표.
+	 * @param from 시작일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 시작(진열일)
+	 * @param to 종료일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 끝(오늘)
+	 * @param unit {@code day}(비어 있으면)·{@code week}. 응답 {@code range.unit}에 돌려주기만 한다
+	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code PRODUCT_NOT_FOUND}, 403
+	 * {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_RANGE}, 400 {@code INVALID_INPUT}
+	 */
+	@Transactional(readOnly = true)
+	public ProductMetricsResponse metrics(AuthenticatedAccount account, UUID productId, String from, String to,
+			String unit) {
+		Ownership.requireCompany(account);
+		Product product = this.products.findById(productId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.PRODUCT_NOT_FOUND));
+		// 기존 상품은 companyId가 NULL이라 여기서 FORBIDDEN_COMPANY로 거부된다.
+		Ownership.requireOwnedBy(account, product.getCompanyId());
+
+		KstDateRange operating = KstDateRange.operatingPeriod(product.getListedAt(), this.clock.instant());
+		KstDateRange requested = requestedRange(from, to, operating);
+		MetricsUnit metricsUnit = parseUnit(unit);
+
+		Optional<KstDateRange> counted = operating.intersect(requested);
+		CoreCounts counts = counted
+			.map((range) -> this.query.countCore(product.getId(), range.startInclusive(), range.endExclusive()))
+			.orElse(CoreCounts.NONE);
+		KstDateRange shown = counted.orElse(requested);
+
+		return new ProductMetricsResponse(product.getId(),
+				new ProductMetricsResponse.Range(shown.from(), shown.to(), metricsUnit.value(),
+						KstDateRange.ZONE.getId()),
+				new ProductMetricsResponse.CollectionInfo(product.getListedAt(), COLLECTION_BASIS),
+				new ProductMetricsResponse.Core(counts.views(), counts.purchases(), counts.uniqueViewers(),
+						counts.uniqueBuyers()),
+				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()));
+	}
+
+	/**
+	 * 요청 기간. 형식이 틀린 항목을 모두 모아 400 {@code INVALID_RANGE}로 알린다. 생략한 쪽을 운영 기간으로 채운 뒤 시작일이 종료일보다 늦어도
+	 * 같은 오류다(예: 오늘 뒤의 from만 보냄).
+	 */
+	private static KstDateRange requestedRange(String from, String to, KstDateRange operating) {
+		List<Map<String, String>> invalid = new ArrayList<>();
+		LocalDate fromDate = null;
+		LocalDate toDate = null;
+		if (!isBlank(from)) {
+			fromDate = parseDate(from);
+			if (fromDate == null) {
+				invalid.add(field("from", "from은 YYYY-MM-DD 형식의 날짜로 입력해 주세요."));
+			}
+		}
+		if (!isBlank(to)) {
+			toDate = parseDate(to);
+			if (toDate == null) {
+				invalid.add(field("to", "to는 YYYY-MM-DD 형식의 날짜로 입력해 주세요."));
+			}
+		}
+		if (!invalid.isEmpty()) {
+			throw invalidRange(invalid);
+		}
+		LocalDate start = (fromDate != null) ? fromDate : operating.from();
+		LocalDate end = (toDate != null) ? toDate : operating.to();
+		if (start.isAfter(end)) {
+			// 보낸 쪽을 알려 준다. 둘 다 보냈으면 from.
+			String name = (fromDate != null) ? "from" : "to";
+			throw invalidRange(List.of(field(name,
+					"시작일이 종료일보다 늦습니다. 생략한 쪽은 운영 기간의 시작일(진열일)·종료일(오늘)로 채웁니다.")));
+		}
+		return new KstDateRange(start, end);
+	}
+
+	/**
+	 * 앞뒤 공백을 지운 뒤 정확히 {@code YYYY-MM-DD}(ASCII 숫자)이고 실제 있는 날짜면 그 날짜, 아니면 {@code null}. {@code +2026-11-01}처럼
+	 * 부호가 있거나 시각이 붙은 값은 받지 않는다.
+	 */
+	private static LocalDate parseDate(String value) {
+		String stripped = value.strip();
+		if (!DATE.matcher(stripped).matches()) {
+			return null;
+		}
+		try {
+			// ISO_LOCAL_DATE는 STRICT라 2026-02-30 같은 없는 날짜를 거부한다.
+			return LocalDate.parse(stripped);
+		}
+		catch (DateTimeParseException ex) {
+			return null;
+		}
+	}
+
+	private static MetricsUnit parseUnit(String unit) {
+		if (isBlank(unit)) {
+			return MetricsUnit.DAY;
+		}
+		MetricsUnit parsed = MetricsUnit.fromValue(unit.strip());
+		if (parsed == null) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
+					Map.of("fields", List.of(field("unit", "unit은 day 또는 week로 입력해 주세요."))));
+		}
+		return parsed;
+	}
+
+	private static BusinessException invalidRange(List<Map<String, String>> fields) {
+		return new BusinessException(ErrorCode.INVALID_RANGE, ErrorCode.INVALID_RANGE.message(),
+				Map.of("fields", fields));
+	}
+
+	private static Map<String, String> field(String name, String reason) {
+		return Map.of("field", name, "reason", reason);
+	}
+
+	private static boolean isBlank(String value) {
+		return value == null || value.isBlank();
+	}
+
+}
