@@ -161,6 +161,24 @@ class ProductTrendApiTests {
 		assertThat(sum(trend(week), "uniqueViewers")).isGreaterThan((Integer) JsonPath.read(week, "$.core.uniqueViewers"));
 	}
 
+	@Test
+	@DisplayName("ROC-135: 칸의 uniqueBuyers는 사람 수다. 7일 안에 3번 산 조회자 1명 + 조회만 한 1명 → uniqueBuyers 1·0.5, purchases는 행 수(일·주)")
+	void uniqueBuyersCountsPeopleNotPurchases() throws Exception {
+		Owned owned = ownedProduct();
+		UUID repeatBuyer = this.data.insertConsumer();
+		this.data.view(owned.product(), repeatBuyer, kst(day(27), 10));
+		this.data.purchase(owned.product(), repeatBuyer, kst(day(27), 11));
+		this.data.purchase(owned.product(), repeatBuyer, kst(day(27), 12));
+		this.data.purchase(owned.product(), repeatBuyer, kst(day(27), 13));
+		this.data.view(owned.product(), this.data.insertConsumer(), kst(day(27), 14));
+
+		String daily = okBody(metrics(owned, "from", "2026-10-27", "to", "2026-10-27", "unit", "day"));
+		String weekly = okBody(metrics(owned, "from", "2026-10-27", "to", "2026-10-27", "unit", "week"));
+
+		assertThat(trend(daily)).containsExactly(cell(day(27), 1, 2, 3, 2, 1, "0.5"));
+		assertThat(trend(weekly)).containsExactly(cell(OCT_26, 1, 2, 3, 2, 1, "0.5"));
+	}
+
 	// ===== 전환 기간(7일) =====
 
 	@ParameterizedTest(name = "[{index}] 첫 조회 + {0} 구매 → 전환 {1}")
