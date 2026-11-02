@@ -21,6 +21,7 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
@@ -28,8 +29,8 @@ import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
 
 /**
- * 상품·기간별 핵심 지표와 일·주 추이(API 명세서 §10, FR-032~035, BR-007·008·010, 지표 정의 초안 ROC-157, ADR
- * 2026-11-02-dashboard-core-metrics·2026-11-02-dashboard-trend).
+ * 상품·기간별 핵심 지표, 일·주 추이, 고객군(API 명세서 §10, FR-032~036, BR-007·008·010, 지표 정의 초안 ROC-157, ADR
+ * 2026-11-02-dashboard-core-metrics·2026-11-02-dashboard-trend·2026-11-02-dashboard-segments).
  *
  * <p>
  * 지킬 것:
@@ -43,6 +44,8 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * <li>전환율은 서버가 계산한다({@link ConversionRate}).</li>
  * <li>추이({@code trend})는 계산한 기간을 {@code unit} 칸으로 나눈다({@link TrendCells}). 데이터 없음(기간 안 조회·구매 0건)이거나 운영 기간과
  * 겹치지 않으면 빈 배열이다. 추이의 {@code uniqueBuyers}는 "전환한 조회자"라 {@code core.uniqueBuyers}(기간 안 구매자)와 뜻이 다르다.</li>
+ * <li>고객군({@code segments})은 core와 같은 산식을 이벤트 행의 연령대·성별별로 센다({@link SegmentCells}). 데이터 없음이거나 운영 기간과
+ * 겹치지 않으면 고객군 SQL을 부르지 않고 세 배열이 빈 객체다.</li>
  * </ul>
  */
 @Service
@@ -78,15 +81,16 @@ public class ProductMetricsService {
 	}
 
 	/**
-	 * 자사 상품의 핵심 지표와 추이.
+	 * 자사 상품의 핵심 지표, 추이, 고객군.
 	 * @param from 시작일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 시작(진열일)
 	 * @param to 종료일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 끝(오늘)
 	 * @param unit {@code day}(비어 있으면)·{@code week}. 추이 칸의 단위이고 응답 {@code range.unit}에 돌려준다
 	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code PRODUCT_NOT_FOUND}, 403
 	 * {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_RANGE}, 400 {@code INVALID_INPUT}
 	 */
-	// core 쿼리와 trend 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합이 늘 core와 같게 한다(READ COMMITTED면 두 쿼리 사이에 들어온
-	// 이벤트가 한쪽에만 잡힐 수 있다). 읽기 전용이라 PostgreSQL REPEATABLE READ에서 직렬화 실패가 나지 않는다.
+	// core·trend·segments 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합과 고객군 축별 고유 수의 합이 core와 어긋나지 않게 한다
+	// (READ COMMITTED면 쿼리 사이에 들어온 이벤트가 한쪽에만 잡힐 수 있다). 읽기 전용이라 PostgreSQL REPEATABLE READ에서 직렬화 실패가 나지
+	// 않는다.
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public ProductMetricsResponse metrics(AuthenticatedAccount account, UUID productId, String from, String to,
 			String unit) {
@@ -104,9 +108,9 @@ public class ProductMetricsService {
 		CoreCounts counts = counted
 			.map((range) -> this.query.countCore(product.getId(), range.startInclusive(), range.endExclusive()))
 			.orElse(CoreCounts.NONE);
-		List<TrendPoint> trend = counted.filter((range) -> counts.hasEvents())
-			.map((range) -> trend(product, range, metricsUnit))
-			.orElse(List.of());
+		Optional<KstDateRange> withEvents = counted.filter((range) -> counts.hasEvents());
+		List<TrendPoint> trend = withEvents.map((range) -> trend(product, range, metricsUnit)).orElse(List.of());
+		Segments segments = withEvents.map((range) -> segments(product, range)).orElse(Segments.EMPTY);
 		KstDateRange shown = counted.orElse(requested);
 
 		return new ProductMetricsResponse(product.getId(),
@@ -115,12 +119,17 @@ public class ProductMetricsService {
 				new ProductMetricsResponse.CollectionInfo(product.getListedAt(), COLLECTION_BASIS),
 				new ProductMetricsResponse.Core(counts.views(), counts.purchases(), counts.uniqueViewers(),
 						counts.uniqueBuyers()),
-				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend);
+				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments);
 	}
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {
 		return TrendCells.fill(range, unit, this.query.countTrend(product.getId(), range.startInclusive(),
 				range.endExclusive(), unit, this.trendConversionWindow));
+	}
+
+	private Segments segments(Product product, KstDateRange range) {
+		return SegmentCells
+			.fill(this.query.countSegments(product.getId(), range.startInclusive(), range.endExclusive()));
 	}
 
 	/**

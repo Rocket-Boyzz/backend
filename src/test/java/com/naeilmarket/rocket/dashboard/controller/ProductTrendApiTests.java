@@ -114,8 +114,9 @@ class ProductTrendApiTests {
 
 		String body = okBody(metrics(owned, "unit", "week"));
 
+		// segments는 ROC-136이 더했다(ProductSegmentsApiTests)
 		assertThat((Map<String, Object>) JsonPath.read(body, "$")).containsOnlyKeys("productId", "range", "collection",
-				"core", "conversionRate", "trend");
+				"core", "conversionRate", "trend", "segments");
 		for (Map<String, Object> item : (List<Map<String, Object>>) JsonPath.read(body, "$.trend")) {
 			assertThat(item.keySet()).containsExactlyInAnyOrderElementsOf(TREND_KEYS);
 		}
