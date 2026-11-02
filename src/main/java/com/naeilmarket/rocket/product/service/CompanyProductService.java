@@ -30,7 +30,7 @@ import com.naeilmarket.rocket.productdraft.persistence.ProductDraftRepository;
  * <li>확인 순서: 기업 아님 403 {@code FORBIDDEN}(경로 규칙이 먼저 거른다) → 상품 없음 404 {@code PRODUCT_NOT_FOUND} → 기업과 연결되지
  * 않은 기존 상품·다른 기업 상품 403 {@code FORBIDDEN_COMPANY} → 본문 {@code status}가 {@code hidden}이 아님 400
  * {@code INVALID_STATUS}. 소유 확인이 입력 검증보다 먼저라, 남의 상품에는 본문과 관계없이 403이다.</li>
- * <li>상품 행을 잠근({@code SELECT … FOR UPDATE}) 뒤 바꾼다. 이미 내린 상품이면 바꾸지 않고 같은 응답을 준다(멱등).</li>
+ * <li>상품 행을 행 잠금(PESSIMISTIC_WRITE, PostgreSQL에서는 {@code FOR NO KEY UPDATE})으로 읽은 뒤 바꾼다. 이미 내린 상품이면 바꾸지 않고 같은 응답을 준다(멱등).</li>
  * <li>행을 지우지 않는다. 내리기 전에 쌓인 행동 이벤트·가상 주문·지표는 그대로 남는다. 내린 뒤의 공개 조회·행동 이벤트·가상 주문은
  * 각 API가 {@code status = 'listed'}로 거른다(ShoppingProductQuery·BehaviorEventService·VirtualOrderStore).</li>
  * <li>다시 진열(hidden → listed)하지 않는다. 등록 건은 approved로 남아 수정본 저장·진열 요청도 계속 409 {@code PRODUCT_LISTED}다.</li>
