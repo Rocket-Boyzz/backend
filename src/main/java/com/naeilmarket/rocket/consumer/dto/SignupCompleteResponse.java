@@ -17,4 +17,12 @@ public record SignupCompleteResponse(UUID id, String nickname, String ageGroup, 
 				AuthTokenIssuer.TOKEN_TYPE);
 	}
 
+	// 응답 객체가 로그에 찍혀도(Spring Web DEBUG·TRACE의 응답 본문) 토큰 원문이 남지 않게 한다(ROC-106).
+	@Override
+	public String toString() {
+		return "SignupCompleteResponse[id=" + this.id + ", nickname=" + this.nickname + ", ageGroup=" + this.ageGroup
+				+ ", gender=" + this.gender + ", profileComplete=" + this.profileComplete
+				+ ", accessToken=***, tokenType=" + this.tokenType + "]";
+	}
+
 }

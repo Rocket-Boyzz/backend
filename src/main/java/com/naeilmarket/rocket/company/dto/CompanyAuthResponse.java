@@ -5,4 +5,10 @@ package com.naeilmarket.rocket.company.dto;
  */
 public record CompanyAuthResponse(String accessToken, String tokenType, CompanySummary company) {
 
+	// 응답 객체가 로그에 찍혀도(Spring Web DEBUG·TRACE의 응답 본문) 토큰 원문이 남지 않게 한다(ROC-106).
+	@Override
+	public String toString() {
+		return "CompanyAuthResponse[accessToken=***, tokenType=" + this.tokenType + ", company=" + this.company + "]";
+	}
+
 }
