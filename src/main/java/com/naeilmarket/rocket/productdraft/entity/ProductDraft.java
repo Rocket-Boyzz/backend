@@ -88,6 +88,12 @@ public class ProductDraft {
 		this.updatedAt = approvedAt;
 	}
 
+	/** 운영자가 반려했다. 반려 뒤 새 수정본을 저장하면 다시 진열 요청할 수 있다(ROC-130). */
+	public void rejected(Instant rejectedAt) {
+		this.status = STATUS_REJECTED;
+		this.updatedAt = rejectedAt;
+	}
+
 	/**
 	 * 승인돼 진열 상품이 생긴 등록 건인지. 상품을 내려도(product.status hidden) 등록 건은 approved로 남으므로 계속 {@code true}다.
 	 * 진열 중 수정·재심사는 MVP에서 하지 않는다(BR-018, D-14). approved는 DB CHECK로 productId가 있어야 하므로, productId가 있는데

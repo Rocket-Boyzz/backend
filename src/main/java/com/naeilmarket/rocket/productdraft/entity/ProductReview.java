@@ -13,7 +13,7 @@ import jakarta.persistence.Table;
 
 /**
  * 운영자 심사("productReview"). 진열 요청 1건과 그 결과. 반려 사유는 기업 화면에 그대로 보여 준다(08).
- * 진열 요청 때 pending으로 만들고, 운영자 승인 때 approved로 바꾼다(ROC-114). 반려는 ROC-130에서 붙인다.
+ * 진열 요청 때 pending으로 만들고, 운영자 승인 때 approved(ROC-114), 반려 때 사유와 함께 rejected(ROC-130)로 바꾼다.
  * 심사 대기(pending)는 등록 건마다 하나만 허용한다(부분 유일 인덱스 {@code productReviewOnePending}).
  */
 @Entity
@@ -26,6 +26,8 @@ public class ProductReview {
 	public static final String STATUS_PENDING = "pending";
 
 	static final String STATUS_APPROVED = "approved";
+
+	static final String STATUS_REJECTED = "rejected";
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
@@ -68,6 +70,16 @@ public class ProductReview {
 
 	public void approve(UUID operatorId, Instant reviewedAt) {
 		this.status = STATUS_APPROVED;
+		this.operatorId = operatorId;
+		this.reviewedAt = reviewedAt;
+	}
+
+	/**
+	 * @param reason 앞뒤 공백을 지운 사유. DB CHECK로 rejected에는 사유가 있어야 한다
+	 */
+	public void reject(UUID operatorId, String reason, Instant reviewedAt) {
+		this.status = STATUS_REJECTED;
+		this.reason = reason;
 		this.operatorId = operatorId;
 		this.reviewedAt = reviewedAt;
 	}

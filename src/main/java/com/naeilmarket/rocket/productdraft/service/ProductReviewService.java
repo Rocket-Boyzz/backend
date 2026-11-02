@@ -43,7 +43,7 @@ import com.naeilmarket.rocket.productimage.entity.ProductImage;
 import com.naeilmarket.rocket.productimage.persistence.ProductImageRepository;
 
 /**
- * 진열 요청(기업)과 운영자 심사 목록·상세·승인(API 명세서 §6·§7, ADR-009·ADR-012, ADR
+ * 진열 요청(기업)과 운영자 심사 목록·상세·승인·반려(API 명세서 §6·§7, ADR-009·ADR-012, ADR
  * 2026-10-29-product-review-submit-approve).
  *
  * <p>
@@ -52,10 +52,11 @@ import com.naeilmarket.rocket.productimage.persistence.ProductImageRepository;
  * <li>테스트 상품은 운영자 승인 때만 진열 상품(product)이 생긴다(BR-002, AC-07). 승인 전 등록 건에는 product 행이 없다.</li>
  * <li>진열 상품에는 회사명·사업자등록번호를 옮기지 않는다(BR-003). 소유 기업 ID만 남는다.</li>
  * <li>진열 요청 확인 순서: 등록 건 없음(404) → 다른 기업(403) → Idempotency-Key 헤더(400) → 같은 키 재생 → 상태 조건(409: 승인된
- * 등록 건 {@code PRODUCT_LISTED}, 심사 대기 {@code REVIEW_ALREADY_PENDING}, 반려 {@code CONFLICT}) →
+ * 등록 건 {@code PRODUCT_LISTED}, 심사 대기 {@code REVIEW_ALREADY_PENDING}, 반려 뒤 새 수정본 없음 {@code CONFLICT}) →
  * 수정본 없음(400 {@code NO_REVISION}) → 필수 정보·대표 이미지(400 {@code REQUIRED_FIELD_MISSING}) → 최신 수정본의 최신 문구 검사가
  * pass가 아님(400 {@code CONTENT_CHECK_FAILED}, ADR-017·AC-06, ADR 2026-10-29-content-check).</li>
- * <li>반려와 반려된 등록 건의 재요청은 ROC-130에서 붙인다.</li>
+ * <li>반려는 사유(앞뒤 공백 제거, 1~500자)와 함께 기록한다. 반려된 등록 건은 반려 뒤 새 수정본을 저장해야 다시 진열 요청할 수 있고,
+ * 그 수정본도 위 조건을 모두 거친다(ROC-130). 재요청에는 새 Idempotency-Key가 필요하다(반려 전 키는 처음 응답을 재생한다).</li>
  * </ul>
  */
 @Service
@@ -66,6 +67,9 @@ public class ProductReviewService {
 
 	// V1 마이그레이션의 부분 유일 인덱스: 등록 건마다 심사 대기 1개
 	private static final String ONE_PENDING_INDEX = "productReviewOnePending";
+
+	/** 반려 사유 최대 길이(앞뒤 공백을 지운 뒤, 코드 포인트). */
+	static final int MAX_REASON_LENGTH = 500;
 
 	private final ProductDraftRepository drafts;
 
@@ -115,7 +119,7 @@ public class ProductReviewService {
 	 * 처음 만든 심사를 돌려준다.
 	 * @param idempotencyKeyHeader {@link IdempotencyService#header}. 소유 확인 뒤에 읽는다
 	 * @throws BusinessException 404 {@code DRAFT_NOT_FOUND}, 403 {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_INPUT}(헤더),
-	 * 409 {@code CONFLICT}(같은 키로 다른 등록 건, 반려된 등록 건), 409 {@code PRODUCT_LISTED}(승인된 등록 건), 409
+	 * 409 {@code CONFLICT}(같은 키로 다른 등록 건, 반려 뒤 새 수정본이 없는 등록 건), 409 {@code PRODUCT_LISTED}(승인된 등록 건), 409
 	 * {@code REVIEW_ALREADY_PENDING}, 400
 	 * {@code NO_REVISION}, 400 {@code REQUIRED_FIELD_MISSING}, 400 {@code CONTENT_CHECK_FAILED}
 	 */
@@ -290,6 +294,50 @@ public class ProductReviewService {
 	}
 
 	/**
+	 * 심사 대기 중인 진열 요청을 사유와 함께 반려한다. 사유는 앞뒤 공백을 지워 저장하고 기업 화면에 그대로 보인다(§7). 확인 순서는
+	 * 승인과 같고 사유 검사만 심사 조회보다 앞이다.
+	 * @throws BusinessException 사유가 비었으면 400 {@code REASON_REQUIRED}, 500자를 넘으면 400 {@code INVALID_INPUT}(fields
+	 * reason), 심사가 없으면 404 {@code NOT_FOUND}, 대기 중이 아니면 409 {@code REVIEW_ALREADY_DECIDED}, 등록 건이 pending이
+	 * 아니거나 진열 상품이 있으면 409 {@code CONFLICT}
+	 */
+	@Transactional
+	public Rejected reject(AuthenticatedAccount account, UUID productReviewId, String reason) {
+		UUID operatorId = Ownership.requireOperator(account);
+		String normalizedReason = requireReason(reason);
+		// 잠금 순서는 승인과 같다(심사 → 등록 건). 같은 심사의 승인·반려가 겹쳐도 하나만 처리되고 교착이 생기지 않는다.
+		ProductReview review = this.reviews.findByIdForUpdate(productReviewId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+		if (!review.isPending()) {
+			throw new BusinessException(ErrorCode.REVIEW_ALREADY_DECIDED);
+		}
+		ProductDraft draft = this.drafts.findByIdForUpdate(review.getProductDraftId()).orElseThrow();
+		if (!ProductDraft.STATUS_PENDING.equals(draft.getStatus()) || draft.getProductId() != null) {
+			// 승인과 같은 방어 코드: 대기 중인 심사의 등록 건은 언제나 pending이고 진열 상품이 없다.
+			throw new BusinessException(ErrorCode.CONFLICT);
+		}
+
+		Instant now = databaseNow();
+		review.reject(operatorId, normalizedReason, now);
+		draft.rejected(now);
+		return new Rejected(review, draft);
+	}
+
+	/**
+	 * 앞뒤 공백을 지운 반려 사유. 길이는 코드 포인트로 센다(이모지 하나도 1자).
+	 */
+	private static String requireReason(String reason) {
+		String stripped = (reason != null) ? reason.strip() : "";
+		if (stripped.isEmpty()) {
+			throw new BusinessException(ErrorCode.REASON_REQUIRED);
+		}
+		if (stripped.codePointCount(0, stripped.length()) > MAX_REASON_LENGTH) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
+					Map.of("fields", List.of(field("reason", "반려 사유는 " + MAX_REASON_LENGTH + "자 이내로 입력해 주세요."))));
+		}
+		return stripped;
+	}
+
+	/**
 	 * 목록 정렬(submittedAt 내림차순, 같으면 id 내림차순)에서 {@code other}가 {@code review}보다 뒤, 즉 먼저 제출된 심사인지.
 	 */
 	private static boolean isSubmittedBefore(ProductReview other, ProductReview review) {
@@ -310,10 +358,9 @@ public class ProductReviewService {
 		}
 		switch (draft.getStatus()) {
 			case ProductDraft.STATUS_PENDING -> throw new BusinessException(ErrorCode.REVIEW_ALREADY_PENDING);
-			// 반려된 등록 건의 재요청은 ROC-130에서 연다.
-			case ProductDraft.STATUS_REJECTED -> throw new BusinessException(ErrorCode.CONFLICT);
+			case ProductDraft.STATUS_REJECTED -> requireRevisedSinceLastReview(draft);
 			default -> {
-				// draft만 진열 요청할 수 있다.
+				// draft는 그대로 아래 조건을 거친다.
 			}
 		}
 		if (draft.getLatestProductRevisionId() == null) {
@@ -346,6 +393,20 @@ public class ProductReviewService {
 		}
 		draft.submitted(now);
 		return review.getId();
+	}
+
+	/**
+	 * 반려된 등록 건은 반려 뒤 새 수정본을 저장했을 때만 다시 진열 요청할 수 있다(ROC-130). 가장 최근 심사(반려된 심사)의 대상 수정본이
+	 * 지금도 최신 수정본이면 같은 내용으로 다시 심사받는 것이라 409 {@code CONFLICT}다. 심사 기록이 없는 반려 등록 건(어긋난 데이터)도
+	 * 고친 내용인지 알 수 없어 같은 409로 막는다. 등록 건 행을 잠근 상태에서 부른다.
+	 */
+	private void requireRevisedSinceLastReview(ProductDraft draft) {
+		UUID lastReviewedRevisionId = this.reviews.findFirstByProductDraftIdOrderBySubmittedAtDescIdDesc(draft.getId())
+			.map(ProductReview::getProductRevisionId)
+			.orElse(null);
+		if (lastReviewedRevisionId == null || lastReviewedRevisionId.equals(draft.getLatestProductRevisionId())) {
+			throw new BusinessException(ErrorCode.CONFLICT);
+		}
 	}
 
 	/**
@@ -411,6 +472,9 @@ public class ProductReviewService {
 	}
 
 	public record Approved(ProductReview review, ProductDraft draft, Product product) {
+	}
+
+	public record Rejected(ProductReview review, ProductDraft draft) {
 	}
 
 }
