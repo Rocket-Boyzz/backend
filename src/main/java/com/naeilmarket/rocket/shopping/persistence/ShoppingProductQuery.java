@@ -35,8 +35,8 @@ public class ShoppingProductQuery {
 
 	/**
 	 * 진열 중인 상품을 listedAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset).
-	 * @param categoryId 이 카테고리와 정확히 같은 상품만. 하위 카테고리는 포함하지 않는다. {@code null}이면 전체
-	 * @param keyword keywords 원소 중 하나라도 이 글자를 포함하는 상품만(대소문자 무시). {@code null}이면 전체
+	 * @param categoryId 이 카테고리와 그 아래 모든 하위 카테고리의 상품만. {@code null}이면 전체
+	 * @param keyword 상품명 또는 keywords 원소 중 하나라도 이 글자를 포함하는 상품만(대소문자 무시). {@code null}이면 전체
 	 * @param after 이 위치 다음부터. {@code null}이면 처음부터
 	 * @param limit 최대 행 수
 	 */
@@ -47,13 +47,20 @@ public class ShoppingProductQuery {
 				where p.status = 'listed'""");
 		MapSqlParameterSource params = new MapSqlParameterSource();
 		if (categoryId != null) {
-			sql.append(" and p.\"categoryId\" = :categoryId");
+			// 스키마가 트리 깊이·상품의 카테고리 depth를 강제하지 않아 3단계 조인 대신 재귀로 하위를 모은다.
+			// union(중복 제거)이라 잘못된 순환 데이터가 있어도 끝난다. 없는 카테고리면 빈 집합이다.
+			sql.append(" and p.\"categoryId\" in (with recursive subtree(id) as ("
+					+ "select id from category where id = :categoryId"
+					+ " union select c.id from category c join subtree s on c.\"parentCategoryId\" = s.id)"
+					+ " select id from subtree)");
 			params.addValue("categoryId", categoryId);
 		}
 		if (keyword != null) {
 			// 부분 일치라 GIN(keywords) 인덱스는 쓰지 못한다. 검색어의 %·_·\는 글자 그대로 찾도록 이스케이프한다.
-			sql.append(" and exists (select 1 from unnest(p.keywords) as k(keyword)"
-					+ " where k.keyword ilike :keywordPattern escape '" + LIKE_ESCAPE + "')");
+			// 상품 행에 거는 조건이라 상품명과 keywords가 모두 일치해도 한 번만 나온다.
+			sql.append(" and (p.name ilike :keywordPattern escape '" + LIKE_ESCAPE + "'"
+					+ " or exists (select 1 from unnest(p.keywords) as k(keyword)"
+					+ " where k.keyword ilike :keywordPattern escape '" + LIKE_ESCAPE + "'))");
 			params.addValue("keywordPattern", "%" + escapeLike(keyword) + "%");
 		}
 		if (after != null) {
