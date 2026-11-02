@@ -12,9 +12,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -133,6 +135,33 @@ class ShoppingProductApiTests {
 	}
 
 	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	@DisplayName("ROC-125: 카테고리 부모 관계가 순환해도 조회가 끝나고 순환 안의 상품은 한 번씩만 나온다")
+	void listByCategoryTerminatesOnCycle() throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		UUID onMiddleA = product(tree.middleA()).insert();
+		UUID onMiddleB = product(tree.middleB()).insert();
+		UUID inLeafA1 = product(tree.leafA1()).insert();
+		UUID inLeafB1 = product(tree.leafB1()).insert();
+		// 스키마는 순환을 막지 않는다. 잘못 적재된 데이터를 흉내 내려고 두 중분류를 서로의 부모로 바꾼다.
+		String setParent = "update category set \"parentCategoryId\" = ? where id = ?";
+		this.jdbc.update(setParent, tree.middleB(), tree.middleA());
+		this.jdbc.update(setParent, tree.middleA(), tree.middleB());
+		try {
+			for (int categoryId : List.of(tree.middleA(), tree.middleB())) {
+				assertThat(listAllIds("categoryId=" + categoryId)).as("categoryId=%d", categoryId)
+					.containsExactlyInAnyOrder(onMiddleA.toString(), onMiddleB.toString(), inLeafA1.toString(),
+							inLeafB1.toString());
+			}
+		}
+		finally {
+			// 다른 테스트가 같은 DB를 쓰므로 순환을 되돌린다.
+			this.jdbc.update(setParent, tree.top(), tree.middleA());
+			this.jdbc.update(setParent, tree.top(), tree.middleB());
+		}
+	}
+
+	@Test
 	@DisplayName("ROC-125: 없는 카테고리면 400이 아니라 빈 목록과 nextCursor null이다")
 	void listUnknownCategoryIsEmpty() throws Exception {
 		this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(Integer.MAX_VALUE))))
@@ -234,10 +263,25 @@ class ShoppingProductApiTests {
 	void listRejectsKeywordOver50CodePoints() throws Exception {
 		String keyword = "가".repeat(51);
 
-		assertInvalidFields(this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", keyword))).andReturn(),
-				"keyword");
-		assertInvalidFields(this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", "a" + "😀".repeat(50))))
-			.andReturn(), "keyword");
+		MvcResult hangul = this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", keyword))).andReturn();
+		MvcResult emoji = this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", "a" + "😀".repeat(50))))
+			.andReturn();
+
+		for (MvcResult result : List.of(hangul, emoji)) {
+			assertInvalidFields(result, "keyword");
+			assertThat(reasonsOf(result, "keyword")).containsExactly("검색어는 50자 이하로 입력해 주세요.");
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-125: NUL 문자가 있으면서 51자 이상인 keyword는 NUL 오류 하나만 details.fields에 담는다")
+	void listReportsOnlyNulErrorForLongKeywordWithNul() throws Exception {
+		MvcResult result = this.mvc
+			.perform(asConsumer(get(URI.create(PRODUCTS + "?keyword=" + "a".repeat(30) + "%00" + "b".repeat(30)))))
+			.andReturn();
+
+		assertInvalidFields(result, "keyword");
+		assertThat(reasonsOf(result, "keyword")).containsExactly("검색어에 사용할 수 없는 문자가 있습니다.");
 	}
 
 	@Test
@@ -359,6 +403,8 @@ class ShoppingProductApiTests {
 		String hiddenName = token + " 내린 상품";
 		UUID hidden = product(tree.leafA1()).name(hiddenName).keywords(token).status("hidden").insert();
 		String pendingName = token + " 심사 대기 상품";
+		// 승인 전 등록 건 부분은 회귀 방지용이다. 지금은 승인 전 등록 건에 product 행이 없어 항상 통과한다.
+		// 나중에 승인 전에 product 행을 만들거나 검색이 productRevision을 읽게 바뀌면 여기서 걸린다.
 		UUID companyId = insertCompany("회사-" + UUID.randomUUID());
 		insertUnapprovedDraft(companyId, tree.leafA1(), pendingName, token, "pending");
 		insertUnapprovedDraft(companyId, tree.leafA2(), token + " 작성 중 상품", token, "draft");
@@ -812,6 +858,11 @@ class ShoppingProductApiTests {
 		assertThat(actual).containsExactlyInAnyOrder(fields);
 		List<String> reasons = JsonPath.read(body, "$.error.details.fields[*].reason");
 		assertThat(reasons).allMatch((reason) -> !reason.isBlank());
+	}
+
+	/** details.fields 중 field가 이 이름인 항목의 reason들. */
+	private static List<String> reasonsOf(MvcResult result, String field) throws Exception {
+		return JsonPath.read(body(result), "$.error.details.fields[?(@.field == '" + field + "')].reason");
 	}
 
 	private MvcResult listByKeyword(String keyword) throws Exception {
