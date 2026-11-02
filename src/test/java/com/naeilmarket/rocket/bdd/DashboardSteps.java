@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import io.cucumber.datatable.DataTable;
 import io.cucumber.java.After;
+import io.cucumber.java.ParameterType;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -45,12 +46,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  *
  * <ul>
  * <li>기업(K)·상품(A)·소비자(C1) 이름은 시나리오 안에서만 쓰는 별칭이다. 행은 시나리오마다 새로 넣는다.</li>
- * <li>이벤트는 {@link MetricsTestData}로 {@code behaviorEvent}에 직접 넣는다. 발생 시각은 진열 다음 날 정오(KST)로, 운영 기간 안이다.</li>
+ * <li>이벤트는 {@link MetricsTestData}로 {@code behaviorEvent}에 직접 넣는다. 발생 시각은 진열 다음 날 정오(KST)로, 운영 기간 안이다.
+ * 예외: "조회한 날·구매한 날" 표는 그 날짜의 조회 10:00·구매 15:00(KST)이고, {@code {instant}}로 시각을 쓴 문장은 그 시각 그대로다.</li>
  * <li>문장에 "오늘"이 없어, 진열일로부터 13일 뒤(운영 2주째)를 오늘로 두고 시계를 멈춘다. 운영 기간 끝(오늘)이 테스트를 실행한 날에 따라
- * 바뀌지 않게 하려는 것이다. 시나리오가 끝나면 시계를 되돌린다.</li>
+ * 바뀌지 않게 하려는 것이다. "오늘이 ~이고"가 있으면 그 날 정오(KST)로 다시 멈춘다. 시나리오가 끝나면 시계를 되돌린다.</li>
  * <li>전환율 문장은 퍼센트("15%")로 말하고 응답은 0~1 비율이다. 응답 비율 × 100을 퍼센트 값과 비교한다(지표 정의 초안 6절, 15% =
  * 0.15 = 0.150).</li>
- * <li>비율로 쓴 전환율("0.123", "null")은 응답 숫자의 원문과 글자 그대로 비교한다. 끝의 0을 지우기로 했으므로(ROC-134) 0.150은 0.15와 다르다.</li>
+ * <li>비율로 쓴 전환율({@code {rate}}, "0.123")은 응답 숫자의 원문과 글자 그대로 비교한다. 끝의 0을 지우기로 했으므로(ROC-134) 0.150은
+ * 0.15와 다르다. {@code {rate}}는 숫자만 받는다. "null"은 별도 문장("전환율은 null이다")과 추이 표의 전환율 칸에서만 쓴다.</li>
  * <li>추이(ROC-135)는 같은 API의 {@code trend}다. "일별·주별 추이를 조회하면"은 {@code unit=day}·{@code week}를 각각 요청해 두 응답을
  * 보관하고, 칸은 {@code period}(일 단위는 그 날짜, 주 단위는 그 주 월요일)로 찾는다. 없는 칸을 찾으면 실패한다.</li>
  * </ul>
@@ -64,6 +67,28 @@ public class DashboardSteps {
 	private static final LocalTime NOON = LocalTime.NOON;
 
 	private static final int OPERATING_DAYS_SO_FAR = 13;
+
+	/**
+	 * "조회한 날"·"구매한 날" 표(TC-DASH-008)는 날짜만 있어 KST 시각을 정한다. 조회는 10:00, 구매는 15:00이다.
+	 * <ul>
+	 * <li>같은 날 조회하고 산 행(C4·C6)은 구매가 첫 조회 이후여야 전환이라 구매를 조회 뒤에 둔다.</li>
+	 * <li>두 시각 모두 KST 자정에서 멀어 날짜·주 칸이 바뀌지 않는다(UTC로도 같은 날 01:00·06:00).</li>
+	 * <li>표에서 첫 조회부터 구매까지 가장 긴 간격은 5일 5시간(C6, 10-30 조회 → 11-04 구매)이라 전환 기간 7일(168시간) 경계와도 멀다.</li>
+	 * </ul>
+	 */
+	private static final LocalTime TABLE_VIEW_TIME = LocalTime.of(10, 0);
+
+	private static final LocalTime TABLE_PURCHASE_TIME = LocalTime.of(15, 0);
+
+	/** "다음 이벤트가 저장돼 있고" 표 머리글: 소비자별 이벤트 종류와 횟수(TC-DASH-003). */
+	private static final List<String> EVENT_COUNT_COLUMNS = List.of("소비자", "이벤트 종류", "횟수");
+
+	/** "다음 이벤트가 저장돼 있고" 표 머리글: 소비자별 조회한 날과 구매한 날(TC-DASH-008). */
+	private static final List<String> VIEW_PURCHASE_DAY_COLUMNS = List.of("소비자", "조회한 날", "구매한 날");
+
+	/** "주별 추이는 다음과 같다" 표 머리글. 응답 칸의 period·uniqueViewers·uniqueBuyers·conversionRate·purchases와 짝이다. */
+	private static final List<String> WEEKLY_TREND_COLUMNS = List.of("주 시작일", "고유 조회자", "전환한 조회자", "전환율",
+			"가상 구매 수");
 
 	/**
 	 * 소수를 {@link BigDecimal}로 읽어 응답 원문의 자릿수(끝의 0까지)를 남긴다. JsonPath 기본 파서는 double로 읽어 0.750과 0.75를 구분하지
@@ -89,7 +114,7 @@ public class DashboardSteps {
 
 	private final Map<String, TestProduct> products = new HashMap<>();
 
-	/** 상품 별칭별 진열일(KST). 운영 기간 문장이 배경과 맞는지 볼 때 쓴다. */
+	/** 상품 별칭별 진열일(KST). "오늘이 ~이고"가 진열일보다 앞이 아닌지 볼 때 쓴다. */
 	private final Map<String, LocalDate> listedDates = new HashMap<>();
 
 	private final Map<String, UUID> consumers = new HashMap<>();
@@ -136,17 +161,51 @@ public class DashboardSteps {
 		this.clock.fixAt(MetricsTestData.kst(listedDate.plusDays(OPERATING_DAYS_SO_FAR), NOON));
 	}
 
+	/** 운영 기간 끝(진열 중이면 오늘)을 정하려고 그 날 정오(KST)로 시계를 멈춘다. 배경의 진열일보다 앞이면 문장끼리 맞지 않아 실패한다. */
+	@Given("오늘이 {date}이고")
+	public void today(LocalDate today) {
+		assertThat(this.listedDates).as("배경이 진열한 상품").isNotEmpty();
+		this.listedDates
+			.forEach((product, listed) -> assertThat(today).as("상품 " + product + "의 진열일 이후").isAfterOrEqualTo(listed));
+		this.clock.fixAt(MetricsTestData.kst(today, NOON));
+	}
+
+	/**
+	 * 같은 문장에 표가 두 모양이라 머리글로 고른다. 소비자·이벤트 종류·횟수(TC-DASH-003)는 배경의 발생 시각에 그 횟수만큼 넣고, 소비자·조회한 날·구매한
+	 * 날(TC-DASH-008)은 그 날짜에 넣는다. 다른 머리글이면 실패한다.
+	 */
 	@Given("상품 {word}에 다음 이벤트가 저장돼 있고")
 	public void eventsStored(String product, DataTable table) {
 		TestProduct target = product(product);
-		for (Map<String, String> row : table.asMaps()) {
-			UUID consumerId = this.consumers.computeIfAbsent(row.get("소비자"), (alias) -> data().insertConsumer());
-			String eventType = row.get("이벤트 종류");
-			int count = Integer.parseInt(row.get("횟수"));
-			for (int i = 0; i < count; i++) {
-				insertEvent(target, consumerId, eventType);
-			}
+		List<String> header = table.row(0);
+		if (EVENT_COUNT_COLUMNS.equals(header)) {
+			storeEventCounts(target, table);
+			return;
 		}
+		if (VIEW_PURCHASE_DAY_COLUMNS.equals(header)) {
+			storeViewAndPurchaseDays(target, table);
+			return;
+		}
+		throw new AssertionError("모르는 이벤트 표 머리글: " + header);
+	}
+
+	/** 소비자가 처음 나온 별칭이어야 "처음" 조회다. 새 소비자를 만들고 그 시각에 조회 1건을 넣는다. */
+	@Given("소비자 {word}이 {instant}에 상품 {word}를 처음 조회했고")
+	public void firstViewedAt(String consumer, Instant viewedAt, String product) {
+		assertThat(this.consumers).as("앞 문장에 나온 소비자").doesNotContainKey(consumer);
+		TestProduct target = product(product);
+		UUID consumerId = data().insertConsumer();
+		this.consumers.put(consumer, consumerId);
+		data().view(target, consumerId, viewedAt);
+		this.currentProduct = target;
+	}
+
+	@Given("{word}이 {instant}에 상품 {word}를 가상 구매했고")
+	public void purchasedAt(String consumer, Instant purchasedAt, String product) {
+		TestProduct target = product(product);
+		data().purchase(target, consumer(consumer), purchasedAt);
+		this.purchaseEvents++;
+		this.currentProduct = target;
 	}
 
 	/** 소비자와 조회 이벤트는 배치로 넣는다(TC-DASH-004 사사오입 표본이 2000명이다). */
@@ -211,7 +270,7 @@ public class DashboardSteps {
 		this.currentProduct = target;
 	}
 
-	/** 소비자는 조회마다 새로 만든다. 발생 시각은 문장의 UTC 시각 그대로다. */
+	/** 소비자는 조회마다 새로 만든다. 발생 시각은 문장의 시각(오프셋 포함) 그대로다. */
 	@Given("상품 {word}의 조회 이벤트 {int}건이 {instant}에 발생했고")
 	public void viewsOccurredAt(String product, int count, Instant occurredAt) {
 		TestProduct target = product(product);
@@ -220,18 +279,6 @@ public class DashboardSteps {
 		}
 		this.currentProduct = target;
 		this.timedViews += count;
-	}
-
-	/**
-	 * 운영 기간 = 진열일 ~ 오늘(KST)이라 끝 날짜 정오(KST)로 시계를 멈춘다. 시작은 배경의 진열일과 같아야 한다(다르면 문장끼리 맞지 않아
-	 * 실패한다).
-	 */
-	@Given("상품 {word}의 운영 기간이 {date}부터 {date}까지이고")
-	public void operatingPeriod(String product, LocalDate from, LocalDate to) {
-		this.currentProduct = product(product);
-		assertThat(from).as("배경의 진열일").isEqualTo(this.listedDates.get(product));
-		assertThat(to).as("운영 기간 끝").isAfterOrEqualTo(from);
-		this.clock.fixAt(MetricsTestData.kst(to, NOON));
 	}
 
 	@When("기업 {word}가 상품 {word}의 대시보드를 조회하면")
@@ -249,12 +296,25 @@ public class DashboardSteps {
 		}
 	}
 
-	/** 문장에 상품이 없어 앞 문장(운영 기간)이 가리킨 상품을 조회한다. */
-	@When("기업 {word}가 {date}부터 {date}까지의 일별 추이를 조회하면")
-	public void companyReadsDailyTrendBetween(String company, LocalDate from, LocalDate to) throws Exception {
+	/** 문장에 상품이 없어 앞 문장(이벤트·운영 기간)이 가리킨 상품을 조회한다. */
+	@When("기업 {word}가 {date}부터 {date}까지의 {trendUnit} 추이를 조회하면")
+	public void companyReadsTrendBetween(String company, LocalDate from, LocalDate to, MetricsUnit unit)
+			throws Exception {
 		assertThat(this.currentProduct).as("앞 문장이 가리킨 상품").isNotNull();
 		this.result = requestMetrics(company, this.currentProduct, "from", from.toString(), "to", to.toString(), "unit",
-				MetricsUnit.DAY.value());
+				unit.value());
+	}
+
+	/** 기간을 보내지 않아 운영 기간(진열일 ~ 오늘) 전체를 그 단위로 나눈 추이다. */
+	@When("기업 {word}가 상품 {word}의 {trendUnit} 추이를 조회하면")
+	public void companyReadsTrend(String company, String product, MetricsUnit unit) throws Exception {
+		this.result = requestMetrics(company, product(product), "unit", unit.value());
+	}
+
+	/** 추이 단위 낱말. 일별은 {@code day}, 주별은 {@code week}. 다른 낱말은 문장에 맞지 않는다. */
+	@ParameterType("일별|주별")
+	public MetricsUnit trendUnit(String word) {
+		return "주별".equals(word) ? MetricsUnit.WEEK : MetricsUnit.DAY;
 	}
 
 	@Then("조회 수는 {int}이고 고유 조회자 수는 {int}이다")
@@ -285,9 +345,40 @@ public class DashboardSteps {
 	/** 응답 원문 숫자와 글자 그대로 비교한다. 끝의 0은 지우므로(ROC-134) 0.15를 기대할 때 0.150은 실패한다. */
 	@Then("가상 구매 전환율은 {rate}이다")
 	public void conversionRate(String expected) throws Exception {
-		Map<String, Object> body = decimalJson(okBody());
-		assertThat(body).as("응답 키").containsKey("conversionRate");
-		assertThat(rawRate(body.get("conversionRate"))).as("conversionRate").isEqualTo(expected);
+		assertConversionRate(expected);
+	}
+
+	/** 기간 전체 값은 {@code core}와 최상위 {@code conversionRate}다(추이 칸의 "전환한 조회자"와 뜻이 다르다). */
+	@Then("기간 전체의 고유 조회자는 {int}명, 고유 가상 구매자는 {int}명, 전환율은 {rate}이다")
+	public void periodTotals(int uniqueViewers, int uniqueBuyers, String rate) throws Exception {
+		assertThat(core("uniqueViewers")).as("core.uniqueViewers").isEqualTo(uniqueViewers);
+		assertThat(core("uniqueBuyers")).as("core.uniqueBuyers").isEqualTo(uniqueBuyers);
+		assertConversionRate(rate);
+	}
+
+	/**
+	 * 앞 문장의 주별 응답 {@code trend} 칸을 표와 순서·개수까지 같게 비교한다. 열은 주 시작일 = {@code period}, 고유 조회자 =
+	 * {@code uniqueViewers}, 전환한 조회자 = {@code uniqueBuyers}, 전환율 = {@code conversionRate}(원문), 가상 구매 수 =
+	 * {@code purchases}다. 머리글이 다르거나 값이 형식에 맞지 않으면 실패한다.
+	 */
+	@Then("주별 추이는 다음과 같다")
+	public void weeklyTrendIs(DataTable table) throws Exception {
+		assertThat(table.row(0)).as("표 머리글").isEqualTo(WEEKLY_TREND_COLUMNS);
+		List<TrendRow> expected = new ArrayList<>();
+		for (Map<String, String> row : table.asMaps()) {
+			expected.add(new TrendRow(LocalDate.parse(row.get("주 시작일")).toString(),
+					Long.parseLong(row.get("고유 조회자")), Long.parseLong(row.get("전환한 조회자")),
+					expectedRate(row.get("전환율")), Long.parseLong(row.get("가상 구매 수"))));
+		}
+		assertThat(trendRows(weeklyBody())).isEqualTo(expected);
+	}
+
+	@Then("{date} 주의 전환한 조회자는 {int}명이다")
+	public void weeklyConvertedViewers(LocalDate weekStart, int expected) throws Exception {
+		List<Integer> values = JsonPath.read(weeklyBody(),
+				"$.trend[?(@.period == '" + weekStart + "')].uniqueBuyers");
+		assertThat(values).as("주별 추이의 " + weekStart + " 칸").hasSize(1);
+		assertThat(values.get(0)).as(weekStart + " 주의 uniqueBuyers(전환한 조회자)").isEqualTo(expected);
 	}
 
 	/** 키가 있고 값이 null이어야 한다. 0으로 채우거나 키를 빼면 실패한다. */
@@ -317,6 +408,8 @@ public class DashboardSteps {
 			List<Object> trend = JsonPath.read(body, "$.trend");
 			assertThat(trend).as(unit.value() + " trend: " + body).isEmpty();
 		}
+		// 지금은 segments를 평평한 목록으로 가정한다. 지표 정의 초안(ROC-157) 7절은
+		// segments: {ageGroup: [...], gender: [...], ageGroupGender: [...]} 객체 모양이다. ROC-136에서 응답 모양을 정할 때 이 단언을 맞춘다.
 		Map<String, Object> body = JsonPath.read(okBody(), "$");
 		assertThat(body).as("고객군 목록 segments(ROC-136)").containsKey("segments");
 		assertThat(body.get("segments")).as("segments").asInstanceOf(InstanceOfAssertFactories.LIST).isEmpty();
@@ -330,14 +423,6 @@ public class DashboardSteps {
 			.isEqualTo(this.timedViews);
 	}
 
-	@Then("추이의 첫 날짜는 {date}이고 마지막 날짜는 {date}이다")
-	public void trendFirstAndLastPeriod(LocalDate first, LocalDate last) throws Exception {
-		List<String> periods = JsonPath.read(okBody(), "$.trend[*].period");
-		assertThat(periods).as("trend 칸").isNotEmpty();
-		assertThat(periods.get(0)).isEqualTo(first.toString());
-		assertThat(periods.get(periods.size() - 1)).isEqualTo(last.toString());
-	}
-
 	/** 응답 JSON의 모든 키를 훑어 이름에 cart가 들어간 키(cartAdds·cartAddRate 등)가 없는지 본다. */
 	@Then("응답에 장바구니 관련 지표가 없다")
 	public void noCartMetrics() throws Exception {
@@ -345,6 +430,49 @@ public class DashboardSteps {
 		collectKeys(JsonPath.parse(okBody()).json(), keys);
 		assertThat(keys).as("응답 키").isNotEmpty();
 		assertThat(keys).noneMatch((key) -> key.toLowerCase(Locale.ROOT).contains("cart"));
+	}
+
+	private void storeEventCounts(TestProduct product, DataTable table) {
+		for (Map<String, String> row : table.asMaps()) {
+			UUID consumerId = this.consumers.computeIfAbsent(row.get("소비자"), (alias) -> data().insertConsumer());
+			String eventType = row.get("이벤트 종류");
+			int count = Integer.parseInt(row.get("횟수"));
+			for (int i = 0; i < count; i++) {
+				insertEvent(product, consumerId, eventType);
+			}
+		}
+	}
+
+	/** 소비자 별칭마다 새 소비자를 만든다. 같은 별칭이 두 번 나오면 실패한다. 시각은 {@link #TABLE_VIEW_TIME}·{@link #TABLE_PURCHASE_TIME}. */
+	private void storeViewAndPurchaseDays(TestProduct product, DataTable table) {
+		for (Map<String, String> row : table.asMaps()) {
+			String alias = row.get("소비자");
+			assertThat(this.consumers).as("앞 행에 나온 소비자").doesNotContainKey(alias);
+			UUID consumerId = data().insertConsumer();
+			this.consumers.put(alias, consumerId);
+			List<LocalDate> viewDays = days(row.get("조회한 날"));
+			assertThat(viewDays).as(alias + "의 조회한 날").isNotEmpty();
+			for (LocalDate day : viewDays) {
+				data().view(product, consumerId, MetricsTestData.kst(day, TABLE_VIEW_TIME));
+			}
+			for (LocalDate day : days(row.get("구매한 날"))) {
+				data().purchase(product, consumerId, MetricsTestData.kst(day, TABLE_PURCHASE_TIME));
+				this.purchaseEvents++;
+			}
+		}
+		this.currentProduct = product;
+	}
+
+	/** "2026-10-30, 2026-11-04"처럼 쉼표로 나눈 날짜. 빈 칸이면 빈 목록이다. {@code YYYY-MM-DD}가 아니면 실패한다. */
+	private static List<LocalDate> days(String cell) {
+		if (cell == null || cell.isBlank()) {
+			return List.of();
+		}
+		List<LocalDate> days = new ArrayList<>();
+		for (String day : cell.split(",")) {
+			days.add(LocalDate.parse(day.strip()));
+		}
+		return days;
 	}
 
 	private void insertEvent(TestProduct product, UUID consumerId, String eventType) {
@@ -375,6 +503,46 @@ public class DashboardSteps {
 		List<Integer> views = JsonPath.read(body, "$.trend[?(@.period == '" + period + "')].views");
 		assertThat(views).as(unit.value() + " 추이의 " + period + " 칸: " + body).hasSize(1);
 		return views.get(0);
+	}
+
+	/** 앞 문장의 응답 본문. 주별로 조회한 응답({@code range.unit = week})이 아니면 실패한다. */
+	private String weeklyBody() throws Exception {
+		String body = okBody();
+		assertThat((String) JsonPath.read(body, "$.range.unit")).as("range.unit").isEqualTo(MetricsUnit.WEEK.value());
+		return body;
+	}
+
+	private void assertConversionRate(String expected) throws Exception {
+		Map<String, Object> body = decimalJson(okBody());
+		assertThat(body).as("응답 키").containsKey("conversionRate");
+		assertThat(rawRate(body.get("conversionRate"))).as("conversionRate").isEqualTo(expected);
+	}
+
+	/** 응답 {@code trend} 칸을 표와 비교할 모양으로 바꾼다. 전환율은 원문 그대로다. */
+	@SuppressWarnings("unchecked")
+	private static List<TrendRow> trendRows(String body) {
+		Object trend = decimalJson(body).get("trend");
+		assertThat(trend).as("trend: " + body).isInstanceOf(List.class);
+		List<TrendRow> rows = new ArrayList<>();
+		for (Map<String, Object> cell : (List<Map<String, Object>>) trend) {
+			rows.add(new TrendRow((String) cell.get("period"), count(cell, "uniqueViewers"), count(cell, "uniqueBuyers"),
+					rawRate(cell.get("conversionRate")), count(cell, "purchases")));
+		}
+		return rows;
+	}
+
+	private static long count(Map<String, Object> cell, String key) {
+		assertThat(cell.get(key)).as(key + ": " + cell).isInstanceOf(Number.class);
+		return ((Number) cell.get(key)).longValue();
+	}
+
+	/** 표에 쓴 전환율. "null"이면 빈 값, 아니면 비율 숫자여야 한다. */
+	private static String expectedRate(String cell) {
+		if ("null".equals(cell)) {
+			return null;
+		}
+		assertThat(cell).as("전환율 칸").matches("\\d+(?:\\.\\d+)?");
+		return cell;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -422,6 +590,11 @@ public class DashboardSteps {
 		return this.products.get(alias);
 	}
 
+	private UUID consumer(String alias) {
+		assertThat(this.consumers).as("앞 문장이 만든 소비자 " + alias).containsKey(alias);
+		return this.consumers.get(alias);
+	}
+
 	private MetricsTestData data() {
 		return new MetricsTestData(this.jdbc);
 	}
@@ -436,6 +609,11 @@ public class DashboardSteps {
 		else if (node instanceof List<?> list) {
 			list.forEach((value) -> collectKeys(value, keys));
 		}
+	}
+
+	/** 추이 표 한 줄. 전환율은 원문 문자열이고 빈 값이면 {@code null}이다. */
+	private record TrendRow(String period, long uniqueViewers, long convertedViewers, String conversionRate,
+			long purchases) {
 	}
 
 }
