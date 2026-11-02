@@ -35,4 +35,12 @@ public class ParameterTypes {
 		return Instant.parse(value);
 	}
 
+	/**
+	 * "0.123"·"0.75"·"1"처럼 쓴 0~1 비율(전환율). 응답 숫자의 원문(끝의 0까지)과 비교하려고 숫자로 바꾸지 않고 문자열 그대로 받는다.
+	 */
+	@ParameterType("\\d+(?:\\.\\d+)?")
+	public String rate(String value) {
+		return value;
+	}
+
 }

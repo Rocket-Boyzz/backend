@@ -6,6 +6,8 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -111,12 +113,21 @@ public class MetricsTestData {
 
 	/** {@code virtual_purchase}가 아닌 이벤트(impression·product_view·cart_add) 1건. */
 	public void event(TestProduct product, UUID consumerId, String eventType, Instant occurredAt) {
-		this.jdbc.update("""
+		events(product, List.of(consumerId), eventType, occurredAt);
+	}
+
+	/** 소비자마다 {@code virtual_purchase}가 아닌 이벤트 1건씩, 모두 같은 시각. JDBC 배치 한 번으로 넣는다. */
+	public void events(TestProduct product, List<UUID> consumerIds, String eventType, Instant occurredAt) {
+		List<Object[]> rows = new ArrayList<>();
+		for (UUID consumerId : consumerIds) {
+			rows.add(new Object[] { UUID.randomUUID(), eventType, consumerId, product.id(), product.categoryId(), PRICE,
+					utc(occurredAt) });
+		}
+		this.jdbc.batchUpdate("""
 				insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
 				  "presentedPrice", "occurredAt")
 				values (?, ?, ?, ?, ?, '20대', '여', ?, ?)
-				""", UUID.randomUUID(), eventType, consumerId, product.id(), product.categoryId(), PRICE,
-				utc(occurredAt));
+				""", rows);
 	}
 
 	/** 가상 주문 1건(항목 1개, 수량 1)과 그 구매 이벤트 1건. 구매 이벤트 시각은 주문 시각과 같다(ADR-028). */
@@ -129,21 +140,65 @@ public class MetricsTestData {
 	 * @param quantity 1~99(주문 항목·이벤트의 제약)
 	 */
 	public void purchase(TestProduct product, UUID consumerId, Instant occurredAt, int quantity) {
-		UUID orderId = this.jdbc.queryForObject("""
-				insert into "virtualOrder" ("orderNo", "consumerId", "purchasePath", "totalAmount", "createdAt")
-				values (?, ?, 'direct', ?, ?) returning id
-				""", UUID.class, "T-" + UUID.randomUUID(), consumerId, (long) PRICE * quantity, utc(occurredAt));
-		this.jdbc.update("""
+		purchases(product, List.of(consumerId), occurredAt, quantity);
+	}
+
+	/** 소비자마다 {@link #purchase(TestProduct, UUID, Instant)} 한 번씩(수량 1), 모두 같은 시각. */
+	public void purchases(TestProduct product, List<UUID> consumerIds, Instant occurredAt) {
+		purchases(product, consumerIds, occurredAt, 1);
+	}
+
+	/** 그 상품의 {@code product_view}·{@code virtual_purchase} 행 수. 지표가 세는 이벤트가 없다는 전제를 확인할 때 쓴다. */
+	public long countViewsAndPurchases(TestProduct product) {
+		Long count = this.jdbc.queryForObject("""
+				select count(*) from "behaviorEvent"
+				where "productId" = ? and "eventType" in ('product_view', 'virtual_purchase')
+				""", Long.class, product.id());
+		return (count != null) ? count : 0;
+	}
+
+	/**
+	 * 활동 중인 소비자 {@code count}명을 SQL 한 문장으로 넣는다. 수천 명 표본(TC-DASH-004 사사오입)을 한 명씩 넣으면 테스트가 느려서다. 돌려주는
+	 * ID의 순서는 정하지 않는다.
+	 */
+	public List<UUID> insertConsumers(int count) {
+		return this.jdbc.queryForList("""
+				insert into consumer (nickname, "ageGroup", gender, status)
+				select '지표소비자-' || gen_random_uuid(), '20대', '여', 'active' from generate_series(1, ?)
+				returning id
+				""", UUID.class, count);
+	}
+
+	/**
+	 * 소비자마다 가상 주문 1건(항목 1개, 그 수량)과 그 구매 이벤트 1건. 표마다 JDBC 배치 한 번으로 넣으려고 주문 ID를 여기서 정한다(행마다
+	 * {@code returning id}를 받지 않는다).
+	 */
+	private void purchases(TestProduct product, List<UUID> consumerIds, Instant occurredAt, int quantity) {
+		List<Object[]> orders = new ArrayList<>();
+		List<Object[]> items = new ArrayList<>();
+		List<Object[]> events = new ArrayList<>();
+		for (UUID consumerId : consumerIds) {
+			UUID orderId = UUID.randomUUID();
+			orders.add(new Object[] { orderId, "T-" + UUID.randomUUID(), consumerId, (long) PRICE * quantity,
+					utc(occurredAt) });
+			items.add(new Object[] { orderId, product.id(), quantity, PRICE, product.name() });
+			events.add(new Object[] { UUID.randomUUID(), consumerId, product.id(), product.categoryId(), PRICE, quantity,
+					orderId, utc(occurredAt) });
+		}
+		this.jdbc.batchUpdate("""
+				insert into "virtualOrder" (id, "orderNo", "consumerId", "purchasePath", "totalAmount", "createdAt")
+				values (?, ?, ?, 'direct', ?, ?)
+				""", orders);
+		this.jdbc.batchUpdate("""
 				insert into "virtualOrderItem" ("virtualOrderId", "productId", quantity, "presentedPrice", "productName",
 				  "position")
 				values (?, ?, ?, ?, ?, 0)
-				""", orderId, product.id(), quantity, PRICE, product.name());
-		this.jdbc.update("""
+				""", items);
+		this.jdbc.batchUpdate("""
 				insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
 				  "presentedPrice", quantity, "virtualOrderId", "occurredAt")
 				values (?, 'virtual_purchase', ?, ?, ?, '20대', '여', ?, ?, ?, ?)
-				""", UUID.randomUUID(), consumerId, product.id(), product.categoryId(), PRICE, quantity, orderId,
-				utc(occurredAt));
+				""", events);
 	}
 
 	private UUID insertConsumer(String status) {
