@@ -13,6 +13,9 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import com.naeilmarket.rocket.consumer.entity.AgeGroup;
+import com.naeilmarket.rocket.consumer.entity.Gender;
+
 /**
  * 대시보드 지표 테스트(API 테스트·TC-DASH 연결 코드)가 함께 쓰는 데이터 준비 도우미.
  *
@@ -21,12 +24,22 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * 기간을 확인할 수 있는데, 행동 이벤트 API는 브라우저가 보낸 시각을, 가상 주문 API는 서버 시각을 쓰기 때문이다. 구매 이벤트는 가상 주문
  * API가 남기는 것과 같은 모양(주문·주문 항목 1개·{@code virtual_purchase} 1건, 수량 1)으로 넣어 {@code virtualOrderId} 제약을 지킨다.
  * 테스트끼리 같은 DB를 쓰므로 기업·상품·소비자는 매번 새로 만들고, 확인은 그 상품 ID로 좁힌다.
+ *
+ * <p>
+ * 이벤트 행의 {@code ageGroup}·{@code gender}는 서버가 기록할 때처럼 넣는 순간의 소비자 프로필({@code consumer} 행)에서 채운다. 소비자를
+ * 프로필 없이 만들면 {@link #DEFAULT_AGE_GROUP}·{@link #DEFAULT_GENDER}(20대·여)다. 프로필이 바뀐 소비자는
+ * {@link #changeProfile}로 바꾼 뒤 이벤트를 넣는다(이미 넣은 행은 그대로라 기록 시점 값이 남는다).
  */
 public class MetricsTestData {
 
 	public static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
 	private static final int PRICE = 3000;
+
+	/** 프로필을 정하지 않은 소비자의 연령대·성별. */
+	public static final AgeGroup DEFAULT_AGE_GROUP = AgeGroup.TWENTIES;
+
+	public static final Gender DEFAULT_GENDER = Gender.FEMALE;
 
 	private final JdbcTemplate jdbc;
 
@@ -99,11 +112,25 @@ public class MetricsTestData {
 	}
 
 	public UUID insertConsumer() {
-		return insertConsumer("active");
+		return insertConsumer("active", DEFAULT_AGE_GROUP, DEFAULT_GENDER);
+	}
+
+	/** 그 연령대·성별인 활동 중 소비자. */
+	public UUID insertConsumer(AgeGroup ageGroup, Gender gender) {
+		return insertConsumer("active", ageGroup, gender);
 	}
 
 	public UUID insertWithdrawnConsumer() {
-		return insertConsumer("withdrawn");
+		return insertConsumer("withdrawn", DEFAULT_AGE_GROUP, DEFAULT_GENDER);
+	}
+
+	/** 소비자 프로필을 바꾼다. 이후에 넣는 이벤트 행부터 새 값이다. */
+	public void changeProfile(UUID consumerId, AgeGroup ageGroup, Gender gender) {
+		int updated = this.jdbc.update("update consumer set \"ageGroup\" = ?, gender = ? where id = ?", ageGroup.label(),
+				gender.label(), consumerId);
+		if (updated != 1) {
+			throw new IllegalStateException("없는 소비자: " + consumerId);
+		}
 	}
 
 	/** 상품 상세 조회(product_view) 1건. */
@@ -116,18 +143,21 @@ public class MetricsTestData {
 		events(product, List.of(consumerId), eventType, occurredAt);
 	}
 
-	/** 소비자마다 {@code virtual_purchase}가 아닌 이벤트 1건씩, 모두 같은 시각. JDBC 배치 한 번으로 넣는다. */
+	/**
+	 * 소비자마다 {@code virtual_purchase}가 아닌 이벤트 1건씩, 모두 같은 시각. JDBC 배치 한 번으로 넣는다. 연령대·성별은 그 소비자의 지금
+	 * 프로필이다.
+	 */
 	public void events(TestProduct product, List<UUID> consumerIds, String eventType, Instant occurredAt) {
 		List<Object[]> rows = new ArrayList<>();
 		for (UUID consumerId : consumerIds) {
-			rows.add(new Object[] { UUID.randomUUID(), eventType, consumerId, product.id(), product.categoryId(), PRICE,
-					utc(occurredAt) });
+			rows.add(new Object[] { UUID.randomUUID(), eventType, product.id(), product.categoryId(), PRICE,
+					utc(occurredAt), consumerId });
 		}
-		this.jdbc.batchUpdate("""
+		requireOneRowEach(this.jdbc.batchUpdate("""
 				insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
 				  "presentedPrice", "occurredAt")
-				values (?, ?, ?, ?, ?, '20대', '여', ?, ?)
-				""", rows);
+				select ?, ?, c.id, ?, ?, c."ageGroup", c.gender, ?, ? from consumer c where c.id = ?
+				""", rows), consumerIds);
 	}
 
 	/** 가상 주문 1건(항목 1개, 수량 1)과 그 구매 이벤트 1건. 구매 이벤트 시각은 주문 시각과 같다(ADR-028). */
@@ -162,11 +192,16 @@ public class MetricsTestData {
 	 * ID의 순서는 정하지 않는다.
 	 */
 	public List<UUID> insertConsumers(int count) {
+		return insertConsumers(count, DEFAULT_AGE_GROUP, DEFAULT_GENDER);
+	}
+
+	/** 그 연령대·성별인 활동 중 소비자 {@code count}명. {@link #insertConsumers(int)}와 같이 SQL 한 문장으로 넣는다. */
+	public List<UUID> insertConsumers(int count, AgeGroup ageGroup, Gender gender) {
 		return this.jdbc.queryForList("""
 				insert into consumer (nickname, "ageGroup", gender, status)
-				select '지표소비자-' || gen_random_uuid(), '20대', '여', 'active' from generate_series(1, ?)
+				select '지표소비자-' || gen_random_uuid(), ?, ?, 'active' from generate_series(1, ?)
 				returning id
-				""", UUID.class, count);
+				""", UUID.class, ageGroup.label(), gender.label(), count);
 	}
 
 	/**
@@ -182,8 +217,8 @@ public class MetricsTestData {
 			orders.add(new Object[] { orderId, "T-" + UUID.randomUUID(), consumerId, (long) PRICE * quantity,
 					utc(occurredAt) });
 			items.add(new Object[] { orderId, product.id(), quantity, PRICE, product.name() });
-			events.add(new Object[] { UUID.randomUUID(), consumerId, product.id(), product.categoryId(), PRICE, quantity,
-					orderId, utc(occurredAt) });
+			events.add(new Object[] { UUID.randomUUID(), product.id(), product.categoryId(), PRICE, quantity, orderId,
+					utc(occurredAt), consumerId });
 		}
 		this.jdbc.batchUpdate("""
 				insert into "virtualOrder" (id, "orderNo", "consumerId", "purchasePath", "totalAmount", "createdAt")
@@ -194,17 +229,26 @@ public class MetricsTestData {
 				  "position")
 				values (?, ?, ?, ?, ?, 0)
 				""", items);
-		this.jdbc.batchUpdate("""
+		requireOneRowEach(this.jdbc.batchUpdate("""
 				insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
 				  "presentedPrice", quantity, "virtualOrderId", "occurredAt")
-				values (?, 'virtual_purchase', ?, ?, ?, '20대', '여', ?, ?, ?, ?)
-				""", events);
+				select ?, 'virtual_purchase', c.id, ?, ?, c."ageGroup", c.gender, ?, ?, ?, ? from consumer c where c.id = ?
+				""", events), consumerIds);
 	}
 
-	private UUID insertConsumer(String status) {
+	private UUID insertConsumer(String status, AgeGroup ageGroup, Gender gender) {
 		return this.jdbc.queryForObject("""
-				insert into consumer (nickname, "ageGroup", gender, status) values (?, '20대', '여', ?) returning id
-				""", UUID.class, "지표소비자-" + UUID.randomUUID(), status);
+				insert into consumer (nickname, "ageGroup", gender, status) values (?, ?, ?, ?) returning id
+				""", UUID.class, "지표소비자-" + UUID.randomUUID(), ageGroup.label(), gender.label(), status);
+	}
+
+	/** 이벤트 행은 소비자 행에서 프로필을 읽어 넣으므로, 없는 소비자면 0행이 된다. 조용히 넘어가지 않고 실패한다. */
+	private static void requireOneRowEach(int[] counts, List<UUID> consumerIds) {
+		for (int i = 0; i < counts.length; i++) {
+			if (counts[i] != 1) {
+				throw new IllegalStateException("없는 소비자라 이벤트를 넣지 못했다: " + consumerIds.get(i));
+			}
+		}
 	}
 
 	private int insertCategory() {
