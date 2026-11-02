@@ -528,7 +528,7 @@ class CompanyProductHideApiTests {
 			.content(JSON.writeValueAsString(Map.of("events", List.of(events)))));
 	}
 
-	// Idempotency-Key는 지금 가상 주문이 읽지 않지만(ROC-126에서 붙임) 붙여 두어도 같은 결과다.
+	// 가상 주문은 Idempotency-Key가 필수다(ROC-126). 요청마다 새 키를 붙인다.
 	private ResultActions order(UUID consumerId, UUID productId) throws Exception {
 		return this.mvc.perform(as(post(VIRTUAL_ORDERS), consumerId, AccountRole.CONSUMER)
 			.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())

@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -83,6 +84,29 @@ public class VirtualOrderStore {
 				.addValue("productName", item.productName()))
 			.toArray(SqlParameterSource[]::new);
 		this.jdbc.batchUpdate(sql, batch);
+	}
+
+	/**
+	 * 저장한 주문과 항목 스냅샷을 읽는다. 같은 Idempotency-Key 재요청의 응답(처음 201 본문)을 만들 때 쓴다(ROC-126). 상품을
+	 * 내리거나 이름·가격을 바꿔도 주문 당시 값이 나온다. 항목 순서는 정하지 않는다({@code virtualOrderItem}에 순서 컬럼이 없다).
+	 * @param consumerId 주문자. 다른 소비자의 주문이면 빈 값이다
+	 */
+	public Optional<VirtualOrderResponse> findOrder(UUID orderId, UUID consumerId) {
+		List<VirtualOrderResponse.Item> items = this.jdbc.query("""
+				select "productId", "productName", "presentedPrice", quantity
+				from "virtualOrderItem" where "virtualOrderId" = :orderId""",
+				new MapSqlParameterSource("orderId", orderId),
+				(rs, rowNum) -> new VirtualOrderResponse.Item(rs.getObject("productId", UUID.class),
+						rs.getString("productName"), rs.getInt("presentedPrice"), rs.getInt("quantity")));
+		return this.jdbc.query("""
+				select id, "orderNo", "purchasePath", "totalAmount", "payLabel", "createdAt"
+				from "virtualOrder" where id = :orderId and "consumerId" = :consumerId""",
+				new MapSqlParameterSource().addValue("orderId", orderId).addValue("consumerId", consumerId),
+				(rs, rowNum) -> new VirtualOrderResponse(rs.getObject("id", UUID.class), rs.getString("orderNo"),
+						rs.getString("purchasePath"), rs.getLong("totalAmount"), rs.getString("payLabel"), items,
+						rs.getObject("createdAt", OffsetDateTime.class).toInstant()))
+			.stream()
+			.findFirst();
 	}
 
 	/**
