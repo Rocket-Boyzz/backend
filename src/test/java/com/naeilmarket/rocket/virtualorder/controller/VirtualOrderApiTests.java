@@ -46,6 +46,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.common.idempotency.IdempotencyService;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
@@ -410,7 +411,8 @@ class VirtualOrderApiTests {
 				List.of(new VirtualOrderRequest.Item(productId.toString(), IntNode.valueOf(1))), null);
 
 		assertThatExceptionOfType(BusinessException.class)
-			.isThrownBy(() -> this.service.place(new AuthenticatedAccount(accountId, role), request))
+			.isThrownBy(() -> this.service.place(new AuthenticatedAccount(accountId, role), request,
+					() -> "order-" + UUID.randomUUID()))
 			.satisfies((ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
 		assertThat(countOrders(accountId)).isZero();
 	}
@@ -723,8 +725,10 @@ class VirtualOrderApiTests {
 		return this.jdbc.queryForObject("select count(*) from \"virtualOrder\"", Integer.class);
 	}
 
+	/** Idempotency-Key는 필수다(ROC-126). 요청마다 새 키를 붙인다. */
 	private ResultActions order(UUID consumerId, String body) throws Exception {
 		return this.mvc.perform(as(post(VIRTUAL_ORDERS), consumerId, AccountRole.CONSUMER)
+			.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(body));
 	}

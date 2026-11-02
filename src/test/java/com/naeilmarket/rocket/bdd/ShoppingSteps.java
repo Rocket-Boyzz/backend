@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.jayway.jsonpath.JsonPath;
+import com.naeilmarket.rocket.common.idempotency.IdempotencyService;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.support.OutboundSocketWrites;
@@ -151,7 +152,9 @@ public class ShoppingSteps {
 		String body = """
 				{"purchasePath":"direct","items":[{"productId":"%s","quantity":%d}]}"""
 			.formatted(productId(product), quantity);
+		// 가상 주문은 Idempotency-Key가 필수다(ROC-126). 브라우저처럼 주문마다 새 키를 보낸다.
 		MockHttpServletRequestBuilder request = post(VIRTUAL_ORDERS).header(HttpHeaders.AUTHORIZATION, bearer(consumer))
+			.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(body);
 		this.orderingConsumer = consumer;

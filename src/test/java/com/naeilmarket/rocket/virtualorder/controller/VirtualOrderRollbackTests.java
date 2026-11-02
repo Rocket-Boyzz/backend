@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.idempotency.IdempotencyService;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.event.persistence.BehaviorEventRecordResult;
@@ -75,6 +76,7 @@ class VirtualOrderRollbackTests {
 			.perform(post("/api/v1/virtual-orders")
 				.header(HttpHeaders.AUTHORIZATION,
 						"Bearer " + this.tokens.issueAccessToken(consumerId, AccountRole.CONSUMER))
+				.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{"purchasePath":"direct","items":[{"productId":"%s","quantity":1}]}""".formatted(productId)))
@@ -89,6 +91,7 @@ class VirtualOrderRollbackTests {
 		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrderItem\" where \"productId\" = ?",
 				Integer.class, productId))
 			.isZero();
+		assertThat(countIdempotencyRecords(consumerId)).isZero();
 	}
 
 	@Test
@@ -129,6 +132,7 @@ class VirtualOrderRollbackTests {
 			throws Exception {
 		return this.mvc.perform(post("/api/v1/virtual-orders")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + this.tokens.issueAccessToken(consumerId, AccountRole.CONSUMER))
+			.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("""
 					{"purchasePath":"direct","items":[{"productId":"%s","quantity":1}]}""".formatted(productId)));
@@ -142,6 +146,13 @@ class VirtualOrderRollbackTests {
 				Integer.class, productId))
 			.isZero();
 		assertThat(countEvents(consumerId)).isZero();
+		// ROC-126: 주문이 롤백되면 같은 트랜잭션의 멱등 기록도 남지 않는다.
+		assertThat(countIdempotencyRecords(consumerId)).isZero();
+	}
+
+	private int countIdempotencyRecords(UUID consumerId) {
+		return this.jdbc.queryForObject("select count(*) from \"idempotencyRecord\" where \"accountId\" = ?",
+				Integer.class, consumerId);
 	}
 
 	private int countEvents(UUID consumerId) {
