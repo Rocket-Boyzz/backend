@@ -1,6 +1,7 @@
 package com.naeilmarket.rocket.dashboard.service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,13 +20,15 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
 import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
 
 /**
- * 상품·기간별 핵심 지표(API 명세서 §10, FR-032~034, BR-007·008, 지표 정의 초안 ROC-157, ADR 2026-11-02-dashboard-core-metrics).
+ * 상품·기간별 핵심 지표와 일·주 추이(API 명세서 §10, FR-032~035, BR-007·008·010, 지표 정의 초안 ROC-157, ADR
+ * 2026-11-02-dashboard-core-metrics·2026-11-02-dashboard-trend).
  *
  * <p>
  * 지킬 것:
@@ -36,6 +40,8 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * <li>기간은 Asia/Seoul 날짜로 양 끝을 포함한다. 생략한 쪽은 운영 기간(진열일 ~ 오늘)의 시작·끝으로 채우고, 운영 기간과 겹치는 부분만 센다.
  * 겹치는 날이 없으면 데이터 없음 모양(core 0, conversionRate null)이다.</li>
  * <li>전환율은 서버가 계산한다({@link ConversionRate}).</li>
+ * <li>추이({@code trend})는 계산한 기간을 {@code unit} 칸으로 나눈다({@link TrendCells}). 데이터 없음(기간 안 조회·구매 0건)이거나 운영 기간과
+ * 겹치지 않으면 빈 배열이다. 추이의 {@code uniqueBuyers}는 "전환한 조회자"라 {@code core.uniqueBuyers}(기간 안 구매자)와 뜻이 다르다.</li>
  * </ul>
  */
 @Service
@@ -52,17 +58,28 @@ public class ProductMetricsService {
 
 	private final Clock clock;
 
-	public ProductMetricsService(ProductRepository products, ProductMetricsQuery query, Clock clock) {
+	private final Duration trendConversionWindow;
+
+	/**
+	 * @param trendConversionWindow 추이의 전환 기간(초안 3.4절, 기본 7일). 칸 안 첫 조회 시각 이상, 첫 조회 + 이 기간 미만의 구매를 전환으로
+	 * 본다
+	 */
+	public ProductMetricsService(ProductRepository products, ProductMetricsQuery query, Clock clock,
+			@Value("${rocket.dashboard.trend-conversion-window}") Duration trendConversionWindow) {
+		if (trendConversionWindow == null || trendConversionWindow.isNegative() || trendConversionWindow.isZero()) {
+			throw new IllegalArgumentException("rocket.dashboard.trend-conversion-window must be a positive duration");
+		}
 		this.products = products;
 		this.query = query;
 		this.clock = clock;
+		this.trendConversionWindow = trendConversionWindow;
 	}
 
 	/**
-	 * 자사 상품의 핵심 지표.
+	 * 자사 상품의 핵심 지표와 추이.
 	 * @param from 시작일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 시작(진열일)
 	 * @param to 종료일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 끝(오늘)
-	 * @param unit {@code day}(비어 있으면)·{@code week}. 응답 {@code range.unit}에 돌려주기만 한다
+	 * @param unit {@code day}(비어 있으면)·{@code week}. 추이 칸의 단위이고 응답 {@code range.unit}에 돌려준다
 	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code PRODUCT_NOT_FOUND}, 403
 	 * {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_RANGE}, 400 {@code INVALID_INPUT}
 	 */
@@ -83,6 +100,9 @@ public class ProductMetricsService {
 		CoreCounts counts = counted
 			.map((range) -> this.query.countCore(product.getId(), range.startInclusive(), range.endExclusive()))
 			.orElse(CoreCounts.NONE);
+		List<TrendPoint> trend = counted.filter((range) -> counts.hasEvents())
+			.map((range) -> trend(product, range, metricsUnit))
+			.orElse(List.of());
 		KstDateRange shown = counted.orElse(requested);
 
 		return new ProductMetricsResponse(product.getId(),
@@ -91,7 +111,12 @@ public class ProductMetricsService {
 				new ProductMetricsResponse.CollectionInfo(product.getListedAt(), COLLECTION_BASIS),
 				new ProductMetricsResponse.Core(counts.views(), counts.purchases(), counts.uniqueViewers(),
 						counts.uniqueBuyers()),
-				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()));
+				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend);
+	}
+
+	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {
+		return TrendCells.fill(range, unit, this.query.countTrend(product.getId(), range.startInclusive(),
+				range.endExclusive(), unit.value(), this.trendConversionWindow));
 	}
 
 	/**
