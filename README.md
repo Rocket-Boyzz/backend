@@ -84,6 +84,8 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/products?categoryId=&keyword=&cursor=&size=` | 장보기 상품 목록(소비자·운영자). 200 `{ items: [{ id, productType, categoryId, name, price, unitLabel, imageUrl }], nextCursor }`. `status = listed`만, `listedAt`·`id` 내림차순, `size` 기본 20(1~100). `categoryId`는 하위 카테고리 상품 포함(없는 카테고리는 빈 목록), `keyword`는 상품명 또는 `keywords` 부분 일치(대소문자 무시, 앞뒤 공백 제거 뒤 50자 이하, 51자 이상 400 `INVALID_INPUT`(fields keyword), ROC-125). `imageUrl` = `rocket.storage.public-base-url` + "/" + 대표 이미지 storageKey. 기업 토큰은 403 `FORBIDDEN` |
 | `GET http://localhost:8080/api/v1/products/{productId}` | 장보기 상품 상세(소비자·운영자). 200 목록 항목 + `description`. 없거나 진열 중이 아니면 404 `PRODUCT_NOT_FOUND` |
 | `PATCH http://localhost:8080/api/v1/company/products/{productId}` | 자사 상품 내리기(기업, `{ "status": "hidden" }`, 승인 없음). 200 `{ id, name, price, status: "hidden", listedAt, productDraftId }`. 이미 내린 상품도 200(바꾸지 않음). 확인 순서 기업 아님 403 `FORBIDDEN` → 없는 상품 404 `PRODUCT_NOT_FOUND` → 다른 기업·기업과 연결되지 않은 기존 상품 403 `FORBIDDEN_COMPANY` → `status`가 `hidden`이 아니거나 없음·본문 없음 400 `INVALID_STATUS`(다시 진열 `listed`도 400). 본문이 JSON이 아니면 400 `INVALID_INPUT`. 본문이 있는데 `Content-Type`이 없거나 `text/plain` 등이면 컨트롤러 전에 415 `UNSUPPORTED_MEDIA_TYPE`(404·403보다 먼저) |
+| `GET http://localhost:8080/api/v1/virtual-orders?cursor=&size=` | 내 가상 주문 목록(소비자, ROC-128). 200 `{ items: [POST 주문 응답과 같은 모양 { id, orderNo, purchasePath, totalAmount, payLabel, items: [{ productId, productName, presentedPrice, quantity }], createdAt }], nextCursor }`. 본인 주문만, `createdAt`·`id` 내림차순, `size` 기본 20(1~100). 틀린 `cursor`·`size`는 400 `INVALID_INPUT`(`details.fields`에 모두). 항목은 주문 당시 스냅샷이고 요청 순서(`position`) |
+| `GET http://localhost:8080/api/v1/virtual-orders/{virtualOrderId}` | 내 가상 주문 상세(소비자, ROC-128). 200 POST 주문 응답과 같은 모양. 확인 순서 기업·운영자 403 `CONSUMER_ONLY` → 토큰의 소비자 없음 401·탈퇴 403 `ACCOUNT_WITHDRAWN` → 형식 틀린 ID 400 `INVALID_INPUT` → 없는 주문 404 `ORDER_NOT_FOUND` → 다른 소비자의 주문 403 `FORBIDDEN_ORDER`(주문 내용 없음). 상품을 내리거나 이름·가격이 바뀌어도 주문 당시 값 |
 | `POST http://localhost:8080/api/v1/events` | 행동 이벤트 묶음 수집(소비자, `{ events: [{ id, eventType, productId, presentedPrice, occurredAt }] }`). `eventType`은 impression·product_view·cart_add만 받음. virtual_purchase는 가상 주문 API가 주문 저장과 같은 트랜잭션에서 기록하므로 여기서는 거절하고, `quantity`·`virtualOrderId`도 받지 않음(ADR-028). 202 `{ saved, duplicates }`: 이미 저장된 id와 같은 묶음에서 두 번째 이후로 나온 id는 내용을 비교하지 않고 duplicates(ADR-026). consumerId·ageGroup·gender·categoryId·receivedAt은 서버가 채우고 보내도 무시. 필수값·형식이 틀리거나(occurredAt은 시간대가 있는 ISO 8601, UTC 연도 0001~9999) virtual_purchase·없거나 내린(hidden) 상품이 있으면 400 `INVALID_EVENT`(내리기 전에 저장된 id를 내린 뒤 다시 보내도 duplicates가 아니라 400, 저장된 행은 그대로)(`details.eventIds`, id를 읽을 수 없는 이벤트는 `details.eventIndexes`)로 묶음 전체를 저장하지 않음. UUID는 대문자도 받지만 응답의 `saved`·`duplicates`·`details.eventIds`에는 소문자 표준형으로 돌려줌. 탈퇴 소비자 403 `ACCOUNT_WITHDRAWN`, 토큰의 소비자 행이 없으면 401 `UNAUTHORIZED` |
 
 상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에, 진열 중 수정·재심사 차단(`PRODUCT_LISTED`)은 `docs/adr/2026-10-29-listed-product-edit-lock.md`에, 장보기 상품 목록·상세의 노출 범위·필터·페이지네이션은 `docs/adr/2026-10-29-shopping-product-api.md`에, 검색 조건(categoryId 하위 카테고리 포함, keyword 상품명·keywords 검색과 50자 상한)은 `docs/adr/2026-11-02-shopping-search.md`에, 상품 내리기와 내린 상품의 공개 조회·이벤트·주문 차단은 `docs/adr/2026-11-02-product-hide.md`에 있습니다.
@@ -135,7 +137,7 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 결정 기록: `docs/adr/2026-10-29-product-review-submit-approve.md`. 근거는 공통 ADR-012.
 
-진열 요청과 가상 주문은 `Idempotency-Key` 헤더가 필수입니다(가상 주문: ROC-126, `docs/adr/2026-11-02-virtual-order-idempotency.md`). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
+진열 요청과 가상 주문은 `Idempotency-Key` 헤더가 필수입니다(가상 주문: ROC-126, `docs/adr/2026-11-02-virtual-order-idempotency.md`). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 예외: V5(ROC-128) 전에 만든 가상 주문을 재생하면 항목이 `productName` 순서로 나와 처음 응답과 항목 순서가 다를 수 있습니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
 
 | 경우 | 응답 |
 |---|---|
@@ -178,12 +180,12 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 ## DB 스키마
 
-**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (표 16개, 컬럼 129개, 외래 키 25개. ERD, 영역별 표 카드, 표·컬럼 검색)
+**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (표 16개, 컬럼 130개, 외래 키 25개. ERD, 영역별 표 카드, 표·컬럼 검색)
 
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
-- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165)입니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128)입니다.
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -343,7 +345,8 @@ src/main/resources/db/migration/
 ├── V1__init_schema.sql                      초기 스키마(표 15개)
 ├── V2__idempotency_record.sql               멱등 요청 기록 "idempotencyRecord"(진열 요청·가상 주문 공용)
 ├── V3__virtual_order_total_amount_bigint.sql 가상 주문 합계 "virtualOrder"."totalAmount" integer → bigint
-└── V4__age_group_five_groups.sql            연령대 6구간 → 5구간(10대~40대, 50대+). 기존 50대·60세 이상 행은 50대+로 옮김
+├── V4__age_group_five_groups.sql            연령대 6구간 → 5구간(10대~40대, 50대+). 기존 50대·60세 이상 행은 50대+로 옮김
+└── V5__virtual_order_item_position.sql      가상 주문 항목 순서 "virtualOrderItem"."position"(요청 items 순서). 기존 행은 productName, productId 순으로 채움
 
 src/main/resources/content-check/
 └── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)
@@ -398,9 +401,11 @@ src/main/java/com/naeilmarket/rocket/
 │   │                                        items 최대 50개(51개부터 400 INVALID_INPUT, fields: items), 합계 totalAmount는 long(bigint)
 │   │                                        (docs/adr/2026-10-30-virtual-order-limits.md)
 │   │                                        Idempotency-Key 필수: 같은 키·같은 본문은 주문 스냅샷으로 처음 201 재생, 다른 본문 409 CONFLICT,
+│   │                                        (V5 전 주문의 재생은 항목이 productName 순서라 처음 응답과 순서가 다를 수 있음)
 │   │                                        PRODUCT_NOT_LISTED는 details.productIds(docs/adr/2026-11-02-virtual-order-idempotency.md, ROC-126)
-│   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse
-│   ├── persistence/                         엔티티 없이 JDBC로 저장·재생용 조회(VirtualOrderStore), orderNo 일별 순번(VirtualOrderNumberGenerator)
+│   │                                        본인 주문 목록·상세 조회, 항목은 position(요청 순서) 순(docs/adr/2026-11-02-virtual-order-lookup.md, ROC-128)
+│   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse·VirtualOrderListResponse
+│   ├── persistence/                         엔티티 없이 JDBC로 저장·조회(VirtualOrderStore), 목록 커서(VirtualOrderCursor), orderNo 일별 순번(VirtualOrderNumberGenerator)
 │   └── service/                             VirtualOrderService, 요청 검사(VirtualOrderRequestValidator), 요청 해시 정규화(VirtualOrderRequestHash)
 └── common/
     ├── config/SecurityConfig.java           Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)

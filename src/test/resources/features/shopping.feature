@@ -14,7 +14,7 @@ Feature: 가상 구매와 주문 내역
 
   # 설계 기법: 동등 분할 (본인 주문 / 타인 주문)
   # 메모: 타인 주문 조회를 403으로 할지 404로 할지는 백엔드 API 명세 확인 필요. 데이터를 주지 않는 것이 핵심
-  @TC-SHOP-012 @P0 @FR-049 @NFR-006 @BE @API @E2E @todo
+  @TC-SHOP-012 @P0 @FR-049 @NFR-006 @BE @API @E2E
   Scenario: 소비자는 다른 소비자의 가상 주문을 조회할 수 없다
     Given 소비자 C2의 가상 주문 O2가 있고
     And 소비자 C1이 로그인해 있고
@@ -22,7 +22,7 @@ Feature: 가상 구매와 주문 내역
     Then 요청은 거부된다
     And 응답에 주문 O2의 상품·가격·수량이 없다
 
-  @TC-SHOP-012 @P0 @FR-049 @NFR-006 @BE @API @E2E @todo
+  @TC-SHOP-012 @P0 @FR-049 @NFR-006 @BE @API @E2E
   Scenario: 소비자의 주문 목록에는 본인 주문만 나온다
     Given 소비자 C1의 가상 주문 O1과 소비자 C2의 가상 주문 O2가 있고
     And 소비자 C1이 로그인해 있고

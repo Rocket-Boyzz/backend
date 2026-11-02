@@ -3,7 +3,6 @@ package com.naeilmarket.rocket.virtualorder.service;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,13 +28,15 @@ import com.naeilmarket.rocket.event.persistence.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.persistence.BehaviorEventRecorder;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderRequest;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
+import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderCursor;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderNumberGenerator;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.ListedProduct;
+import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.OrderRow;
 import com.naeilmarket.rocket.virtualorder.service.VirtualOrderRequestValidator.OrderLine;
 
 /**
- * 가상 주문 저장(API 명세서 §8). 실제 결제나 외부 호출은 하지 않는다(BR-001).
+ * 가상 주문 저장과 본인 주문 조회(API 명세서 §8). 실제 결제나 외부 호출은 하지 않는다(BR-001).
  *
  * <ul>
  * <li>가격·합계는 지금 진열 중인 상품 가격으로 서버가 계산한다. 클라이언트가 보낸 가격은 받지 않는다.</li>
@@ -65,6 +66,11 @@ public class VirtualOrderService {
 
 	/** {@code PRODUCT_NOT_LISTED}의 {@code details} 키. 문제 상품 ID를 요청 순서대로 담는다. */
 	static final String PRODUCT_IDS_DETAIL = "productIds";
+
+	// 주문 목록 크기. 등록 건·장보기 목록의 임시 규칙과 같다(공통 규칙은 ROC-14).
+	static final int DEFAULT_PAGE_SIZE = 20;
+
+	static final int MAX_PAGE_SIZE = 100;
 
 	private final VirtualOrderStore store;
 
@@ -104,10 +110,82 @@ public class VirtualOrderService {
 		String requestHash = VirtualOrderRequestHash.of(request);
 		Outcome outcome = this.idempotency.execute(account, IdempotentRequestType.VIRTUAL_ORDER, key, requestHash,
 				() -> createOrder(account, consumer, request));
-		// 새로 만든 주문도 재생과 같이 저장한 행으로 응답을 만든다. 처음 응답과 재생 응답이 같은 경로라 어긋나지 않는다.
-		VirtualOrderResponse saved = this.store.findOrder(outcome.resourceId(), consumer.getId())
+		// 새로 만든 주문도 재생과 같이 저장한 행으로 응답을 만든다. 처음 응답·재생·주문 조회가 같은 경로라 어긋나지 않는다.
+		// 항목은 position 순서(요청 items 순서, ROC-128)다. 주문 ID는 이 계정의 멱등 기록에서 얻은 값이라 주문자가 이 소비자다.
+		return this.store.findOrder(outcome.resourceId())
 			.orElseThrow(() -> new IllegalStateException("virtual order of idempotency record not found"));
-		return inRequestOrder(saved, request);
+	}
+
+	/**
+	 * 본인 주문 상세(API 명세서 §8, FR-049·NFR-006). 주문 당시 상품명·가격·수량 스냅샷을 POST 응답과 같은 모양으로 돌려준다.
+	 *
+	 * <p>
+	 * 검사 순서(ADR 2026-11-02-virtual-order-lookup): 역할 → 소비자 상태 → id 형식(400) → 없는 주문(404) → 남의 주문(403). 주문
+	 * 내용은 소유를 확인한 뒤에 읽는다. 그래서 403 응답에는 주문 내용이 없다.
+	 * @param virtualOrderId 경로의 주문 ID 문자열. 형식 오류를 소비자 상태 확인 뒤에 알리려고 문자열로 받는다
+	 * @throws BusinessException 소비자가 아니면 {@code FORBIDDEN}(경로 규칙을 거치면 그 전에 {@code CONSUMER_ONLY}),
+	 * 소비자 계정이 없으면 {@code UNAUTHORIZED}, 탈퇴한 소비자면 {@code ACCOUNT_WITHDRAWN}, uuid 형식이 아니면
+	 * {@code INVALID_INPUT}(fields {@code virtualOrderId}), 없는 주문이면 {@code ORDER_NOT_FOUND}, 다른 소비자의 주문이면
+	 * {@code FORBIDDEN_ORDER}
+	 */
+	@Transactional(readOnly = true)
+	public VirtualOrderResponse detail(AuthenticatedAccount account, String virtualOrderId) {
+		checkConsumer(account);
+		UUID orderId = parseOrderId(virtualOrderId);
+		UUID orderConsumerId = this.store.findConsumerId(orderId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+		Ownership.requireOrderOwner(account, orderConsumerId);
+		return this.store.findOrder(orderId).orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+	}
+
+	/**
+	 * 본인 주문 목록(API 명세서 §8, FR-049·NFR-006). createdAt 내림차순, 같으면 id 내림차순이다. 토큰의 소비자 ID를 조회 조건으로만
+	 * 쓴다. 쿼리 파라미터는 문자열 그대로 받아 여기서 검사하고, 빈 문자열은 생략과 같다. 틀린 항목은 모두 {@code details.fields}에
+	 * 담아 400 {@code INVALID_INPUT}.
+	 * @param cursor 이전 응답의 nextCursor. 비어 있으면 처음부터
+	 * @param size 1~100 정수. 비어 있으면 20
+	 * @throws BusinessException 역할·소비자 상태 오류는 {@link #detail}과 같다
+	 */
+	@Transactional(readOnly = true)
+	public VirtualOrderPage list(AuthenticatedAccount account, String cursor, String size) {
+		Consumer consumer = checkConsumer(account);
+		List<Map<String, String>> invalid = new ArrayList<>();
+		VirtualOrderCursor after = null;
+		if (!isBlank(cursor)) {
+			after = VirtualOrderCursor.decode(cursor).orElse(null);
+			if (after == null) {
+				invalid.add(field("cursor", "커서 값이 올바르지 않습니다."));
+			}
+		}
+		int pageSize = DEFAULT_PAGE_SIZE;
+		if (!isBlank(size)) {
+			Integer parsed = parseInt(size.strip());
+			if (parsed == null || parsed < 1 || parsed > MAX_PAGE_SIZE) {
+				invalid.add(field("size", "size는 1~" + MAX_PAGE_SIZE + " 사이 정수로 입력해 주세요."));
+			}
+			else {
+				pageSize = parsed;
+			}
+		}
+		if (!invalid.isEmpty()) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
+					Map.of("fields", invalid));
+		}
+
+		// 한 행 더 읽어 다음 페이지가 있는지 본다. 항목은 페이지를 자른 뒤 남은 주문의 것만 한 번에 읽는다.
+		List<OrderRow> rows = this.store.findOrderRows(consumer.getId(), after, pageSize + 1);
+		boolean hasNext = rows.size() > pageSize;
+		List<OrderRow> page = hasNext ? rows.subList(0, pageSize) : rows;
+		Map<UUID, List<VirtualOrderResponse.Item>> items = this.store
+			.findItems(page.stream().map(OrderRow::id).toList());
+		List<VirtualOrderResponse> orders = page.stream()
+			.map((row) -> row.withItems(items.getOrDefault(row.id(), List.of())))
+			.toList();
+		if (!hasNext) {
+			return new VirtualOrderPage(orders, null);
+		}
+		OrderRow last = page.get(page.size() - 1);
+		return new VirtualOrderPage(orders, new VirtualOrderCursor(last.createdAt(), last.id()).encode());
 	}
 
 	/**
@@ -167,26 +245,39 @@ public class VirtualOrderService {
 	}
 
 	/**
-	 * 저장한 항목을 요청의 항목 순서로 맞춘다. {@code virtualOrderItem}에는 순서 컬럼이 없지만 응답 항목은 요청 순서다. 같은 키의
-	 * 재요청은 요청 해시가 같아 항목 순서도 같으므로 요청으로 순서를 되살린다. 여기 오는 요청은 검사를 통과한 주문의 본문이거나 그와
-	 * 해시가 같은 본문이라, 항목의 productId는 모두 uuid 형식이다.
+	 * uuid 8-4-4-4-12 형식만 받는다(대소문자 무관). {@link UUID#fromString}은 "1-1-1-1-1" 같은 줄인 형식도 받아 주므로 주문
+	 * 요청의 productId와 같은 패턴으로 확인한다.
 	 */
-	private static VirtualOrderResponse inRequestOrder(VirtualOrderResponse saved, VirtualOrderRequest request) {
-		List<UUID> requestOrder = request.items()
-			.stream()
-			.map((item) -> UUID.fromString(item.productId()))
-			.toList();
-		List<VirtualOrderResponse.Item> items = saved.items()
-			.stream()
-			.sorted(Comparator.comparingInt((VirtualOrderResponse.Item item) -> requestOrder.indexOf(item.productId())))
-			.toList();
-		return new VirtualOrderResponse(saved.id(), saved.orderNo(), saved.purchasePath(), saved.totalAmount(),
-				saved.payLabel(), items, saved.createdAt());
+	private static UUID parseOrderId(String value) {
+		if (value == null || !VirtualOrderRequestValidator.UUID_FORMAT.matcher(value).matches()) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
+					Map.of("fields", List.of(field("virtualOrderId", "주문 ID 형식이 올바르지 않습니다."))));
+		}
+		return UUID.fromString(value);
+	}
+
+	/** int 범위의 10진 정수가 아니면 {@code null}. */
+	private static Integer parseInt(String value) {
+		try {
+			return Integer.parseInt(value);
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	private static Map<String, String> field(String name, String reason) {
+		return Map.of("field", name, "reason", reason);
+	}
+
+	private static boolean isBlank(String value) {
+		return value == null || value.isBlank();
 	}
 
 	/**
-	 * 주문할 수 있는 소비자인지 확인한다. accessToken은 탈퇴 뒤에도 만료까지 유효하므로(ADR-008) 주문 트랜잭션에서
-	 * 계정 상태를 다시 본다. 계정이 없으면 토큰 갱신(TokenRefreshService)과 같이 401로 둔다.
+	 * 주문하거나 주문을 조회할 수 있는 소비자인지 확인한다. accessToken은 탈퇴 뒤에도 만료까지 유효하므로(ADR-008) 트랜잭션에서
+	 * 계정 상태를 다시 본다. 계정이 없으면 토큰 갱신(TokenRefreshService)과 같이 401로 둔다. 조회도 주문과 같이 탈퇴 소비자는
+	 * 403이다(ADR 2026-11-02-virtual-order-lookup).
 	 */
 	private Consumer checkConsumer(AuthenticatedAccount account) {
 		// 기업·운영자는 경로 규칙(RoleAccessRules)이 먼저 403 CONSUMER_ONLY로 막는다. 여기는 규칙이 빠졌을 때를 대비한
@@ -237,6 +328,12 @@ public class VirtualOrderService {
 	 * 않도록 한 값으로 묶는다.
 	 */
 	private record OrderedItem(VirtualOrderResponse.Item item, int categoryId) {
+	}
+
+	/**
+	 * 주문 목록 한 페이지. 다음 페이지가 없으면 {@code nextCursor}는 {@code null}.
+	 */
+	public record VirtualOrderPage(List<VirtualOrderResponse> items, String nextCursor) {
 	}
 
 }
