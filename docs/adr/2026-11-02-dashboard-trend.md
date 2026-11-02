@@ -63,6 +63,7 @@ API 명세서 §10 원문은 "`trend` | 일 또는 주마다 조회 수·구매 
   - `behaviorEvent`를 두 번(조회·구매) 읽고, 둘 다 상품 같음·이벤트 종류 하나·발생 시각 범위라 V1 인덱스 `("productId","eventType","occurredAt")`를 탄다. `ProductMetricsQueryTests`가 실행 계획에서 인덱스 2번 사용·순차 탐색 없음을 확인한다.
 - 빈 칸 채우기, `period`·`days` 계산은 서비스(`TrendCells`)가 한다. SQL이 R의 칸이 아닌 `period`를 돌려주면(경계가 서로 다르다는 뜻) 숨기지 않고 오류로 끝낸다.
 - 데이터 없음이면 추이 SQL을 부르지 않는다.
+- core 쿼리와 trend 쿼리는 한 트랜잭션에서 `REPEATABLE READ`(읽기 전용)로 실행해 같은 스냅샷을 본다. 두 쿼리 사이에 들어온 이벤트가 한쪽에만 잡혀 "칸별 `views`·`purchases` 합 = `core`"가 깨지지 않게 하려는 것이다. 읽기 전용이라 PostgreSQL에서 직렬화 실패는 나지 않는다. 동시 기록은 테스트로 재현하지 않았다.
 
 ## 고려한 대안
 - 추이의 `uniqueBuyers`를 칸 안 구매자로(`core`와 같은 뜻): 주를 넘긴 구매가 다음 칸에 들어가 칸의 전환율이 1을 넘거나 0이 될 수 있다. 초안 3.4절대로 조회 칸에 귀속했다.
@@ -74,7 +75,7 @@ API 명세서 §10 원문은 "`trend` | 일 또는 주마다 조회 수·구매 
 - 칸마다 구매를 상관 서브쿼리(`exists`)로 찾음: 조회자 칸마다 인덱스를 다시 읽어 조회자가 많으면 느려진다. 구매 범위를 한 번 읽고 `consumerId`로 조인했다.
 
 ## 영향
-- 바뀌는 것: `dashboard`의 `ProductMetricsResponse`(`trend`, `TrendPoint`), `ProductMetricsQuery`(`countTrend`, `TrendCounts`, `CoreCounts.hasEvents`), `ProductMetricsService`(전환 기간 설정, 추이 연결), `MetricsUnit`(`periodStart`), 새 `TrendCells`, `application.properties`(`rocket.dashboard.trend-conversion-window`), 테스트(`ProductTrendApiTests`·`TrendCellsTests`·`ProductMetricsServiceTests`, `ProductMetricsQueryTests` 추이 계획, `ProductMetricsApiTests` 응답 키), TC-DASH-007 첫 시나리오 `@todo` 제거와 `bdd/DashboardSteps`·`ParameterTypes`(`{instant}`), README.
+- 바뀌는 것: `dashboard`의 `ProductMetricsResponse`(`trend`, `TrendPoint`), `ProductMetricsQuery`(`countTrend`가 `MetricsUnit`을 받음, `TrendCounts`, `CoreCounts.hasEvents`), `ProductMetricsService`(전환 기간 설정, 추이 연결, 지표 조회 트랜잭션 `REPEATABLE READ`), `MetricsUnit`(`periodStart`), 새 `TrendCells`, `application.properties`(`rocket.dashboard.trend-conversion-window`), 테스트(`ProductTrendApiTests`·`TrendCellsTests`·`ProductMetricsServiceTests`, `ProductMetricsQueryTests` 추이 계획, `ProductMetricsApiTests` 응답 키), TC-DASH-007 첫 시나리오 `@todo` 제거와 `bdd/DashboardSteps`·`ParameterTypes`(`{instant}`), README.
 - 바꾸지 않은 것: 마이그레이션, 기간 해석·확인 순서·오류 코드, `core`의 뜻.
 - frontend: `trend`가 빈 배열이면 데이터 없음 화면. 주 단위 칸은 `period`(월요일)와 `days`로 일부만 걸친 주를 표시할 수 있다. 추이의 `uniqueBuyers`·`conversionRate`는 "전환한 조회자" 기준이라 칸을 더해 전체 값으로 쓰지 않는다. 끝난 지 7일이 안 된 칸은 그 뒤 구매로 값이 조금 오를 수 있다(초안 3.4절, 따로 표시하지 않음).
 - 수정해야 할 문서: 백엔드 API 명세서 §10(`trend` 칸 필드·`days`·산식·빈 칸·데이터 없음). `2026-10-29-confluence-spec-gaps.md`에 한 줄 추가했다.

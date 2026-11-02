@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.naeilmarket.rocket.common.error.BusinessException;
@@ -84,7 +85,9 @@ public class ProductMetricsService {
 	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code PRODUCT_NOT_FOUND}, 403
 	 * {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_RANGE}, 400 {@code INVALID_INPUT}
 	 */
-	@Transactional(readOnly = true)
+	// core 쿼리와 trend 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합이 늘 core와 같게 한다(READ COMMITTED면 두 쿼리 사이에 들어온
+	// 이벤트가 한쪽에만 잡힐 수 있다). 읽기 전용이라 PostgreSQL REPEATABLE READ에서 직렬화 실패가 나지 않는다.
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public ProductMetricsResponse metrics(AuthenticatedAccount account, UUID productId, String from, String to,
 			String unit) {
 		Ownership.requireCompany(account);
