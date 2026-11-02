@@ -221,6 +221,41 @@ class ProductSegmentsApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-136: 기간 안에 조회 없이 구매만 있어도 데이터 있음이라 5·2·10칸이 나오고, 그 칸은 uniqueViewers 0·uniqueBuyers 1·rate null이다")
+	void purchaseOnlyRangeIsNotNoData() throws Exception {
+		Owned owned = ownedProduct();
+		UUID buyer = this.data.insertConsumer(THIRTIES, MALE);
+		this.data.view(owned.product(), buyer, kst(OCT_27, 12));
+		this.data.purchase(owned.product(), buyer, kst(OCT_28, 12));
+
+		String body = okBody(metrics(owned, "from", "2026-10-28", "to", "2026-10-28"));
+
+		assertThat((Integer) JsonPath.read(body, "$.core.views")).isZero();
+		assertThat(groups(body, "ageGroup")).containsExactlyElementsOf(AGE_GROUPS);
+		assertThat(groups(body, "gender")).containsExactlyElementsOf(GENDERS);
+		assertThat(groups(body, "ageGroupGender")).containsExactlyElementsOf(AGE_GROUP_GENDERS);
+		assertThat(cells(body, "ageGroup").get(2)).isEqualTo(cell("30대", 0, 1, null));
+		assertThat(cells(body, "gender").get(1)).isEqualTo(cell("남", 0, 1, null));
+		assertThat(cells(body, "ageGroupGender").get(5)).isEqualTo(cell("30대·남", 0, 1, null));
+	}
+
+	@Test
+	@DisplayName("ROC-136: 탈퇴한 소비자의 이벤트도 고객군에 센다(이벤트 보존, consumer 조인 없음)")
+	void countsWithdrawnConsumers() throws Exception {
+		Owned owned = ownedProduct();
+		UUID withdrawn = this.data.insertWithdrawnConsumer();
+		this.data.view(owned.product(), withdrawn, kst(OCT_27, 12));
+		this.data.purchase(owned.product(), withdrawn, kst(OCT_27, 13));
+
+		String body = okBody(metrics(owned));
+
+		// insertWithdrawnConsumer는 기본 프로필 20대·여다(MetricsTestData)
+		assertThat(cells(body, "ageGroup").get(1)).isEqualTo(cell("20대", 1, 1, "1"));
+		assertThat(cells(body, "gender").get(0)).isEqualTo(cell("여", 1, 1, "1"));
+		assertThat(cells(body, "ageGroupGender").get(2)).isEqualTo(cell("20대·여", 1, 1, "1"));
+	}
+
+	@Test
 	@DisplayName("ROC-136: impression·cart_add, 다른 상품(같은 기업·다른 기업)의 조회·구매, 기간 밖 이벤트는 고객군에 쓰지 않는다")
 	void ignoresOtherEventsProductsAndPeriods() throws Exception {
 		Owned owned = ownedProduct();
