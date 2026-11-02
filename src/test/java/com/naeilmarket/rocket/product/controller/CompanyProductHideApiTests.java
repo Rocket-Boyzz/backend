@@ -195,6 +195,27 @@ class CompanyProductHideApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-131: 내리기 전에 저장된 이벤트를 내린 뒤 같은 id로 다시 보내면 202 duplicates가 아니라 400 INVALID_EVENT이고 저장된 행은 그대로다")
+	void resentEventAfterHideIsRejectedNotDuplicate() throws Exception {
+		Fixture f = fixture();
+		Listed listed = listedProduct(f);
+		UUID consumerId = insertConsumer();
+		Map<String, Object> view = event(listed.productId(), "product_view");
+		sendEvents(consumerId, view).andExpect(status().isAccepted());
+		List<Map<String, Object>> before = eventsOfProduct(listed.productId());
+		hide(f.companyId(), listed.productId()).andExpect(status().isOk());
+
+		// 상품 확인이 id 중복 판정보다 먼저라, 이미 저장된 id여도 내린 상품을 가리키면 거부한다.
+		MvcResult result = sendEvents(consumerId, view).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_EVENT);
+		List<String> eventIds = JsonPath.read(body(result), "$.error.details.eventIds");
+		assertThat(eventIds).containsExactly(idOf(view));
+		assertThat(countEvent(idOf(view))).isOne();
+		assertThat(eventsOfProduct(listed.productId())).isEqualTo(before);
+	}
+
+	@Test
 	@DisplayName("ROC-131: 내린 상품을 주문하면 400 PRODUCT_NOT_LISTED이고 주문이 생기지 않는다")
 	void rejectsOrderForHiddenProduct() throws Exception {
 		Fixture f = fixture();
@@ -286,7 +307,7 @@ class CompanyProductHideApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-131: 본문이 없으면(Content-Type 유무와 관계없이) 400 INVALID_STATUS다")
+	@DisplayName("ROC-131: 빈 본문이면(Content-Type이 application/json이거나 없을 때) 400 INVALID_STATUS다")
 	void rejectsMissingBody() throws Exception {
 		Fixture f = fixture();
 		Listed listed = listedProduct(f);
@@ -297,6 +318,36 @@ class CompanyProductHideApiTests {
 			.andReturn(), 400, INVALID_STATUS);
 		assertError(this.mvc.perform(as(patch(path(listed.productId())), f.companyId(), AccountRole.COMPANY))
 			.andReturn(), 400, INVALID_STATUS);
+
+		assertThat(productRow(listed.productId())).containsEntry("status", "listed");
+	}
+
+	@Test
+	@DisplayName("ROC-131: 본문이 있는데 Content-Type이 없거나 text/plain이면 컨트롤러 전에 415 UNSUPPORTED_MEDIA_TYPE이다(소유 확인보다 먼저)")
+	void rejectsNonJsonContentTypeBeforeOwnership() throws Exception {
+		Fixture owner = fixture();
+		Listed listed = listedProduct(owner);
+		Fixture other = fixture();
+
+		assertError(this.mvc
+			.perform(as(patch(path(listed.productId())), owner.companyId(), AccountRole.COMPANY).content(HIDDEN_BODY))
+			.andReturn(), 415, ErrorCode.UNSUPPORTED_MEDIA_TYPE);
+		assertError(this.mvc
+			.perform(as(patch(path(listed.productId())), owner.companyId(), AccountRole.COMPANY)
+				.contentType(MediaType.TEXT_PLAIN)
+				.content(HIDDEN_BODY))
+			.andReturn(), 415, ErrorCode.UNSUPPORTED_MEDIA_TYPE);
+		// 다른 기업의 상품·없는 상품이어도 403·404보다 415가 먼저다.
+		assertError(this.mvc
+			.perform(as(patch(path(listed.productId())), other.companyId(), AccountRole.COMPANY)
+				.contentType(MediaType.TEXT_PLAIN)
+				.content(HIDDEN_BODY))
+			.andReturn(), 415, ErrorCode.UNSUPPORTED_MEDIA_TYPE);
+		assertError(this.mvc
+			.perform(as(patch(path(UUID.randomUUID())), owner.companyId(), AccountRole.COMPANY)
+				.contentType(MediaType.TEXT_PLAIN)
+				.content(HIDDEN_BODY))
+			.andReturn(), 415, ErrorCode.UNSUPPORTED_MEDIA_TYPE);
 
 		assertThat(productRow(listed.productId())).containsEntry("status", "listed");
 	}
