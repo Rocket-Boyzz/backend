@@ -24,7 +24,7 @@ import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ROC-134 핵심 지표·ROC-135 추이 집계 SQL이 V1 인덱스 {@code behaviorEvent ("productId", "eventType", "occurredAt")}를 쓸 수 있는 모양인지
+ * ROC-134 핵심 지표·ROC-135 추이·ROC-136 고객군 집계 SQL이 V1 인덱스 {@code behaviorEvent ("productId", "eventType", "occurredAt")}를 쓸 수 있는 모양인지
  * 본다(대시보드 3초, NFR-010). 테스트 DB는 행이 적어 플래너가 순차 탐색을 고를 수 있으므로, 이 트랜잭션에서만 순차 탐색을 끄고 계획을 본다.
  * 조건 컬럼에 함수·형 변환을 씌우면 인덱스를 쓸 수 없어 이 테스트가 실패한다.
  */
@@ -67,6 +67,21 @@ class ProductMetricsQueryTests {
 		String text = String.join("\n", plan);
 		assertThat(text).as(text).doesNotContain("Seq Scan");
 		assertThat(Pattern.compile(Pattern.quote(INDEX)).matcher(text).results().count()).as(text).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-136: 고객군 SQL은 세 축(grouping sets)을 한 번에 세며 상품·이벤트 종류·발생 시각 인덱스로 찾고 표 전체를 읽지 않는다")
+	void segmentsSqlUsesProductEventTypeOccurredAtIndex() {
+		List<String> plan = new TransactionTemplate(this.transactionManager).execute((status) -> {
+			this.jdbc.execute("set local enable_seqscan = off");
+			return this.jdbc.queryForList("explain " + ProductMetricsQuery.segmentsSql(), String.class,
+					UUID.randomUUID(), OffsetDateTime.parse("2026-10-25T15:00:00Z"),
+					OffsetDateTime.parse("2026-11-08T15:00:00Z"));
+		});
+
+		String text = String.join("\n", plan);
+		assertThat(text).as(text).doesNotContain("Seq Scan");
+		assertThat(Pattern.compile(Pattern.quote(INDEX)).matcher(text).results().count()).as(text).isEqualTo(1);
 	}
 
 }

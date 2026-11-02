@@ -7,17 +7,18 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 상품 지표 응답(API 명세서 §10, 지표 정의 초안 ROC-157 7절). 핵심 지표(ROC-134)와 일·주 추이 {@code trend}(ROC-135)를 싣는다. 고객군
- * {@code segments}(ROC-136), 소표본 {@code smallSample}(ROC-137)은 각 작업이 필드를 더한다.
+ * 상품 지표 응답(API 명세서 §10, 지표 정의 초안 ROC-157 7절). 핵심 지표(ROC-134), 일·주 추이 {@code trend}(ROC-135), 고객군
+ * {@code segments}(ROC-136)를 싣는다. 소표본 {@code smallSample}(ROC-137)은 그 작업이 필드를 더한다.
  *
  * <p>
  * 기업에는 집계 값만 준다. 소비자 ID·닉네임 등 개인을 알 수 있는 값을 넣지 않는다. 장바구니 지표는 넣지 않는다(BR-008).
  * @param conversionRate 고유 구매자 ÷ 고유 조회자(0~1, 소수 셋째 자리 HALF_UP). 고유 조회자가 0이면 {@code null}
  * @param trend {@code range.unit}(일·주) 칸의 추이. 날짜 오름차순. 데이터 없음(기간 안 조회·구매 0건)이거나 운영 기간과 겹치지 않으면 빈
  * 배열이다
+ * @param segments 연령대·성별·연령대×성별 고객군. 데이터 없음이거나 운영 기간과 겹치지 않으면 세 배열이 빈 객체({@link Segments#EMPTY})다
  */
 public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo collection, Core core,
-		BigDecimal conversionRate, List<TrendPoint> trend) {
+		BigDecimal conversionRate, List<TrendPoint> trend, Segments segments) {
 
 	/**
 	 * 실제로 계산한 기간(Asia/Seoul 날짜, 양 끝 포함). 요청 기간이 운영 기간과 겹치지 않으면 요청 기간 그대로다.
@@ -53,6 +54,31 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 */
 	public record TrendPoint(LocalDate period, int days, long views, long purchases, long uniqueViewers,
 			long uniqueBuyers, BigDecimal conversionRate) {
+	}
+
+	/**
+	 * 고객군(지표 정의 초안 4절). 고객군은 이벤트 행의 {@code ageGroup}·{@code gender}(기록 시점 값)로 나눈다. 데이터가 있으면 칸 수는 늘 5·2·10이고
+	 * 순서는 고정이다(조회자 0인 칸도 빼지 않는다). 연령대×성별보다 잘게 나누지 않는다(ADR-016).
+	 * @param ageGroup 10대·20대·30대·40대·50대+ 순서 5칸
+	 * @param gender 여·남 순서 2칸
+	 * @param ageGroupGender 연령대 우선(10대·여, 10대·남, 20대·여, …, 50대+·남) 10칸. 이름은 {@code {연령대}·{성별}}(가운데 점 U+00B7)
+	 */
+	public record Segments(List<SegmentPoint> ageGroup, List<SegmentPoint> gender,
+			List<SegmentPoint> ageGroupGender) {
+
+		/** 데이터 없음 모양. 객체는 그대로 두고 세 배열만 비운다(초안 5.3절). */
+		public static final Segments EMPTY = new Segments(List.of(), List.of(), List.of());
+
+	}
+
+	/**
+	 * 고객군 한 칸(초안 2·4절). 산식은 {@link Core}와 같다: 기간 안 그 고객군의 {@code product_view} 고유 소비자 수와
+	 * {@code virtual_purchase} 고유 소비자 수. 추이의 전환 기간(7일)과는 관계없다.
+	 * @param group 고객군 이름. 연령대·성별은 저장값 그대로(예: 30대, 여), 교차는 {@code 30대·여}
+	 * @param rate {@code uniqueBuyers ÷ uniqueViewers}(0~1, 소수 셋째 자리 HALF_UP). 고유 조회자가 0이면 {@code null}(구매자만 있는 칸도
+	 * {@code null})
+	 */
+	public record SegmentPoint(String group, long uniqueViewers, long uniqueBuyers, BigDecimal rate) {
 	}
 
 }

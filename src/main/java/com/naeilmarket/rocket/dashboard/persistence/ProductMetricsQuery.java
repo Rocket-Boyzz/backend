@@ -14,6 +14,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.naeilmarket.rocket.consumer.entity.AgeGroup;
+import com.naeilmarket.rocket.consumer.entity.Gender;
 import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 
 /**
@@ -30,6 +32,7 @@ import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
  * <li>추이(ROC-135)·고객군(ROC-136)은 이 클래스에 쿼리를 더한다. 같은 조건(상품·기간)을 쓴다.</li>
  * </ul>
  * 추이({@link #countTrend})는 지표 정의 초안 3.4절을 따른다. 칸 나누기(Asia/Seoul 날짜·월요일 시작 주)와 칸별 첫 조회 시각도 SQL에서 구한다.
+ * 고객군({@link #countSegments})은 core와 같은 산식을 이벤트 행의 {@code ageGroup}·{@code gender}(기록 시점 값)별로 센다.
  */
 @Repository
 public class ProductMetricsQuery {
@@ -110,6 +113,37 @@ public class ProductMetricsQuery {
 			order by 1
 			""";
 
+	/**
+	 * 고객군 값(초안 2·4절). core와 같은 조건·산식을 이벤트 행의 {@code ageGroup}·{@code gender}로 묶어 세 축(연령대×성별, 연령대, 성별)을
+	 * {@code grouping sets} 한 번에 센다. 표를 한 번만 읽고, 조건은 core와 같아 V1 인덱스를 탄다.
+	 * <ul>
+	 * <li>{@code groupingId} = {@code grouping("ageGroup", gender)}: 묶지 않은 컬럼의 비트가 1이다. 0 = 연령대×성별, 1 = 연령대만, 2 =
+	 * 성별만. 두 컬럼은 NOT NULL이라 NULL로도 구분할 수 있지만, 뜻을 분명히 하려고 이 값으로 축을 고른다.</li>
+	 * <li>프로필이 바뀐 소비자는 행마다 값이 달라 두 고객군에 모두 셀 수 있다(초안 4절).</li>
+	 * <li>이벤트가 없는 고객군은 행이 없다(서비스가 0으로 채운다).</li>
+	 * </ul>
+	 */
+	private static final String SEGMENTS_SQL = """
+			select "ageGroup",
+			       gender,
+			       grouping("ageGroup", gender) as "groupingId",
+			       count(distinct "consumerId") filter (where "eventType" = 'product_view') as "uniqueViewers",
+			       count(distinct "consumerId") filter (where "eventType" = 'virtual_purchase') as "uniqueBuyers"
+			from "behaviorEvent"
+			where "productId" = ?
+			  and "eventType" in ('product_view', 'virtual_purchase')
+			  and "occurredAt" >= ?
+			  and "occurredAt" < ?
+			group by grouping sets (("ageGroup", gender), ("ageGroup"), (gender))
+			""";
+
+	/** {@code grouping("ageGroup", gender)} 값. */
+	private static final int GROUPED_BY_BOTH = 0;
+
+	private static final int GROUPED_BY_AGE_GROUP = 1;
+
+	private static final int GROUPED_BY_GENDER = 2;
+
 	private final JdbcTemplate jdbc;
 
 	private final NamedParameterJdbcTemplate namedJdbc;
@@ -147,8 +181,32 @@ public class ProductMetricsQuery {
 						rs.getLong("purchases"), rs.getLong("uniqueViewers"), rs.getLong("convertedViewers")));
 	}
 
+	/**
+	 * 상품 하나의 고객군 원값(초안 2·4절). 이벤트가 있는 고객군만 돌려준다. 순서는 정하지 않는다(서비스가 enum 순서로 놓는다).
+	 * @param fromInclusive 이 시각 이상
+	 * @param toExclusive 이 시각 미만
+	 * @throws IllegalStateException DB에 enum에 없는 연령대·성별 값이 있거나 축을 알 수 없는 행이면(CHECK 제약과 enum이 어긋났다는 뜻이라
+	 * 숨기지 않는다)
+	 */
+	public List<SegmentCounts> countSegments(UUID productId, Instant fromInclusive, Instant toExclusive) {
+		return this.jdbc.query(SEGMENTS_SQL, (rs, rowNum) -> {
+			int groupingId = rs.getInt("groupingId");
+			AgeGroup ageGroup = switch (groupingId) {
+				case GROUPED_BY_BOTH, GROUPED_BY_AGE_GROUP -> ageGroup(rs.getString("ageGroup"));
+				case GROUPED_BY_GENDER -> null;
+				default -> throw new IllegalStateException("알 수 없는 고객군 묶음: " + groupingId);
+			};
+			Gender gender = (groupingId == GROUPED_BY_AGE_GROUP) ? null : gender(rs.getString("gender"));
+			return new SegmentCounts(ageGroup, gender, rs.getLong("uniqueViewers"), rs.getLong("uniqueBuyers"));
+		}, productId, utc(fromInclusive), utc(toExclusive));
+	}
+
 	static String coreSql() {
 		return CORE_SQL;
+	}
+
+	static String segmentsSql() {
+		return SEGMENTS_SQL;
 	}
 
 	static String trendSql() {
@@ -165,6 +223,16 @@ public class ProductMetricsQuery {
 
 	private static OffsetDateTime utc(Instant instant) {
 		return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
+	}
+
+	private static AgeGroup ageGroup(String label) {
+		return AgeGroup.fromLabel(label)
+			.orElseThrow(() -> new IllegalStateException("behaviorEvent에 알 수 없는 ageGroup: " + label));
+	}
+
+	private static Gender gender(String label) {
+		return Gender.fromLabel(label)
+			.orElseThrow(() -> new IllegalStateException("behaviorEvent에 알 수 없는 gender: " + label));
 	}
 
 	/**
@@ -194,6 +262,14 @@ public class ProductMetricsQuery {
 	 */
 	public record TrendCounts(LocalDate period, long views, long purchases, long uniqueViewers,
 			long convertedViewers) {
+	}
+
+	/**
+	 * 고객군 한 칸의 원값. 축은 {@code null}이 아닌 쪽으로 정한다: 둘 다 있으면 연령대×성별, 연령대만 있으면 연령대, 성별만 있으면 성별.
+	 * @param uniqueViewers 기간 안 그 고객군 값으로 기록된 {@code product_view}의 서로 다른 {@code consumerId} 수
+	 * @param uniqueBuyers 기간 안 그 고객군 값으로 기록된 {@code virtual_purchase}의 서로 다른 {@code consumerId} 수
+	 */
+	public record SegmentCounts(AgeGroup ageGroup, Gender gender, long uniqueViewers, long uniqueBuyers) {
 	}
 
 }
