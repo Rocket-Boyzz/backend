@@ -1,5 +1,7 @@
 package com.naeilmarket.rocket.bdd;
 
+import java.time.LocalDate;
+
 import io.cucumber.java.ParameterType;
 
 /**
@@ -14,6 +16,14 @@ public class ParameterTypes {
 	@ParameterType("\\d{1,3}(?:,\\d{3})*")
 	public int amount(String value) {
 		return Integer.parseInt(value.replace(",", ""));
+	}
+
+	/**
+	 * "2026-10-26"처럼 쓴 날짜(YYYY-MM-DD). 대시보드 지표의 날짜는 Asia/Seoul 기준이라 시간대 없는 날짜로 받는다.
+	 */
+	@ParameterType("\\d{4}-\\d{2}-\\d{2}")
+	public LocalDate date(String value) {
+		return LocalDate.parse(value);
 	}
 
 }
