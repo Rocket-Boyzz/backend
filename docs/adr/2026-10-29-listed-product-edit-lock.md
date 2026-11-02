@@ -29,6 +29,7 @@ ROC-113·ROC-114는 이 차단을 ROC-132로 미뤄, 지금까지는 승인된 �
 ### 진열 요청 `POST /api/v1/product-drafts/{productDraftId}/submit` (재심사 차단)
 - 승인된(진열된) 등록 건의 진열 요청을 409 `CONFLICT`에서 **409 `PRODUCT_LISTED`**로 바꾼다. 수정본 저장과 같은 코드라 프론트가 같은 안내를 쓴다. 심사는 생기지 않는다.
 - 반려된 등록 건은 ROC-130 범위라 기존 409 `CONFLICT`를 유지한다. 심사 대기는 기존 409 `REVIEW_ALREADY_PENDING`.
+  - ROC-130에서 구현: `docs/adr/2026-11-02-product-review-reject-resubmit.md`
 - 확인 순서는 바뀌지 않는다: 404 → 403 → 헤더 400 → **같은 키 재생** → 상태 409(진열됨 `PRODUCT_LISTED` → 대기 `REVIEW_ALREADY_PENDING` → 반려 `CONFLICT`) → `NO_REVISION` → `REQUIRED_FIELD_MISSING` → `CONTENT_CHECK_FAILED`. 상태 검사는 `IdempotencyService.execute`의 작업 안이라 재생이 먼저다. **승인 전에 보낸 같은 키의 재요청은 승인 뒤에도 처음 응답(201, `status: pending`)을 재생한다**(ROC-114 규칙 그대로). 새 키로 보낸 요청만 409다.
 - 승인 API의 "이미 진열 상품(`productId`)이 있으면 409 `CONFLICT`"(방어 검사)는 그대로 둔다.
 - 진열 요청 첫 단계(검사 행이 없는 최신 수정본을 먼저 검사해 커밋, `2026-10-29-content-check.md`)는 진열된 등록 건이면 검사하지 않고 넘어간다. 이어지는 단계가 409로 막으므로, 막힐 요청이 검사 행을 남기지 않게 한다.

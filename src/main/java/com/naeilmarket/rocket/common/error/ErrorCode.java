@@ -59,6 +59,8 @@ public enum ErrorCode {
 	NO_REVISION(HttpStatus.BAD_REQUEST, "저장된 수정본이 없습니다. 상품 정보를 먼저 저장해 주세요."),
 	REVIEW_ALREADY_PENDING(HttpStatus.CONFLICT, "이미 심사 대기 중인 진열 요청이 있습니다."),
 	REVIEW_ALREADY_DECIDED(HttpStatus.CONFLICT, "이미 심사가 끝난 진열 요청입니다."),
+	// 반려 사유는 기업 화면에 그대로 보인다(§7). 앞뒤 공백을 지운 뒤 비었으면 이 코드, 500자를 넘으면 INVALID_INPUT(fields reason).
+	REASON_REQUIRED(HttpStatus.BAD_REQUEST, "반려 사유를 입력해 주세요."),
 
 	// 문구 검사 (API 명세서 §6 진열 요청, AIR-004·AC-06). 감지된 표현은 details.hits로 함께 보낸다.
 	CONTENT_CHECK_FAILED(HttpStatus.BAD_REQUEST, "최신 수정본에 금지어가 남아 있습니다. 감지된 표현을 고쳐 다시 저장해 주세요."),

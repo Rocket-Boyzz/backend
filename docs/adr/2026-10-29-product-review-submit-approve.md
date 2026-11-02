@@ -18,6 +18,7 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
 - 뒤로 미룬 것
   - 진열 요청 조건 중 "최신 수정본의 최신 문구 검사가 pass"(AC-06, 400 `CONTENT_CHECK_FAILED`)는 문구 검사 Task(ROC-129)에서 붙인다. **지금은 검사하지 않는다**(`ProductReviewService.createPendingReview` 주석). 필수 정보·대표 이미지는 수정본 저장 때 이미 강제된다(`2026-10-29-product-draft-api.md`).
   - 반려 API와 반려된 등록 건의 재요청은 ROC-130에서 연다.
+    - ROC-130에서 구현: `docs/adr/2026-11-02-product-review-reject-resubmit.md`
   - 심사 대기·진열 중 수정본 저장 차단(`REVIEW_PENDING`·`PRODUCT_LISTED`)은 ROC-132. 그 전까지는 진열 요청 뒤에도 수정본이 저장될 수 있으므로, 승인은 언제나 **심사 대상 수정본**(`productReview.productRevisionId`)의 값으로 진열한다(등록 건의 최신 수정본이 아님).
   - 공개 상품 목록·상세(`GET /products`, ROC-111)는 이번에 만들지 않는다.
   - 이미지 업로드·이미지 URL은 ROC-121.

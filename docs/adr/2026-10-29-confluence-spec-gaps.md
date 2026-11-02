@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·129·132, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·129·130·132, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -48,9 +48,11 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §6 수정본 저장 | 명세 밖 입력 오류 코드 없음 | 없는·세부 아닌 카테고리, 없는·다른 기업 이미지 → 400 `INVALID_INPUT` + fields | product-draft-api · #47 |
 | §6 문구 검사 | 규칙 미정 | 대상 필드·대소문자·공백 무시 매칭, `hits[{text, field, start, end}]`, 저장은 201·차단은 진열 요청 | content-check |
 | §6 이미지 업로드 | 파트 이름·판정 방식 없음 | 파트 `file`, 파일 내용으로 형식 판정, `details.allowedTypes`·`maxBytes`, 비 multipart 415 | product-image-upload · #48 |
-| §6 진열 요청 | 확인 순서·재요청 규칙 없음 | 404→403→헤더→재생→상태 409→`NO_REVISION`→`REQUIRED_FIELD_MISSING`→`CONTENT_CHECK_FAILED`, 반려된 등록 건 409 `CONFLICT`(승인된 등록 건은 아래 `PRODUCT_LISTED`) | product-review-submit-approve · content-check |
+| §6 진열 요청 | 확인 순서·재요청 규칙 없음 | 404→403→헤더→재생→상태 409→`NO_REVISION`→`REQUIRED_FIELD_MISSING`→`CONTENT_CHECK_FAILED`, 반려된 등록 건 409 `CONFLICT`(승인된 등록 건은 아래 `PRODUCT_LISTED`, 반려된 등록 건 재요청은 아래 ROC-130 행) | product-review-submit-approve · content-check |
 | §6 수정본 저장·진열 요청 `PRODUCT_LISTED` | 수정본 저장 409 `PRODUCT_LISTED`(범위·순서 없음), `REVIEW_PENDING`은 확인 필요, 진열 요청 오류 표에 없음 | 승인된 등록 건(상품을 내린 것 포함)은 수정본 저장 409 `PRODUCT_LISTED`(404→403→409→입력 검증), 진열 요청도 409 `PRODUCT_LISTED`(같은 키 재생이 먼저), `REVIEW_PENDING`은 넣지 않음(대기 중 저장 허용) | listed-product-edit-lock · #52 |
 | §7 운영자 심사 | 상세 응답 예시 없음 | 상세 모양 정함, 없는 심사 404 `NOT_FOUND`, 재승인 409 `CONFLICT` | product-review-submit-approve · #49 |
+| §7 반려 `POST /operator/product-reviews/{productReviewId}/reject` | 사유 필수 400 `REASON_REQUIRED`, 이미 처리된 심사 409 `REVIEW_ALREADY_DECIDED`. 사유 길이·공백 처리, 없는 심사·다른 역할 오류 없음 | 사유는 앞뒤 공백을 지워 저장, 공백뿐이면 `REASON_REQUIRED`, 지운 뒤 500자(코드 포인트) 초과면 400 `INVALID_INPUT`(`details.fields` reason). 없는 심사 404 `NOT_FOUND`, 운영자 아님 403 `FORBIDDEN`(승인과 같음). 확인 순서 403 → 사유 → 404 → 409 `REVIEW_ALREADY_DECIDED` → 등록 건이 pending 아니거나 진열 상품이 있으면 409 `CONFLICT` | product-review-reject-resubmit · ROC-130 |
+| §6 진열 요청 — 반려 뒤 재요청 | 재요청 전용 API 없음, submit 조건(필수 정보·최신 검사 pass·대기 없음)만 | 기존 submit으로 재요청. 반려된 심사의 대상 수정본 이후에 저장한 수정본이 최신이면(심사 대기 중 저장 포함) 나머지 조건을 그대로 보고, 반려된 심사의 대상 수정본이 아직 최신이면(가장 최근 심사의 수정본 = 최신 수정본) 409 `CONFLICT`. 재요청은 새 `Idempotency-Key`가 필요(반려 전 첫 요청의 키는 처음 201 본문을 재생) | product-review-reject-resubmit · ROC-130 |
 | §8 `POST /virtual-orders` items·totalAmount | `items` 상한 없음, `totalAmount` 타입·범위 없음(예시 4500) | `items` 최대 50개(51개 이상이면 400 `INVALID_INPUT`, `details.fields`에 `items`), `totalAmount`는 int 범위를 넘을 수 있음(long) | 2026-10-30-virtual-order-limits.md · #72 |
 | §14 결정 필요 | JWT·소셜 로그인 흐름·페이지네이션 등 | 위 항목으로 정함(페이지네이션은 임시) | 위 ADR들 |
 
