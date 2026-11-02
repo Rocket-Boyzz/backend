@@ -22,4 +22,10 @@ public interface ProductDraftRepository extends JpaRepository<ProductDraft, UUID
 	@Query("select d from ProductDraft d where d.id = :id")
 	Optional<ProductDraft> findByIdForUpdate(@Param("id") UUID id);
 
+	/**
+	 * 진열 상품을 만든 등록 건. {@code productDraft.productId}는 유일하다(V1). 기존 상품(existing)이나 등록 건과 이어지지 않은 상품이면
+	 * 비어 있다.
+	 */
+	Optional<ProductDraft> findByProductId(UUID productId);
+
 }

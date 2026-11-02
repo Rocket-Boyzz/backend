@@ -20,6 +20,10 @@ import org.hibernate.type.SqlTypes;
  * <p>
  * 브랜드명·회사명 컬럼이 없다(BR-003). 테스트 상품의 {@code companyId}는 소유 확인·대시보드용이고, 소비자 응답(공개 상품 API,
  * ROC-111)에는 {@code status = listed}인 상품만 싣고 {@code companyId}·회사명을 넣지 않는다.
+ *
+ * <p>
+ * 내용을 바꾸는 메서드는 없고, 상태는 {@link #hide}로 listed → hidden만 바꾼다(FR-048, ROC-131). 행을 지우지 않으므로 내리기 전에
+ * 쌓인 행동 이벤트·가상 주문은 그대로 남는다(ADR-006). 다시 진열(hidden → listed)하는 경로는 없다.
  */
 @Entity
 @Table(name = "product")
@@ -28,6 +32,8 @@ public class Product {
 	public static final String TYPE_UPCOMING = "upcoming";
 
 	public static final String STATUS_LISTED = "listed";
+
+	public static final String STATUS_HIDDEN = "hidden";
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
@@ -112,6 +118,19 @@ public class Product {
 			Instant now) {
 		return new Product(TYPE_UPCOMING, categoryId, companyId, name, price, unitLabel, description, keywords,
 				mainProductImageId, publishedProductRevisionId, now);
+	}
+
+	/**
+	 * 상품을 내린다. 이미 내린 상품이면 아무것도 바꾸지 않는다(같은 요청을 다시 보내도 같은 결과). 진열 시각({@code listedAt})은 반응
+	 * 수집 시작일이라 그대로 둔다.
+	 * @param now 내린 시각({@code updatedAt})
+	 */
+	public void hide(Instant now) {
+		if (STATUS_HIDDEN.equals(this.status)) {
+			return;
+		}
+		this.status = STATUS_HIDDEN;
+		this.updatedAt = now;
 	}
 
 	public UUID getId() {
