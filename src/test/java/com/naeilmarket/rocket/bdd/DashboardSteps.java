@@ -19,6 +19,7 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,6 +34,8 @@ import com.naeilmarket.rocket.dashboard.MetricsTestData;
 import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
 import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 import com.naeilmarket.rocket.support.MutableClock;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -47,6 +50,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * 바뀌지 않게 하려는 것이다. 시나리오가 끝나면 시계를 되돌린다.</li>
  * <li>전환율 문장은 퍼센트("15%")로 말하고 응답은 0~1 비율이다. 응답 비율 × 100을 퍼센트 값과 비교한다(지표 정의 초안 6절, 15% =
  * 0.15 = 0.150).</li>
+ * <li>비율로 쓴 전환율("0.123", "null")은 응답 숫자의 원문과 글자 그대로 비교한다. 끝의 0을 지우기로 했으므로(ROC-134) 0.150은 0.15와 다르다.</li>
  * <li>추이(ROC-135)는 같은 API의 {@code trend}다. "일별·주별 추이를 조회하면"은 {@code unit=day}·{@code week}를 각각 요청해 두 응답을
  * 보관하고, 칸은 {@code period}(일 단위는 그 날짜, 주 단위는 그 주 월요일)로 찾는다. 없는 칸을 찾으면 실패한다.</li>
  * </ul>
@@ -60,6 +64,14 @@ public class DashboardSteps {
 	private static final LocalTime NOON = LocalTime.NOON;
 
 	private static final int OPERATING_DAYS_SO_FAR = 13;
+
+	/**
+	 * 소수를 {@link BigDecimal}로 읽어 응답 원문의 자릿수(끝의 0까지)를 남긴다. JsonPath 기본 파서는 double로 읽어 0.750과 0.75를 구분하지
+	 * 못한다.
+	 */
+	private static final JsonMapper DECIMAL_JSON = JsonMapper.builder()
+		.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+		.build();
 
 	@Autowired
 	private MockMvc mvc;
@@ -97,6 +109,11 @@ public class DashboardSteps {
 
 	private MvcResult result;
 
+	/** "대시보드를 조회하면"을 부른 기업 별칭과 상품. 같은 조건을 다른 단위로 다시 볼 때 쓴다. */
+	private String readerCompany;
+
+	private TestProduct readProduct;
+
 	/** "일별·주별 추이를 조회하면"의 단위별 응답. */
 	private final Map<MetricsUnit, MvcResult> trendResults = new EnumMap<>(MetricsUnit.class);
 
@@ -132,23 +149,24 @@ public class DashboardSteps {
 		}
 	}
 
+	/** 소비자와 조회 이벤트는 배치로 넣는다(TC-DASH-004 사사오입 표본이 2000명이다). */
 	@Given("상품 {word}의 고유 조회자가 {int}명이고")
 	public void uniqueViewers(String product, int count) {
 		TestProduct target = product(product);
-		for (int i = 0; i < count; i++) {
-			UUID consumerId = data().insertConsumer();
-			insertEvent(target, consumerId, "product_view");
-			this.viewers.add(consumerId);
-		}
+		List<UUID> consumerIds = data().insertConsumers(count);
+		assertThat(consumerIds).as("새로 만든 소비자").hasSize(count);
+		data().events(target, consumerIds, "product_view", this.eventTime);
+		this.currentProduct = target;
+		this.viewers.addAll(consumerIds);
 	}
 
 	@Given("그중 {int}명이 가상 구매를 했고")
 	public void someViewersPurchased(int count) {
 		assertThat(this.viewers).as("앞 문장이 만든 고유 조회자").hasSizeGreaterThanOrEqualTo(count);
-		for (UUID consumerId : this.viewers.subList(0, count)) {
-			insertEvent(this.currentProduct, consumerId, "virtual_purchase");
-			this.buyers.add(consumerId);
-		}
+		List<UUID> purchasers = List.copyOf(this.viewers.subList(0, count));
+		data().purchases(this.currentProduct, purchasers, this.eventTime);
+		this.purchaseEvents += purchasers.size();
+		this.buyers.addAll(purchasers);
 	}
 
 	/** 앞 문장에서 이미 1번씩 샀으므로 모자란 횟수만 더한다. */
@@ -185,6 +203,14 @@ public class DashboardSteps {
 		}
 	}
 
+	/** 이벤트를 넣지 않는다. 같은 DB를 쓰는 다른 테스트가 이 상품에 넣은 것이 없는지만 확인한다(상품은 배경이 새로 만든다). */
+	@Given("상품 {word}에 조회·가상 구매 이벤트가 없고")
+	public void noViewOrPurchaseEvents(String product) {
+		TestProduct target = product(product);
+		assertThat(data().countViewsAndPurchases(target)).as("상품 " + product + "의 조회·구매 이벤트").isZero();
+		this.currentProduct = target;
+	}
+
 	/** 소비자는 조회마다 새로 만든다. 발생 시각은 문장의 UTC 시각 그대로다. */
 	@Given("상품 {word}의 조회 이벤트 {int}건이 {instant}에 발생했고")
 	public void viewsOccurredAt(String product, int count, Instant occurredAt) {
@@ -210,7 +236,9 @@ public class DashboardSteps {
 
 	@When("기업 {word}가 상품 {word}의 대시보드를 조회하면")
 	public void companyReadsDashboard(String company, String product) throws Exception {
-		this.result = requestMetrics(company, product(product));
+		this.readerCompany = company;
+		this.readProduct = product(product);
+		this.result = requestMetrics(company, this.readProduct);
 	}
 
 	@When("기업 {word}가 상품 {word}의 일별·주별 추이를 조회하면")
@@ -252,6 +280,46 @@ public class DashboardSteps {
 		assertThat(rate).as("conversionRate").isNotNull();
 		BigDecimal actualPercent = new BigDecimal(rate.toString()).movePointRight(2);
 		assertThat(actualPercent).isEqualByComparingTo(BigDecimal.valueOf(percent));
+	}
+
+	/** 응답 원문 숫자와 글자 그대로 비교한다. 끝의 0은 지우므로(ROC-134) 0.15를 기대할 때 0.150은 실패한다. */
+	@Then("가상 구매 전환율은 {rate}이다")
+	public void conversionRate(String expected) throws Exception {
+		Map<String, Object> body = decimalJson(okBody());
+		assertThat(body).as("응답 키").containsKey("conversionRate");
+		assertThat(rawRate(body.get("conversionRate"))).as("conversionRate").isEqualTo(expected);
+	}
+
+	/** 키가 있고 값이 null이어야 한다. 0으로 채우거나 키를 빼면 실패한다. */
+	@Then("가상 구매 전환율은 null이다")
+	public void conversionRateNull() throws Exception {
+		Map<String, Object> body = decimalJson(okBody());
+		assertThat(body).as("응답 키").containsKey("conversionRate");
+		assertThat(body.get("conversionRate")).as("conversionRate").isNull();
+	}
+
+	@Then("조회 수·가상 구매 수·고유 조회자 수·고유 가상 구매자 수는 모두 {int}이다")
+	public void allCoreCounts(int expected) throws Exception {
+		for (String key : List.of("views", "purchases", "uniqueViewers", "uniqueBuyers")) {
+			assertThat(core(key)).as("core." + key).isEqualTo(expected);
+		}
+	}
+
+	/**
+	 * 대시보드 응답의 {@code trend}는 요청한 단위 하나뿐이라, 앞 문장과 같은 기업·상품으로 일·주 단위를 각각 다시 요청해 빈 배열인지 본다. 고객군
+	 * 목록은 {@code segments}(ROC-136)다. 키가 없으면 빈 목록으로 치지 않고 실패한다.
+	 */
+	@Then("일별·주별 추이와 고객군 목록은 비어 있다")
+	public void trendsAndSegmentsEmpty() throws Exception {
+		assertThat(this.readProduct).as("앞 문장이 조회한 상품").isNotNull();
+		for (MetricsUnit unit : MetricsUnit.values()) {
+			String body = okBody(requestMetrics(this.readerCompany, this.readProduct, "unit", unit.value()));
+			List<Object> trend = JsonPath.read(body, "$.trend");
+			assertThat(trend).as(unit.value() + " trend: " + body).isEmpty();
+		}
+		Map<String, Object> body = JsonPath.read(okBody(), "$");
+		assertThat(body).as("고객군 목록 segments(ROC-136)").containsKey("segments");
+		assertThat(body.get("segments")).as("segments").asInstanceOf(InstanceOfAssertFactories.LIST).isEmpty();
 	}
 
 	@Then("그 조회는 {date} 일별 값과 {date} 주별 값에 포함된다")
@@ -307,6 +375,25 @@ public class DashboardSteps {
 		List<Integer> views = JsonPath.read(body, "$.trend[?(@.period == '" + period + "')].views");
 		assertThat(views).as(unit.value() + " 추이의 " + period + " 칸: " + body).hasSize(1);
 		return views.get(0);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> decimalJson(String body) {
+		return DECIMAL_JSON.readValue(body, Map.class);
+	}
+
+	/** {@link #decimalJson}으로 읽은 비율의 원문. 소수는 자릿수 그대로, 정수(1·0)는 그대로, null은 null. */
+	private static String rawRate(Object value) {
+		if (value == null) {
+			return null;
+		}
+		if (value instanceof BigDecimal decimal) {
+			return decimal.toPlainString();
+		}
+		if (value instanceof Integer || value instanceof Long) {
+			return value.toString();
+		}
+		throw new AssertionError("전환율이 숫자가 아니다: " + value);
 	}
 
 	private int core(String key) throws Exception {
