@@ -53,7 +53,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>
  * TC 시나리오로 확인하는 동작(연결 코드 bdd/EventSteps)은 다음과 같다.
  * <ul>
- * <li>TC-EVT-001 "클라이언트가 보낸 연령대·성별은 무시하고 프로필 값을 저장한다"(features/event.feature)</li>
+ * <li>TC-EVT-001 "소비자 행동 하나는 공통 속성과 함께 이벤트 1건으로 저장된다"(상세 조회·장바구니 담기·가상 구매)와 "클라이언트가
+ * 보낸 연령대·성별은 무시하고 프로필 값을 저장한다"(features/event.feature)</li>
  * <li>TC-EVT-003 같은 이벤트 id 재전송·묶음 안 같은 id·재전송이 처음 값을 바꾸지 않음(features/event.feature)</li>
  * <li>TC-REG-007 "승인 전 상품에 대한 행동 이벤트는 저장하지 않는다"(features/product-register.feature)</li>
  * </ul>
@@ -154,6 +155,86 @@ class BehaviorEventApiTests {
 		assertThat(ids(result, "$.saved")).containsExactly(idOf(event));
 
 		assertThat(row(idOf(event))).containsEntry("eventType", type.code());
+	}
+
+	@Test
+	@DisplayName("ROC-133: impression은 보낸 공통 값과 서버가 채운 consumerId·ageGroup·gender·categoryId·receivedAt과 함께 저장된다")
+	void savesImpressionWithCommonAndServerValues() throws Exception {
+		Map<String, Object> impression = event(BehaviorEventType.IMPRESSION);
+
+		MvcResult result = send(this.consumerId, impression).andExpect(status().isAccepted()).andReturn();
+
+		assertThat(ids(result, "$.saved")).containsExactly(idOf(impression));
+		assertThat(ids(result, "$.duplicates")).isEmpty();
+
+		Map<String, Object> row = row(idOf(impression));
+		assertThat(row).containsEntry("eventType", "impression")
+			.containsEntry("consumerId", this.consumerId)
+			.containsEntry("productId", this.productId)
+			.containsEntry("categoryId", this.categoryId)
+			.containsEntry("ageGroup", "20대")
+			.containsEntry("gender", "여")
+			.containsEntry("presentedPrice", 4500)
+			.containsEntry("quantity", null)
+			.containsEntry("virtualOrderId", null);
+		assertThat(timestamp(idOf(impression), "occurredAt")).isEqualTo(Instant.parse(OCCURRED_AT));
+		assertThat(row.get("receivedAt")).isNotNull();
+	}
+
+	/**
+	 * 목록 한 화면에 보인 상품마다 impression 1건(ADR-015). 상품마다 카테고리·제시 가격을 다르게 두어 각 행이 자기 상품의 값으로
+	 * 저장되는지 본다.
+	 */
+	@Test
+	@DisplayName("ROC-133: 목록 한 화면의 상품들을 impression 한 묶음으로 보내면 상품마다 1건씩 그 상품의 값으로 저장된다")
+	void savesOneImpressionPerListedProduct() throws Exception {
+		int otherCategoryId = insertCategory();
+		UUID secondProductId = insertProduct(otherCategoryId);
+		UUID thirdProductId = insertProduct(this.categoryId);
+		Map<String, Object> first = impressionOf(this.productId, 4500);
+		Map<String, Object> second = impressionOf(secondProductId, 3900);
+		Map<String, Object> third = impressionOf(thirdProductId, 2900);
+
+		MvcResult result = this.mvc
+			.perform(as(request(List.of(first, second, third)), this.consumerId, AccountRole.CONSUMER))
+			.andExpect(status().isAccepted())
+			.andReturn();
+
+		assertThat(ids(result, "$.saved")).containsExactly(idOf(first), idOf(second), idOf(third));
+		assertThat(ids(result, "$.duplicates")).isEmpty();
+		assertThat(this.jdbc.queryForObject("""
+				select count(*) from "behaviorEvent" where "consumerId" = ? and "eventType" = 'impression'
+				""", Integer.class, this.consumerId)).isEqualTo(3);
+		assertThat(row(idOf(first))).containsEntry("productId", this.productId)
+			.containsEntry("categoryId", this.categoryId)
+			.containsEntry("presentedPrice", 4500);
+		assertThat(row(idOf(second))).containsEntry("productId", secondProductId)
+			.containsEntry("categoryId", otherCategoryId)
+			.containsEntry("presentedPrice", 3900);
+		assertThat(row(idOf(third))).containsEntry("productId", thirdProductId)
+			.containsEntry("categoryId", this.categoryId)
+			.containsEntry("presentedPrice", 2900);
+	}
+
+	/**
+	 * 목록을 다시 열어 같은 상품이 또 노출된 경우. 같은 소비자·상품의 impression을 서버가 따로 거르는 규칙은 문서에 없어, 지금
+	 * 동작(중복은 이벤트 id로만 막는다, ADR-026)을 확인만 한다. 규칙이 정해지면 이 테스트를 고친다.
+	 */
+	@Test
+	@DisplayName("ROC-133: 같은 소비자·상품의 impression도 이벤트 id가 다르면 따로 저장한다(중복은 이벤트 id로만 막는다)")
+	void savesRepeatedImpressionWithNewId() throws Exception {
+		Map<String, Object> firstScreen = event(BehaviorEventType.IMPRESSION);
+		Map<String, Object> secondScreen = event(BehaviorEventType.IMPRESSION);
+		send(this.consumerId, firstScreen).andExpect(status().isAccepted());
+
+		MvcResult result = send(this.consumerId, secondScreen).andExpect(status().isAccepted()).andReturn();
+
+		assertThat(ids(result, "$.saved")).containsExactly(idOf(secondScreen));
+		assertThat(ids(result, "$.duplicates")).isEmpty();
+		assertThat(this.jdbc.queryForObject("""
+				select count(*) from "behaviorEvent"
+				where "consumerId" = ? and "productId" = ? and "eventType" = 'impression'
+				""", Integer.class, this.consumerId, this.productId)).isEqualTo(2);
 	}
 
 	@Test
@@ -612,6 +693,13 @@ class BehaviorEventApiTests {
 
 	private Map<String, Object> view() {
 		return event(BehaviorEventType.PRODUCT_VIEW);
+	}
+
+	private Map<String, Object> impressionOf(UUID productId, int presentedPrice) {
+		Map<String, Object> event = event(BehaviorEventType.IMPRESSION);
+		event.put("productId", productId.toString());
+		event.put("presentedPrice", presentedPrice);
+		return event;
 	}
 
 	/**
