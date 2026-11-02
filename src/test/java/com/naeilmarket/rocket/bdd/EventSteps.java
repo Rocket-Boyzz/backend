@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.bdd;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -21,8 +22,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import com.jayway.jsonpath.JsonPath;
+import com.naeilmarket.rocket.common.idempotency.IdempotencyService;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
+import com.naeilmarket.rocket.event.entity.BehaviorEventType;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,10 +36,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * features/event.feature의 문장과, features/product-register.feature에서 등록 건 D1에 이벤트를 보내는 문장(TC-REG-007)을
  * 둔다. D1은 {@link ProductRegisterSteps}가 준비하고, 여기서는 주입받아 D1의 id만 읽는다.
  * 소비자 C1·상품 A·이벤트 id는 시나리오마다 새로 만들어 다른 테스트 데이터와 섞이지 않게 한다.
+ * <p>
+ * 가상 구매는 POST /events가 받지 않고(400) 가상 주문 API가 주문 저장과 같은 트랜잭션에서 기록한다(공통 ADR-028, ROC-117).
+ * 그래서 TC-EVT-001의 "가상 구매 이벤트를 보내면"은 가상 주문 요청으로 보내고(QA 확인 이슈 backend #58), 그 시나리오의
+ * "저장된 이벤트"는 그 주문으로 기록된 구매 이벤트다.
  */
 public class EventSteps {
 
 	private static final String EVENTS = "/api/v1/events";
+
+	private static final String VIRTUAL_ORDERS = "/api/v1/virtual-orders";
 
 	private static final String OCCURRED_AT = "2026-10-20T05:58:10Z";
 
@@ -62,11 +71,14 @@ public class EventSteps {
 
 	private int presentedPrice;
 
-	/** 마지막으로 보낸 이벤트의 id("그 이벤트 ID", "저장된 이벤트"). */
+	/** 마지막으로 POST /events로 보낸 이벤트의 id("그 이벤트 ID", "저장된 이벤트"). */
 	private UUID lastEventId;
 
-	/** 이 시나리오에서 받은 응답(보낸 순서). */
+	/** 이 시나리오에서 받은 응답(보낸 순서). 가상 구매로 보낸 가상 주문의 응답도 담는다. */
 	private final List<MvcResult> responses = new ArrayList<>();
+
+	/** 가상 구매로 보낸 가상 주문의 응답. 보내지 않았으면 null. */
+	private MvcResult orderResult;
 
 	/** 문장에서 이름(E1 등)으로 가리킨 이벤트의 처음 보낸 값. */
 	private final Map<String, Map<String, Object>> namedEvents = new HashMap<>();
@@ -76,9 +88,9 @@ public class EventSteps {
 	}
 
 	/**
-	 * 예: "20대 여성 소비자 C1이 로그인해 있고". 연령대는 그대로("20대"), 성별은 저장 값("여"·"남")으로 받는다.
+	 * 예: "20대 여성 소비자 C1이 로그인해 있고". 연령대는 그대로("20대"·"50대+"), 성별은 저장 값("여"·"남")으로 받는다.
 	 */
-	@Given("^(\\d+대|60세 이상) (여|남)성 소비자 C1이 로그인해 있고$")
+	@Given("^(\\d+대\\+?) (여|남)성 소비자 C1이 로그인해 있고$")
 	public void consumerLoggedIn(String ageGroup, String gender) {
 		this.consumerId = this.jdbc.queryForObject("""
 				insert into consumer (nickname, "ageGroup", gender) values (?, ?, ?) returning id
@@ -102,6 +114,20 @@ public class EventSteps {
 				  "mainProductImageId", status)
 				values ('existing', ?, '상품 A', ?, '1개', '설명', ?, 'listed') returning id
 				""", UUID.class, categoryId, this.presentedPrice, imageId);
+	}
+
+	/**
+	 * 예: "C1이 상품 A에서 장바구니 담기 이벤트를 보내면". 행동은 Examples의 이름 그대로 받는다. 상세 조회·장바구니 담기는
+	 * POST /events로 이벤트 한 건을 보내고, 가상 구매는 상품 A 1개를 바로 구매하는 가상 주문을 보낸다(클래스 설명 참고).
+	 */
+	@When("C1이 상품 A에서 {} 이벤트를 보내면")
+	public void sendBehavior(String behavior) throws Exception {
+		switch (behavior) {
+			case "상세 조회" -> send(List.of(eventOf(BehaviorEventType.PRODUCT_VIEW)));
+			case "장바구니 담기" -> send(List.of(eventOf(BehaviorEventType.CART_ADD)));
+			case "가상 구매" -> orderOneOfProductA();
+			default -> throw new IllegalArgumentException("지원하지 않는 행동: " + behavior);
+		}
 	}
 
 	@Given("C1이 이벤트 ID {word}로 상품 A 상세 조회 이벤트를 보냈고")
@@ -178,11 +204,49 @@ public class EventSteps {
 			.isEqualTo(expected);
 	}
 
+	/**
+	 * 예: "저장된 cart_add 이벤트는 1건이다". 이 시나리오의 소비자 C1·상품 A로 저장된 그 종류의 이벤트를 센다. 모르는 종류면
+	 * 0건으로 통과하지 않게 실패한다.
+	 */
+	@Then("저장된 {word} 이벤트는 {int}건이다")
+	public void savedCountOfType(String eventType, int expected) throws Exception {
+		BehaviorEventType type = BehaviorEventType.fromCode(eventType)
+			.orElseThrow(() -> new IllegalArgumentException("모르는 이벤트 종류: " + eventType));
+		assertLastAccepted();
+		assertThat(this.jdbc.queryForObject("""
+				select count(*) from "behaviorEvent" where "consumerId" = ? and "productId" = ? and "eventType" = ?
+				""", Integer.class, this.consumerId, this.productId, type.code()))
+			.isEqualTo(expected);
+	}
+
+	/**
+	 * 여섯 값이 모두 있는지(null이 아닌지) 보고, 테스트가 아는 값은 맞는지도 본다. 이벤트 ID는 "저장된 이벤트"의 id, 소비자는
+	 * C1, 상품은 A, 제시 가격은 Background의 가격, 발생 시각은 보낸 값(가상 구매는 주문 시각, ADR-028)이다. 수신 시각은 서버
+	 * 시각이라 있는지만 본다.
+	 */
+	@Then("저장된 이벤트에 이벤트 ID, 소비자 ID, 상품 ID, 제시 가격, 발생 시각, 수신 시각이 모두 있다")
+	public void savedCommonAttributes() throws Exception {
+		assertLastAccepted();
+		UUID eventId = storedEventId();
+		Map<String, Object> row = this.jdbc.queryForMap("""
+				select id, "consumerId", "productId", "presentedPrice", "occurredAt", "receivedAt"
+				from "behaviorEvent" where id = ?
+				""", eventId);
+		assertThat(row.values()).hasSize(6).doesNotContainNull();
+		assertThat(row).containsEntry("id", eventId)
+			.containsEntry("consumerId", this.consumerId)
+			.containsEntry("productId", this.productId)
+			.containsEntry("presentedPrice", this.presentedPrice);
+		OffsetDateTime occurredAt = this.jdbc.queryForObject(
+				"select \"occurredAt\" from \"behaviorEvent\" where id = ?", OffsetDateTime.class, eventId);
+		assertThat(occurredAt.toInstant()).isEqualTo(sentOccurredAt());
+	}
+
 	@Then("저장된 이벤트의 연령대는 {word}이고 성별은 {word}다")
-	public void savedProfile(String ageGroup, String gender) {
-		assertThat(lastResponse().getResponse().getStatus()).isEqualTo(202);
+	public void savedProfile(String ageGroup, String gender) throws Exception {
+		assertLastAccepted();
 		Map<String, Object> row = this.jdbc.queryForMap(
-				"select \"consumerId\", \"ageGroup\", gender from \"behaviorEvent\" where id = ?", this.lastEventId);
+				"select \"consumerId\", \"ageGroup\", gender from \"behaviorEvent\" where id = ?", storedEventId());
 		assertThat(row).containsEntry("consumerId", this.consumerId)
 			.containsEntry("ageGroup", ageGroup)
 			.containsEntry("gender", gender);
@@ -228,9 +292,13 @@ public class EventSteps {
 	}
 
 	private Map<String, Object> productViewEvent() {
+		return eventOf(BehaviorEventType.PRODUCT_VIEW);
+	}
+
+	private Map<String, Object> eventOf(BehaviorEventType type) {
 		Map<String, Object> event = new LinkedHashMap<>();
 		event.put("id", UUID.randomUUID().toString());
-		event.put("eventType", "product_view");
+		event.put("eventType", type.code());
 		event.put("productId", this.productId.toString());
 		event.put("presentedPrice", this.presentedPrice);
 		event.put("occurredAt", OCCURRED_AT);
@@ -247,8 +315,57 @@ public class EventSteps {
 			.andReturn());
 	}
 
+	/** 상품 A 1개를 바로 구매한다. 가상 주문은 Idempotency-Key가 필수다(ROC-126). 브라우저처럼 주문마다 새 키를 보낸다. */
+	private void orderOneOfProductA() throws Exception {
+		String body = """
+				{"purchasePath":"direct","items":[{"productId":"%s","quantity":1}]}""".formatted(this.productId);
+		String token = this.tokens.issueAccessToken(this.consumerId, AccountRole.CONSUMER);
+		this.orderResult = this.mvc
+			.perform(post(VIRTUAL_ORDERS).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+				.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+			.andReturn();
+		this.responses.add(this.orderResult);
+	}
+
+	private boolean lastSentIsOrder() {
+		return lastResponse() == this.orderResult;
+	}
+
+	/** 마지막 요청이 받아들여졌는지 본다. 가상 구매는 가상 주문 API의 201, 나머지는 POST /events의 202다. */
+	private void assertLastAccepted() throws Exception {
+		MvcResult last = lastResponse();
+		assertThat(last.getResponse().getStatus()).as(body(last)).isEqualTo(lastSentIsOrder() ? 201 : 202);
+	}
+
+	/**
+	 * "저장된 이벤트"의 id. POST /events로 보냈으면 보낸 id이고, 가상 구매는 서버가 id를 만들므로 그 주문(virtualOrderId)으로
+	 * 찾는다. 상품 1종 주문이라 구매 이벤트는 1건이다.
+	 */
+	private UUID storedEventId() throws Exception {
+		if (!lastSentIsOrder()) {
+			return this.lastEventId;
+		}
+		UUID orderId = UUID.fromString(JsonPath.read(body(this.orderResult), "$.id"));
+		return this.jdbc.queryForObject("select id from \"behaviorEvent\" where \"virtualOrderId\" = ?", UUID.class,
+				orderId);
+	}
+
+	/** 저장돼야 할 발생 시각. POST /events로 보냈으면 보낸 occurredAt, 가상 구매는 주문 createdAt이다(ADR-028). */
+	private Instant sentOccurredAt() throws Exception {
+		if (!lastSentIsOrder()) {
+			return Instant.parse(OCCURRED_AT);
+		}
+		return Instant.parse(JsonPath.read(body(this.orderResult), "$.createdAt"));
+	}
+
 	private MvcResult lastResponse() {
 		return this.responses.get(this.responses.size() - 1);
+	}
+
+	private static String body(MvcResult response) throws Exception {
+		return response.getResponse().getContentAsString(StandardCharsets.UTF_8);
 	}
 
 	private static List<String> idsIn(MvcResult response, String path) throws Exception {

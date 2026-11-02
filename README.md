@@ -62,28 +62,34 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/hello?name=장보기왕` | 샘플 API |
 | `POST http://localhost:8080/api/v1/hello` (`{"name":"장보기왕"}`) | 요청 본문 검증 샘플 |
 | `http://localhost:8080/actuator/health` | 상태 확인 |
+| `POST http://localhost:8080/api/v1/companies/bizno-check` | 기업 가입 1단계(비회원, `{ name, bizRegNo }`). 회사명·사업자등록번호 형식·검증 숫자·중복 확인. 200 `{ available: true, maskedBizRegNo }`, 계정은 만들지 않음. 오류는 가입과 같은 `COMPANY_NAME_REQUIRED`·`INVALID_BIZ_REG_NO`·409 `BIZ_REG_NO_TAKEN` |
 | `POST http://localhost:8080/api/v1/companies` | 기업 가입(비회원). 201 `{ accessToken, tokenType, company: { id, name, maskedBizRegNo } }` + refreshToken 쿠키 |
 | `POST http://localhost:8080/api/v1/companies/login` | 기업 로그인(`{ loginId, password }`). 200, 응답은 가입과 같음 |
 | `POST http://localhost:8080/api/v1/operators/login` | 운영자 로그인. 200 `{ accessToken, tokenType, operator: { id, loginId } }` + refreshToken 쿠키 |
 | `POST http://localhost:8080/api/v1/auth/refresh` | refreshToken 쿠키로 accessToken 재발급. 200 `{ accessToken, tokenType }` |
 | `POST http://localhost:8080/api/v1/auth/logout` | refreshToken 쿠키 삭제. 204 |
 | `POST http://localhost:8080/api/v1/consumers/oauth/{provider}` | 소비자 소셜 로그인(kakao·naver·google, `{ code, redirectUri, state }`). 기존 소비자 200 `{ accessToken, tokenType, consumer: { id, nickname, ageGroup, gender }, isNew: false, profileComplete: true }` + refreshToken 쿠키, 처음 온 소비자 200 `{ signupToken, isNew: true, profileComplete: false }` |
-| `PUT http://localhost:8080/api/v1/consumers/me/profile` | 가입 완료(`Authorization: Bearer {signupToken}`, `{ nickname, ageGroup, gender }`). 200 `{ id, nickname, ageGroup, gender, profileComplete: true, accessToken, tokenType }` + refreshToken 쿠키 |
+| `PUT http://localhost:8080/api/v1/consumers/me/profile` | 가입 완료(`Authorization: Bearer {signupToken}`, `{ nickname, ageGroup, gender }`, `ageGroup`은 10대·20대·30대·40대·50대+, `gender`는 여·남). 200 `{ id, nickname, ageGroup, gender, profileComplete: true, accessToken, tokenType }` + refreshToken 쿠키 |
 | `GET http://localhost:8080/api/v1/consumers/me` | 내 계정(소비자). 200 `{ id, nickname, ageGroup, gender, profileComplete: true }` |
 | `POST http://localhost:8080/api/v1/product-drafts` | 등록 건 생성(기업, `{ entryPath: analysis\|direct }`). 201 `{ id, entryPath, status, latestProductRevisionId, productId, createdAt }` |
 | `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/product-drafts/{productDraftId}` | 자사 등록 건 상세(기업). 200 `{ id, entryPath, status, productId, latestRevision, latestProductCheck, reviews, updatedAt }` |
 | `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck: { result, hits, checkedAt }, createdAt }`. 저장 때마다 문구 검사(아래 「문구 검사」). 금지어가 있어도 저장은 201(`result: "fail"`). 승인된 등록 건(상품을 내린 것 포함)이면 409 `PRODUCT_LISTED`(확인 순서 404 → 403 → 409 → 입력 검증). 심사 대기(pending) 중 저장은 허용 |
-| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/submit` | 진열 요청(기업, 헤더 `Idempotency-Key` 필수). 201 `{ productReviewId, productDraftId, status: "pending", message }`. 필수 정보·대표 이미지가 없으면 400 `REQUIRED_FIELD_MISSING`, 최신 수정본의 최신 문구 검사가 pass가 아니면 400 `CONTENT_CHECK_FAILED`(`details.hits`). 승인된 등록 건이면 409 `PRODUCT_LISTED`(재심사 없음, 같은 키 재요청은 처음 응답 재생) |
+| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/submit` | 진열 요청(기업, 헤더 `Idempotency-Key` 필수). 201 `{ productReviewId, productDraftId, status: "pending", message }`. 필수 정보·대표 이미지가 없으면 400 `REQUIRED_FIELD_MISSING`, 최신 수정본의 최신 문구 검사가 pass가 아니면 400 `CONTENT_CHECK_FAILED`(`details.hits`). 승인된 등록 건이면 409 `PRODUCT_LISTED`(재심사 없음, 같은 키 재요청은 처음 응답 재생). 반려된 등록 건은 반려된 심사의 대상 수정본 이후에 저장한 수정본이 최신이면(심사 대기 중 저장 포함) 새 키로 다시 요청할 수 있음(아니면 409 `CONFLICT`) |
 | `GET http://localhost:8080/api/v1/operator/product-reviews?status=&companyId=&cursor=&size=` | 운영자 심사 목록(운영자). 200 `{ items: [{ id, company: { id, name }, productName, status, submittedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}` | 운영자 심사 상세(운영자). 200 `{ id, status, submittedAt, reviewedAt, reason, company, productDraftId, revision, mainProductImage, latestProductCheck, history }` |
-| `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/approve` | 승인(운영자). 진열 상품을 만든다. 200 `{ productReviewId, status, productDraftStatus, productId, listedAt }`. 반려는 ROC-130 |
+| `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/approve` | 승인(운영자). 진열 상품을 만든다. 200 `{ productReviewId, status, productDraftStatus, productId, listedAt }` |
+| `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/reject` | 반려(운영자, `{ reason }`). 200 `{ productReviewId, status: "rejected", productDraftStatus: "rejected" }`. 사유는 앞뒤 공백을 지워 저장하고 기업 등록 건 상세 `reviews[].reason`에 그대로 보임. 사유 없음·공백뿐 400 `REASON_REQUIRED`, 500자 초과 400 `INVALID_INPUT`(`fields` reason), 없는 심사 404 `NOT_FOUND`, 이미 처리된 심사 409 `REVIEW_ALREADY_DECIDED` |
 | `POST http://localhost:8080/api/v1/product-images` | 대표 이미지 업로드(기업, `multipart/form-data` 파트 `file` 1개). 201 `{ id, imageType: upload, mimeType, byteSize, url, createdAt }`. JPG·PNG·WebP(내용·최소 구조로 판정), 최대 5MB |
-| `GET http://localhost:8080/api/v1/products?categoryId=&keyword=&cursor=&size=` | 장보기 상품 목록(소비자·운영자). 200 `{ items: [{ id, productType, categoryId, name, price, unitLabel, imageUrl }], nextCursor }`. `status = listed`만, `listedAt`·`id` 내림차순, `size` 기본 20(1~100). `imageUrl` = `rocket.storage.public-base-url` + "/" + 대표 이미지 storageKey. 기업 토큰은 403 `FORBIDDEN` |
+| `GET http://localhost:8080/api/v1/products?categoryId=&keyword=&cursor=&size=` | 장보기 상품 목록(소비자·운영자). 200 `{ items: [{ id, productType, categoryId, name, price, unitLabel, imageUrl }], nextCursor }`. `status = listed`만, `listedAt`·`id` 내림차순, `size` 기본 20(1~100). `categoryId`는 하위 카테고리 상품 포함(없는 카테고리는 빈 목록), `keyword`는 상품명 또는 `keywords` 부분 일치(대소문자 무시, 앞뒤 공백 제거 뒤 50자 이하, 51자 이상 400 `INVALID_INPUT`(fields keyword), ROC-125). `imageUrl` = `rocket.storage.public-base-url` + "/" + 대표 이미지 storageKey. 기업 토큰은 403 `FORBIDDEN` |
 | `GET http://localhost:8080/api/v1/products/{productId}` | 장보기 상품 상세(소비자·운영자). 200 목록 항목 + `description`. 없거나 진열 중이 아니면 404 `PRODUCT_NOT_FOUND` |
-| `POST http://localhost:8080/api/v1/events` | 행동 이벤트 묶음 수집(소비자, `{ events: [{ id, eventType, productId, presentedPrice, occurredAt }] }`). `eventType`은 impression·product_view·cart_add만 받음. virtual_purchase는 가상 주문 API가 주문 저장과 같은 트랜잭션에서 기록하므로 여기서는 거절하고, `quantity`·`virtualOrderId`도 받지 않음(ADR-028). 202 `{ saved, duplicates }`: 이미 저장된 id와 같은 묶음에서 두 번째 이후로 나온 id는 내용을 비교하지 않고 duplicates(ADR-026). consumerId·ageGroup·gender·categoryId·receivedAt은 서버가 채우고 보내도 무시. 필수값·형식이 틀리거나(occurredAt은 시간대가 있는 ISO 8601, UTC 연도 0001~9999) virtual_purchase·없는 상품이 있으면 400 `INVALID_EVENT`(`details.eventIds`, id를 읽을 수 없는 이벤트는 `details.eventIndexes`)로 묶음 전체를 저장하지 않음. UUID는 대문자도 받지만 응답의 `saved`·`duplicates`·`details.eventIds`에는 소문자 표준형으로 돌려줌. 탈퇴 소비자 403 `ACCOUNT_WITHDRAWN`, 토큰의 소비자 행이 없으면 401 `UNAUTHORIZED` |
+| `PATCH http://localhost:8080/api/v1/company/products/{productId}` | 자사 상품 내리기(기업, `{ "status": "hidden" }`, 승인 없음). 200 `{ id, name, price, status: "hidden", listedAt, productDraftId }`. 이미 내린 상품도 200(바꾸지 않음). 확인 순서 기업 아님 403 `FORBIDDEN` → 없는 상품 404 `PRODUCT_NOT_FOUND` → 다른 기업·기업과 연결되지 않은 기존 상품 403 `FORBIDDEN_COMPANY` → `status`가 `hidden`이 아니거나 없음·본문 없음 400 `INVALID_STATUS`(다시 진열 `listed`도 400). 본문이 JSON이 아니면 400 `INVALID_INPUT`. 본문이 있는데 `Content-Type`이 없거나 `text/plain` 등이면 컨트롤러 전에 415 `UNSUPPORTED_MEDIA_TYPE`(404·403보다 먼저) |
+| `GET http://localhost:8080/api/v1/company/products/{productId}/metrics?from=&to=&unit=` | 자사 상품 핵심 지표(기업, ROC-134). 200 `{ productId, range: { from, to, unit, timezone: "Asia/Seoul" }, collection: { listedAt, basis }, core: { views, purchases, uniqueViewers, uniqueBuyers }, conversionRate }`. 원천은 `behaviorEvent`의 `product_view`·`virtual_purchase`만(impression·cart_add 제외, 탈퇴 소비자 포함). `conversionRate` = 고유 구매자 ÷ 고유 조회자, 0~1, 소수 셋째 자리 HALF_UP(끝의 0 제거), 고유 조회자 0이면 `null`. `from`·`to`는 `YYYY-MM-DD`(Asia/Seoul, 양 끝 포함), 생략한 쪽은 운영 기간(진열일 ~ 오늘)으로 채우고 운영 기간과 겹치는 부분만 세서 `range`에 그 기간을 돌려줌. 겹치지 않으면 200 core 0·`conversionRate` null(`range`는 요청 기간). `unit`은 day(기본)·week, 값을 돌려주기만 함. 내린 상품도 조회. 확인 순서 토큰 없음 401 `UNAUTHORIZED`·기업 아님 403 `FORBIDDEN` → 형식이 틀린 productId 400 `INVALID_INPUT` → 없는 상품 404 `PRODUCT_NOT_FOUND` → 다른 기업·기존 상품 403 `FORBIDDEN_COMPANY` → 날짜 형식 오류·`from > to` 400 `INVALID_RANGE`(`details.fields`) → `unit` 오류 400 `INVALID_INPUT`. `trend`·`segments`·`smallSample`은 ROC-135~137 |
+| `GET http://localhost:8080/api/v1/virtual-orders?cursor=&size=` | 내 가상 주문 목록(소비자, ROC-128). 200 `{ items: [POST 주문 응답과 같은 모양 { id, orderNo, purchasePath, totalAmount, payLabel, items: [{ productId, productName, presentedPrice, quantity }], createdAt }], nextCursor }`. 본인 주문만, `createdAt`·`id` 내림차순, `size` 기본 20(1~100). 틀린 `cursor`·`size`는 400 `INVALID_INPUT`(`details.fields`에 모두). 항목은 주문 당시 스냅샷이고 요청 순서(`position`) |
+| `GET http://localhost:8080/api/v1/virtual-orders/{virtualOrderId}` | 내 가상 주문 상세(소비자, ROC-128). 200 POST 주문 응답과 같은 모양. 확인 순서 기업·운영자 403 `CONSUMER_ONLY` → 토큰의 소비자 없음 401·탈퇴 403 `ACCOUNT_WITHDRAWN` → 형식 틀린 ID 400 `INVALID_INPUT` → 없는 주문 404 `ORDER_NOT_FOUND` → 다른 소비자의 주문 403 `FORBIDDEN_ORDER`(주문 내용 없음). 상품을 내리거나 이름·가격이 바뀌어도 주문 당시 값 |
+| `POST http://localhost:8080/api/v1/events` | 행동 이벤트 묶음 수집(소비자, `{ events: [{ id, eventType, productId, presentedPrice, occurredAt }] }`). `eventType`은 impression·product_view·cart_add만 받음. virtual_purchase는 가상 주문 API가 주문 저장과 같은 트랜잭션에서 기록하므로 여기서는 거절하고, `quantity`·`virtualOrderId`도 받지 않음(ADR-028). 202 `{ saved, duplicates }`: 이미 저장된 id와 같은 묶음에서 두 번째 이후로 나온 id는 내용을 비교하지 않고 duplicates(ADR-026). consumerId·ageGroup·gender·categoryId·receivedAt은 서버가 채우고 보내도 무시. 필수값·형식이 틀리거나(occurredAt은 시간대가 있는 ISO 8601, UTC 연도 0001~9999) virtual_purchase·없거나 내린(hidden) 상품이 있으면 400 `INVALID_EVENT`(내리기 전에 저장된 id를 내린 뒤 다시 보내도 duplicates가 아니라 400, 저장된 행은 그대로)(`details.eventIds`, id를 읽을 수 없는 이벤트는 `details.eventIndexes`)로 묶음 전체를 저장하지 않음. UUID는 대문자도 받지만 응답의 `saved`·`duplicates`·`details.eventIds`에는 소문자 표준형으로 돌려줌. 탈퇴 소비자 403 `ACCOUNT_WITHDRAWN`, 토큰의 소비자 행이 없으면 401 `UNAUTHORIZED` |
 
-상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에, 진열 중 수정·재심사 차단(`PRODUCT_LISTED`)은 `docs/adr/2026-10-29-listed-product-edit-lock.md`에, 장보기 상품 목록·상세의 노출 범위·필터·페이지네이션은 `docs/adr/2026-10-29-shopping-product-api.md`에 있습니다.
+상품 등록 건 API의 범위·검증 순서·목록 페이지네이션(임시)은 `docs/adr/2026-10-29-product-draft-api.md`에, 진열 요청·심사의 범위·확인 순서·상세 응답 모양은 `docs/adr/2026-10-29-product-review-submit-approve.md`에, 문구 검사 규칙은 `docs/adr/2026-10-29-content-check.md`에, 진열 중 수정·재심사 차단(`PRODUCT_LISTED`)은 `docs/adr/2026-10-29-listed-product-edit-lock.md`에, 장보기 상품 목록·상세의 노출 범위·필터·페이지네이션은 `docs/adr/2026-10-29-shopping-product-api.md`에, 검색 조건(categoryId 하위 카테고리 포함, keyword 상품명·keywords 검색과 50자 상한)은 `docs/adr/2026-11-02-shopping-search.md`에, 상품 내리기와 내린 상품의 공개 조회·이벤트·주문 차단은 `docs/adr/2026-11-02-product-hide.md`에, 상품 지표의 범위·산식·기간·전환율 반올림·확인 순서는 `docs/adr/2026-11-02-dashboard-core-metrics.md`에 있습니다.
 
 ## 문구 검사 (금지어, ROC-129)
 
@@ -120,13 +126,19 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 - 테스트 상품의 진열 상품(`product`) 행은 운영자 승인 때만 생깁니다. 승인 전 등록 건에는 행이 없습니다(BR-002, AC-07).
 - 공개 상품 API(`GET /products`, `GET /products/{id}`)는 `product.status = 'listed'`인 상품만 돌려주고, 소비자 응답에 `companyId`·회사명을 넣지 않습니다(BR-003). `product` 표에는 브랜드·회사명 컬럼이 없습니다.
-- 진열된 상품의 내용은 수정하지 않습니다(BR-018, ADR-006). `Product` 엔티티에는 내용 필드 setter가 없고, 승인된 등록 건의 수정본 저장·진열 재요청은 409 `PRODUCT_LISTED`입니다(ROC-132). 상품 내리기(`status = hidden`, ROC-131) 외의 product 수정 경로를 만들지 않습니다.
+- 진열된 상품의 내용은 수정하지 않습니다(BR-018, ADR-006). `Product` 엔티티에는 내용 필드 setter가 없고, 승인된 등록 건의 수정본 저장·진열 재요청은 409 `PRODUCT_LISTED`입니다(ROC-132). 상품 내리기(`Product.hide`, `status = hidden`, ROC-131) 외의 product 수정 경로를 만들지 않습니다.
+- 기업은 진열 중인 자사 상품을 승인 없이 내릴 수 있습니다(`PATCH /company/products/{productId}`, FR-048, ROC-131). 행은 지우지 않고 `status`만 `hidden`으로 바꿉니다(ADR-006). 결정 기록: `docs/adr/2026-11-02-product-hide.md`.
+  - 내린 상품은 장보기 목록·검색에서 빠지고 상세는 404 `PRODUCT_NOT_FOUND`입니다(`status = 'listed'`만 조회).
+  - 내린 뒤의 행동 이벤트는 없는 상품과 같이 400 `INVALID_EVENT`(`details.eventIds`)로 묶음 전체를 거부하고, 가상 주문은 400 `PRODUCT_NOT_LISTED`입니다.
+  - 상품 확인이 id 중복 판정보다 먼저라, 내리기 전에 이미 저장된 이벤트를 내린 뒤 같은 id로 다시 보내도 202 `duplicates`가 아니라 400 `INVALID_EVENT`입니다. 저장된 행은 그대로 남습니다.
+  - 내리기 전에 저장된 행동 이벤트·가상 주문은 그대로 남아 대시보드 집계에 쓰입니다.
+  - 다시 진열(hidden → listed)하지 않습니다. 등록 건은 `approved`로 남아 수정본 저장·진열 요청도 계속 409 `PRODUCT_LISTED`입니다.
 
 ## 중복 요청 방지 (Idempotency-Key)
 
 결정 기록: `docs/adr/2026-10-29-product-review-submit-approve.md`. 근거는 공통 ADR-012.
 
-진열 요청과 가상 주문은 `Idempotency-Key` 헤더를 받습니다(가상 주문은 ROC-126에서 연결하며, 그 전까지는 헤더를 읽지 않습니다). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
+진열 요청과 가상 주문은 `Idempotency-Key` 헤더가 필수입니다(가상 주문: ROC-126, `docs/adr/2026-11-02-virtual-order-idempotency.md`). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 예외: V5(ROC-128) 전에 만든 가상 주문을 재생하면 항목이 `productName` 순서로 나와 처음 응답과 항목 순서가 다를 수 있습니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
 
 | 경우 | 응답 |
 |---|---|
@@ -169,12 +181,12 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 ## DB 스키마
 
-**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (표 16개, 컬럼 129개, 외래 키 25개. ERD, 영역별 표 카드, 표·컬럼 검색)
+**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (표 16개, 컬럼 130개, 외래 키 25개. ERD, 영역별 표 카드, 표·컬럼 검색)
 
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
-- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선)입니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128)입니다.
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -185,7 +197,7 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 결정 기록: `docs/adr/2026-10-29-jwt-auth.md`.
 
-- 위 표의 가입·로그인·갱신·로그아웃(소셜 로그인 포함), 샘플 API, `/actuator/health`와 아직 구현 전인 `POST /api/v1/companies/bizno-check`만 인증 없이 부릅니다. 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
+- 위 표의 가입·로그인·갱신·로그아웃(소셜 로그인 포함), 샘플 API, `/actuator/health`만 인증 없이 부릅니다(가입 1단계 `POST /api/v1/companies/bizno-check` 포함). 나머지는 `Authorization: Bearer {accessToken}`이 필요합니다.
 - 예외: 가입 완료 `PUT /api/v1/consumers/me/profile`만 가입용 토큰(signupToken, 10분)도 받습니다. signupToken을 다른 경로에 보내면 401입니다. 이미 가입한 소비자의 accessToken으로 부르면 409 `CONFLICT`입니다.
 - accessToken은 30분, refreshToken은 14일입니다(`rocket.jwt.*`). refreshToken은 HttpOnly·Secure·SameSite=Lax 쿠키(Path=`/api/v1/auth`)로만 주고, 갱신 때는 accessToken만 새로 줍니다.
 - 토큰이 없거나 만료·잘못됐으면 401 `UNAUTHORIZED`(공통 오류 형식)입니다.
@@ -234,8 +246,9 @@ Spring Security가 컨트롤러보다 먼저 역할을 거릅니다. 아직 구�
 ```java
 @GetMapping("/api/v1/company/products/{productId}/metrics")
 MetricsResponse metrics(@PathVariable UUID productId, @AuthenticationPrincipal AuthenticatedAccount account) {
-	// 없는 자원은 각 API의 404 코드(명세 오류 표, 아직 ErrorCode에 없으면 API를 만들 때 추가)로 응답한다. 여기서는 공통 NOT_FOUND.
-	Product product = products.findById(productId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+	// 없는 자원은 각 API의 404 코드(명세 오류 표, 아직 ErrorCode에 없으면 API를 만들 때 추가)로 응답한다. 상품은 PRODUCT_NOT_FOUND.
+	// 실제 구현: dashboard/service/ProductMetricsService(ROC-134)
+	Product product = products.findById(productId).orElseThrow(() -> new BusinessException(ErrorCode.PRODUCT_NOT_FOUND));
 	Ownership.requireOwnedBy(account, product.getCompanyId()); // 응답을 만들기 전에
 	return metricsService.metricsOf(product);
 }
@@ -285,13 +298,57 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 - 업무 규칙 오류는 서비스 코드에서 `throw new BusinessException(ErrorCode.XXX)`로 던집니다.
 - 기능별 오류 코드(`REQUIRED_FIELD_MISSING`, `FORBIDDEN_COMPANY`, `REVIEW_ALREADY_PENDING` 등)는 API 명세서의 각 API 오류 표를 보고 `ErrorCode`에 추가합니다.
 
+## 로그
+
+결정 기록: `docs/adr/2026-11-02-request-error-logging.md`. 근거는 공통 ADR-018·ADR-019, API 명세서 §13.
+
+요청을 처리하는 동안 남긴 줄 앞에는 그 요청의 `requestId`가 붙습니다(`logging.pattern.level=%5p [%X{requestId:-}]`). 기동·종료 로그처럼 요청 밖에서 남긴 줄과, 필터 밖으로 나간 예외를 컨테이너(Tomcat)가 남기는 오류 로그는 `[]`처럼 requestId가 비어 있을 수 있습니다. 그런 예외는 `AccessLogFilter`가 requestId를 붙여 ERROR로 한 번 더 남깁니다. 형식은 텍스트 그대로이고, JSON 전환과 보관 기간은 아직 정하지 않았습니다.
+
+| 언제 | 레벨·로거 | 형식 |
+|---|---|---|
+| 모든 요청이 끝날 때(접근 로그) | INFO `access` (`/actuator/**`는 DEBUG) | `GET /api/v1/products 200 12ms`, 오류 응답이면 끝에 ` code=PRODUCT_NOT_FOUND` |
+| 4xx 오류 응답(Security 단계 401·403 포함) | WARN `GlobalExceptionHandler` | `code=PRODUCT_NOT_FOUND reason=상품을 찾을 수 없습니다.`, 검증 오류는 `code=INVALID_INPUT reason=MethodArgumentNotValidException fields=[name]` |
+| 5xx 오류 응답 | ERROR `GlobalExceptionHandler` + 스택 | `code=INTERNAL_ERROR Unhandled exception`, 업무 오류는 `code=UPLOAD_FAILED reason=…` |
+| 예외 처리기에 닿기 전 필터에서 난 예외 | ERROR `AccessLogFilter` + 스택 | `Request failed outside the exception handler`, 접근 로그는 500 |
+
+```
+2026-11-02T11:40:12.345+09:00  WARN [req_25772636bf21] … c.n.r.c.error.GlobalExceptionHandler : code=PRODUCT_NOT_FOUND reason=상품을 찾을 수 없습니다.
+2026-11-02T11:40:12.346+09:00  INFO [req_25772636bf21] … access                               : GET /api/v1/products/e0260c90-… 404 9ms code=PRODUCT_NOT_FOUND
+```
+
+**남기지 않는 것** (기본 로그 레벨 기준)
+- 접근 로그에는 요청·응답 본문, 헤더(`Authorization` 포함), 쿼리스트링, 쿠키(`refreshToken` 포함)를 남기지 않습니다. 접근 로그의 경로는 쿼리스트링을 뺀 값이고, 경로의 UUID는 남습니다. 라이브러리 로거를 DEBUG·TRACE로 켜면 요청 URL(쿼리스트링 포함) 등이 따로 찍힐 수 있습니다(아래 「운영에서 켜지 않는 로그 레벨」).
+- 비밀번호, 사업자등록번호 원문(하이픈 유무 모두), accessToken·refreshToken·signupToken, 소셜 로그인 인가 code·제공자 토큰·client secret, API 키
+- 오류 `details`, 검증 오류의 입력 값과 거부 문구(필드 이름만 남김), Spring·Jackson 예외 메시지(요청 값이 섞여 예외 클래스 이름만 남김)
+- 토큰 검증 실패 이유는 DEBUG에서도 예외 클래스 이름과 OAuth2 오류 코드(`InvalidBearerTokenException invalid_token`, `BadJwtException`)만 남깁니다.
+- 비밀번호·사업자등록번호·토큰은 이 저장소(`com.naeilmarket.rocket`)·Spring Security DEBUG와 Spring Web TRACE를 켠 상태에서도 남지 않는 것을 테스트로 확인합니다(`RequestLoggingApiTests`). 그래서 토큰·비밀번호·사업자등록번호가 든 요청·응답 DTO는 `toString`에서 그 값을 가립니다. 새 DTO를 만들 때도 같게 합니다.
+
+새 로그를 추가할 때도 위 값을 넣지 않습니다. 예외 메시지를 그대로 남기기 전에 메시지에 요청 값이나 외부 응답 원문이 섞이는지 확인합니다.
+
+**운영에서 켜지 않는 로그 레벨**
+- `org.springframework.security` DEBUG 이하: 라이브러리 예외 메시지를 그대로 찍습니다.
+- `org.springframework.web` DEBUG 이하: 요청 URL(쿼리스트링 포함), 본문 객체, 컨트롤러 인자를 찍습니다.
+- `org.hibernate.orm.jdbc.bind` TRACE: SQL 바인딩 값(사업자등록번호 원문 등)을 그대로 찍습니다. 테스트 확인 대상에서도 뺐습니다.
+
+**requestId로 찾는 법**
+1. 프론트가 받은 오류 본문의 `error.requestId`나 응답 헤더 `X-Request-Id` 값을 받습니다.
+2. 로그에서 `[req_…]`로 검색하면 그 요청의 접근 로그(메서드·경로·상태·시간·code)와 WARN·ERROR(원인·스택)가 함께 나옵니다.
+
+```bash
+grep "\[req_25772636bf21\]" app.log
+```
+
+- 들어온 `X-Request-Id`는 쓰지 않고 요청마다 새로 만듭니다.
+
 ## 구조
 
 ```
 src/main/resources/db/migration/
 ├── V1__init_schema.sql                      초기 스키마(표 15개)
 ├── V2__idempotency_record.sql               멱등 요청 기록 "idempotencyRecord"(진열 요청·가상 주문 공용)
-└── V3__virtual_order_total_amount_bigint.sql 가상 주문 합계 "virtualOrder"."totalAmount" integer → bigint
+├── V3__virtual_order_total_amount_bigint.sql 가상 주문 합계 "virtualOrder"."totalAmount" integer → bigint
+├── V4__age_group_five_groups.sql            연령대 6구간 → 5구간(10대~40대, 50대+). 기존 50대·60세 이상 행은 50대+로 옮김
+└── V5__virtual_order_item_position.sql      가상 주문 항목 순서 "virtualOrderItem"."position"(요청 items 순서). 기존 행은 productName, productId 순으로 채움
 
 src/main/resources/content-check/
 └── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)
@@ -315,11 +372,12 @@ src/main/java/com/naeilmarket/rocket/
 │   ├── service/                             가입(ConsumerSignupService), 소셜 로그인(ConsumerOAuthLoginService), 가입 완료·내 계정(ConsumerAccountService)
 │   └── oauth/                               제공자 클라이언트(카카오·네이버·Google), 설정(rocket.oauth.*)
 ├── company/                                 기업: 가입·로그인 API(CompanyController)·서비스, Company 엔티티,
-│                                            사업자등록번호 형식·마스킹(entity/BizRegNo)
+│                                            사업자등록번호 형식·검증 숫자·마스킹(entity/BizRegNo)
 ├── operator/                                운영자: 로그인 API(OperatorController)·서비스, Operator 엔티티
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(service/TokenRefreshService)
 ├── category/                                카테고리 엔티티(읽기 전용)·Repository
-├── product/                                 진열 상품 엔티티(Product, 승인 때 생성)·Repository
+├── product/                                 진열 상품 엔티티(Product, 승인 때 생성, hide로 내리기)·Repository,
+│                                            자사 상품 내리기 API(controller/CompanyProductController, service/CompanyProductService)
 ├── productimage/                            대표 이미지 업로드
 │   ├── controller/ · dto/                   ProductImageController, ProductImageResponse
 │   ├── entity/ · persistence/               ProductImage, ProductImageRepository
@@ -344,11 +402,21 @@ src/main/java/com/naeilmarket/rocket/
 ├── virtualorder/                            가상 주문 저장. 실제 결제 없음, 같은 트랜잭션에서 품목마다 virtual_purchase 이벤트 기록(ROC-117, 공통 ADR-028)
 │   │                                        items 최대 50개(51개부터 400 INVALID_INPUT, fields: items), 합계 totalAmount는 long(bigint)
 │   │                                        (docs/adr/2026-10-30-virtual-order-limits.md)
-│   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse
-│   ├── persistence/                         엔티티 없이 JDBC로 저장(VirtualOrderStore), orderNo 일별 순번(VirtualOrderNumberGenerator)
-│   └── service/                             VirtualOrderService, 요청 검사(VirtualOrderRequestValidator)
+│   │                                        Idempotency-Key 필수: 같은 키·같은 본문은 주문 스냅샷으로 처음 201 재생, 다른 본문 409 CONFLICT,
+│   │                                        (V5 전 주문의 재생은 항목이 productName 순서라 처음 응답과 순서가 다를 수 있음)
+│   │                                        PRODUCT_NOT_LISTED는 details.productIds(docs/adr/2026-11-02-virtual-order-idempotency.md, ROC-126)
+│   │                                        본인 주문 목록·상세 조회, 항목은 position(요청 순서) 순(docs/adr/2026-11-02-virtual-order-lookup.md, ROC-128)
+│   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse·VirtualOrderListResponse
+│   ├── persistence/                         엔티티 없이 JDBC로 저장·조회(VirtualOrderStore), 목록 커서(VirtualOrderCursor), orderNo 일별 순번(VirtualOrderNumberGenerator)
+│   └── service/                             VirtualOrderService, 요청 검사(VirtualOrderRequestValidator), 요청 해시 정규화(VirtualOrderRequestHash)
+├── dashboard/                               기업 대시보드 상품 지표(ROC-134, docs/adr/2026-11-02-dashboard-core-metrics.md). 원천은 behaviorEvent뿐
+│   ├── controller/ · dto/                   ProductMetricsController, ProductMetricsResponse(range·collection·core·conversionRate, trend·segments는 ROC-135·136이 더함)
+│   ├── persistence/                         집계 SQL(ProductMetricsQuery: count·count(distinct) 한 번, 인덱스 productId·eventType·occurredAt)
+│   └── service/                             소유 확인·기간 해석(ProductMetricsService), KST 날짜 기간·운영 기간(KstDateRange),
+│                                            전환율 HALF_UP·null(ConversionRate), 단위 day·week(MetricsUnit)
 └── common/
     ├── config/SecurityConfig.java           Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
+    ├── config/ClockConfig.java              애플리케이션 시계(Clock.systemUTC). "오늘"이 필요한 코드가 받는다. 테스트는 support/MutableClock으로 바꾼다
     ├── config/PasswordHashConfig.java       scrypt PasswordEncoder
     ├── config/JwtProperties.java            JWT 설정(rocket.jwt.*)
     ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
@@ -363,7 +431,8 @@ src/main/java/com/naeilmarket/rocket/
     ├── security/JwtTokenService.java        JWT 발급·검증(access·refresh·signup)
     ├── security/AuthTokenIssuer.java        로그인·가입 응답의 accessToken과 refreshToken 쿠키
     ├── security/AuthenticatedAccount.java   인증된 계정(id, role). AccountRole: consumer·company·operator
-    └── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
+    ├── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
+    └── web/AccessLogFilter.java             요청마다 접근 로그 한 줄(메서드·경로·상태·ms·오류 code)
 
 src/test/java/com/naeilmarket/rocket/        main과 같은 패키지에 둡니다. API(HTTP) 테스트는 기능의 controller/,
                                              단위 테스트는 대상 클래스의 패키지, 여러 곳이 쓰는 도우미는 support/·기능 폴더 바로 아래

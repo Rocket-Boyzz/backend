@@ -29,7 +29,7 @@ public enum ErrorCode {
 
 	// 기업 가입 (API 명세서 §4). 메시지·details에 비밀번호·사업자등록번호 원문을 넣지 않는다(§13).
 	COMPANY_NAME_REQUIRED(HttpStatus.BAD_REQUEST, "회사명을 입력해 주세요."),
-	INVALID_BIZ_REG_NO(HttpStatus.BAD_REQUEST, "사업자등록번호는 숫자 10자리로 입력해 주세요."),
+	INVALID_BIZ_REG_NO(HttpStatus.BAD_REQUEST, "올바른 사업자등록번호(숫자 10자리)를 입력해 주세요."),
 	INVALID_LOGIN_ID(HttpStatus.BAD_REQUEST, "아이디는 영문 소문자·숫자·밑줄 4~20자로 입력해 주세요."),
 	PASSWORD_TOO_SHORT(HttpStatus.BAD_REQUEST, "비밀번호는 8자 이상이어야 합니다."),
 	PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "비밀번호 확인이 일치하지 않습니다."),
@@ -59,6 +59,8 @@ public enum ErrorCode {
 	NO_REVISION(HttpStatus.BAD_REQUEST, "저장된 수정본이 없습니다. 상품 정보를 먼저 저장해 주세요."),
 	REVIEW_ALREADY_PENDING(HttpStatus.CONFLICT, "이미 심사 대기 중인 진열 요청이 있습니다."),
 	REVIEW_ALREADY_DECIDED(HttpStatus.CONFLICT, "이미 심사가 끝난 진열 요청입니다."),
+	// 반려 사유는 기업 화면에 그대로 보인다(§7). 앞뒤 공백을 지운 뒤 비었으면 이 코드, 500자를 넘으면 INVALID_INPUT(fields reason).
+	REASON_REQUIRED(HttpStatus.BAD_REQUEST, "반려 사유를 입력해 주세요."),
 
 	// 문구 검사 (API 명세서 §6 진열 요청, AIR-004·AC-06). 감지된 표현은 details.hits로 함께 보낸다.
 	CONTENT_CHECK_FAILED(HttpStatus.BAD_REQUEST, "최신 수정본에 금지어가 남아 있습니다. 감지된 표현을 고쳐 다시 저장해 주세요."),
@@ -69,14 +71,21 @@ public enum ErrorCode {
 	// 공통 502 코드가 없어 fromStatus(502)도 이 코드를 돌려준다. 502를 직접 내는 Spring MVC 예외는 지금 없다.
 	UPLOAD_FAILED(HttpStatus.BAD_GATEWAY, "이미지를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 
+	// 자사 상품 내리기 (API 명세서 §7, FR-048). 내린 상품을 다시 진열하는 요청(listed)도 이 코드다(재진열 없음, ROC-131).
+	INVALID_STATUS(HttpStatus.BAD_REQUEST, "상품은 내리기(hidden)만 할 수 있습니다."),
+
 	// 행동 이벤트 (API 명세서 §9). details.eventIds에 문제가 된 이벤트 id 목록(문자열 배열)을 담는다.
 	INVALID_EVENT(HttpStatus.BAD_REQUEST, "행동 이벤트에 빠진 필수 값이나 허용되지 않은 값이 있습니다."),
 	// 장보기 상품 (API 명세서 §8). 없는 상품과 진열되지 않은(hidden) 상품을 구분하지 않는다.
 	PRODUCT_NOT_FOUND(HttpStatus.NOT_FOUND, "상품을 찾을 수 없습니다."),
 
-	// 가상 주문 (API 명세서 §8)
+	// 가상 주문 (API 명세서 §8). 다른 소비자의 주문은 FORBIDDEN_ORDER(위 역할·소유 확인).
+	ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "주문을 찾을 수 없습니다."),
 	PRODUCT_NOT_LISTED(HttpStatus.BAD_REQUEST, "진열 중이 아닌 상품입니다."),
-	INVALID_QUANTITY(HttpStatus.BAD_REQUEST, "수량은 1개부터 99개까지 주문할 수 있습니다.");
+	INVALID_QUANTITY(HttpStatus.BAD_REQUEST, "수량은 1개부터 99개까지 주문할 수 있습니다."),
+
+	// 대시보드 지표 (API 명세서 §10 "기간이 잘못됨"). 날짜 형식 오류·시작일이 종료일보다 늦음. 틀린 항목은 details.fields(from·to).
+	INVALID_RANGE(HttpStatus.BAD_REQUEST, "조회 기간이 올바르지 않습니다. 날짜는 YYYY-MM-DD로, 시작일은 종료일보다 늦지 않게 입력해 주세요.");
 
 	private final HttpStatus status;
 

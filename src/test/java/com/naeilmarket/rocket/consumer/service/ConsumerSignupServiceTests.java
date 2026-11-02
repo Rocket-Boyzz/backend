@@ -54,8 +54,8 @@ class ConsumerSignupServiceTests {
 	private ConsumerIdentityRepository identities;
 
 	@ParameterizedTest
-	@ValueSource(strings = { "10대", "20대", "30대", "40대", "50대", "60세 이상" })
-	@DisplayName("연령대 6구간 각각 저장된다")
+	@ValueSource(strings = { "10대", "20대", "30대", "40대", "50대+" })
+	@DisplayName("ROC-165: 연령대 5구간 각각 저장된다")
 	void savesEveryAgeGroup(String ageGroup) {
 		String nickname = uniqueNickname();
 
@@ -131,8 +131,9 @@ class ConsumerSignupServiceTests {
 	}
 
 	static List<Arguments> invalidProfiles() {
-		return List.of(Arguments.of("50대+", "여"), Arguments.of("60대", "남"), Arguments.of("20대", "기타"),
-				Arguments.of("20대", "female"));
+		// ROC-165: 50대·60세 이상은 6구간 시절 값이라 이제 거부한다(공통 ADR-027)
+		return List.of(Arguments.of("50대", "여"), Arguments.of("60세 이상", "남"), Arguments.of("50대 이상", "여"),
+				Arguments.of("60대", "남"), Arguments.of("20대", "기타"), Arguments.of("20대", "female"));
 	}
 
 	@ParameterizedTest
@@ -185,7 +186,7 @@ class ConsumerSignupServiceTests {
 	@Test
 	@DisplayName("허용 값이 아닌 연령대·성별은 닉네임 공백보다 먼저 INVALID_PROFILE_VALUE로 알린다")
 	void reportsInvalidProfileBeforeBlankNickname() {
-		assertThatThrownBy(() -> this.service.signUp("kakao", uniqueUid(), "", "50대+", "여"))
+		assertThatThrownBy(() -> this.service.signUp("kakao", uniqueUid(), "", "60세 이상", "여"))
 			.isInstanceOfSatisfying(BusinessException.class,
 					(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_PROFILE_VALUE));
 	}

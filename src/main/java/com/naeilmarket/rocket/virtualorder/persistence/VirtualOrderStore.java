@@ -1,13 +1,21 @@
 package com.naeilmarket.rocket.virtualorder.persistence;
 
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
@@ -17,6 +25,7 @@ import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
 
 /**
  * 가상 주문을 SQL로 읽고 쓴다. 상품은 엔티티 없이 주문과 구매 이벤트에 필요한 컬럼(id·name·price·categoryId)만 읽는다.
+ * 주문 조회(상세·목록, ROC-128)는 주문 당시 스냅샷(virtualOrderItem)만 읽고 상품 표는 읽지 않는다.
  */
 @Repository
 public class VirtualOrderStore {
@@ -25,6 +34,20 @@ public class VirtualOrderStore {
 			select id, name, price, "categoryId"
 			from product
 			where id = any(?) and status = 'listed'""";
+
+	private static final String ORDER_COLUMNS_SQL = """
+			select id, "orderNo", "purchasePath", "totalAmount", "payLabel", "createdAt"
+			from "virtualOrder"
+			""";
+
+	private static final String ORDER_ITEMS_SQL = """
+			select "virtualOrderId", "productId", "productName", "presentedPrice", quantity
+			from "virtualOrderItem"
+			""";
+
+	private static final RowMapper<OrderRow> ORDER_ROW = (rs, rowNum) -> new OrderRow(rs.getObject("id", UUID.class),
+			rs.getString("orderNo"), rs.getString("purchasePath"), rs.getLong("totalAmount"), rs.getString("payLabel"),
+			rs.getObject("createdAt", OffsetDateTime.class).toInstant());
 
 	private final NamedParameterJdbcTemplate jdbc;
 
@@ -69,26 +92,126 @@ public class VirtualOrderStore {
 	}
 
 	/**
-	 * 주문 항목을 넣는다. 상품명·가격은 주문 당시 값을 그대로 복사한다.
+	 * 주문 항목을 넣는다. 상품명·가격은 주문 당시 값을 그대로 복사하고, {@code position}은 목록 순서(요청 items 순서)로
+	 * 0부터 넣는다(ROC-128).
 	 */
 	public void insertItems(UUID orderId, List<VirtualOrderResponse.Item> items) {
 		String sql = """
-				insert into "virtualOrderItem" ("virtualOrderId", "productId", quantity, "presentedPrice", "productName")
-				values (:orderId, :productId, :quantity, :presentedPrice, :productName)""";
-		SqlParameterSource[] batch = items.stream()
-			.map((item) -> new MapSqlParameterSource().addValue("orderId", orderId)
+				insert into "virtualOrderItem" ("virtualOrderId", "productId", quantity, "presentedPrice", "productName",
+				  "position")
+				values (:orderId, :productId, :quantity, :presentedPrice, :productName, :position)""";
+		SqlParameterSource[] batch = new SqlParameterSource[items.size()];
+		for (int position = 0; position < items.size(); position++) {
+			VirtualOrderResponse.Item item = items.get(position);
+			batch[position] = new MapSqlParameterSource().addValue("orderId", orderId)
 				.addValue("productId", item.productId())
 				.addValue("quantity", item.quantity())
 				.addValue("presentedPrice", item.presentedPrice())
-				.addValue("productName", item.productName()))
-			.toArray(SqlParameterSource[]::new);
+				.addValue("productName", item.productName())
+				.addValue("position", position);
+		}
 		this.jdbc.batchUpdate(sql, batch);
+	}
+
+	/**
+	 * 주문의 주문자(소비자 ID). 주문이 없으면 빈 값. 상세 조회가 주문 내용을 읽기 전에 소유를 확인할 때 쓴다(ADR-009, NFR-006).
+	 */
+	public Optional<UUID> findConsumerId(UUID orderId) {
+		return this.jdbc
+			.queryForList("select \"consumerId\" from \"virtualOrder\" where id = :orderId",
+					new MapSqlParameterSource("orderId", orderId), UUID.class)
+			.stream()
+			.findFirst();
+	}
+
+	/**
+	 * 저장한 주문과 항목 스냅샷을 읽는다. 같은 Idempotency-Key 재요청의 응답(처음 201 본문, ROC-126)과 주문 상세(ROC-128)에 쓴다.
+	 * 상품을 내리거나 이름·가격을 바꿔도 주문 당시 값이 나온다. 항목은 {@code position} 순서(요청 items 순서)다.
+	 *
+	 * <p>
+	 * 주문자를 조건에 넣지 않는다. 부르는 쪽이 {@link #findConsumerId}로 소유를 먼저 확인하거나, 토큰 계정의 멱등 기록에서 얻은 주문
+	 * ID만 넘긴다.
+	 */
+	public Optional<VirtualOrderResponse> findOrder(UUID orderId) {
+		List<OrderRow> rows = this.jdbc.query(ORDER_COLUMNS_SQL + " where id = :orderId",
+				new MapSqlParameterSource("orderId", orderId), ORDER_ROW);
+		if (rows.isEmpty()) {
+			return Optional.empty();
+		}
+		List<VirtualOrderResponse.Item> items = this.jdbc.query(ORDER_ITEMS_SQL + " where \"virtualOrderId\" = :orderId"
+				+ " order by \"position\"", new MapSqlParameterSource("orderId", orderId), (rs, rowNum) -> item(rs));
+		return Optional.of(rows.get(0).withItems(items));
+	}
+
+	/**
+	 * 소비자의 주문 행(항목 없음)을 createdAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset). 항목은 부르는 쪽이 페이지를 자른 뒤
+	 * 남은 주문만 {@link #findItems}로 한 번에 읽는다(N+1 없음, 다음 페이지 확인용으로 더 읽은 행의 항목은 읽지 않음).
+	 *
+	 * <p>
+	 * 인덱스 {@code virtualOrder_consumerId_createdAt_idx (consumerId, createdAt)}를 쓴다. 행 비교
+	 * {@code (createdAt, id) < (…)}는 이 인덱스의 조건이 되지 못해 {@code createdAt <= …}를 함께 둔다. 같은 시각 안의 id 순서는
+	 * 인덱스 밖에서 정렬한다(한 소비자의 같은 시각 주문은 드물다).
+	 * @param after 이 위치 다음부터. {@code null}이면 처음부터
+	 * @param limit 최대 주문 수
+	 */
+	public List<OrderRow> findOrderRows(UUID consumerId, VirtualOrderCursor after, int limit) {
+		StringBuilder sql = new StringBuilder(ORDER_COLUMNS_SQL).append(" where \"consumerId\" = :consumerId");
+		MapSqlParameterSource params = new MapSqlParameterSource("consumerId", consumerId);
+		if (after != null) {
+			sql.append(" and \"createdAt\" <= :afterCreatedAt and (\"createdAt\", id) < (:afterCreatedAt, :afterId)");
+			params.addValue("afterCreatedAt", OffsetDateTime.ofInstant(after.createdAt(), ZoneOffset.UTC))
+				.addValue("afterId", after.id());
+		}
+		sql.append(" order by \"createdAt\" desc, id desc limit :limit");
+		params.addValue("limit", limit);
+		return this.jdbc.query(sql.toString(), params, ORDER_ROW);
+	}
+
+	/**
+	 * 여러 주문의 항목을 한 번에 주문별·position 순서로 읽는다. id 목록은 배열 바인드 변수 하나로 넘긴다
+	 * ({@link #findListedProducts}와 같은 방식).
+	 * @return 주문 ID → 항목(position 순서). 항목이 없는 주문은 키가 없다
+	 */
+	public Map<UUID, List<VirtualOrderResponse.Item>> findItems(List<UUID> orderIds) {
+		Map<UUID, List<VirtualOrderResponse.Item>> items = new HashMap<>();
+		if (orderIds.isEmpty()) {
+			return items;
+		}
+		Object[] ids = orderIds.toArray();
+		RowCallbackHandler collect = (rs) -> items
+			.computeIfAbsent(rs.getObject("virtualOrderId", UUID.class), (orderId) -> new ArrayList<>())
+			.add(item(rs));
+		this.jdbc.getJdbcOperations().query((connection) -> {
+			PreparedStatement ps = connection.prepareStatement(ORDER_ITEMS_SQL
+					+ " where \"virtualOrderId\" = any(?) order by \"virtualOrderId\", \"position\"");
+			ps.setArray(1, connection.createArrayOf("uuid", ids));
+			return ps;
+		}, collect);
+		return items;
+	}
+
+	private static VirtualOrderResponse.Item item(ResultSet rs) throws SQLException {
+		return new VirtualOrderResponse.Item(rs.getObject("productId", UUID.class), rs.getString("productName"),
+				rs.getInt("presentedPrice"), rs.getInt("quantity"));
 	}
 
 	/**
 	 * @param categoryId 주문 시점 상품의 세부 카테고리. 구매 이벤트(virtual_purchase)의 categoryId가 된다
 	 */
 	public record ListedProduct(UUID id, String name, int price, int categoryId) {
+	}
+
+	/**
+	 * 항목을 붙이기 전의 주문 한 행.
+	 */
+	public record OrderRow(UUID id, String orderNo, String purchasePath, long totalAmount, String payLabel,
+			Instant createdAt) {
+
+		public VirtualOrderResponse withItems(List<VirtualOrderResponse.Item> items) {
+			return new VirtualOrderResponse(this.id, this.orderNo, this.purchasePath, this.totalAmount, this.payLabel,
+					items, this.createdAt);
+		}
+
 	}
 
 }

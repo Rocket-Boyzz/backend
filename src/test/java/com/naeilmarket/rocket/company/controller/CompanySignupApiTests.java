@@ -2,7 +2,6 @@ package com.naeilmarket.rocket.company.controller;
 
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.ThreadLocalRandom;
 
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
@@ -10,6 +9,7 @@ import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.security.PasswordHasher;
 import com.naeilmarket.rocket.company.persistence.CompanyRepository;
+import com.naeilmarket.rocket.support.BizRegNos;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -201,8 +201,9 @@ class CompanySignupApiTests {
 
 	@ParameterizedTest
 	@NullAndEmptySource
-	@ValueSource(strings = { "12345", "123456789a", "12345678901", "123 45 67890", "１２３４５６７８９０" })
-	@DisplayName("숫자 10자리가 아닌 사업자등록번호는 INVALID_BIZ_REG_NO")
+	@ValueSource(strings = { "12345", "123456789a", "12345678901", "123 45 67890", "１２３４５６７８９０", "1234567890",
+			"123-45-67892" })
+	@DisplayName("숫자 10자리가 아니거나 마지막 자리가 검증 숫자와 다른(ROC-108) 사업자등록번호는 INVALID_BIZ_REG_NO")
 	void rejectsInvalidBizRegNo(String bizRegNo) throws Exception {
 		expectError("가온식품", bizRegNo, uniqueLoginId(), PASSWORD, PASSWORD, 400, "INVALID_BIZ_REG_NO");
 	}
@@ -310,11 +311,11 @@ class CompanySignupApiTests {
 	}
 
 	private static String uniqueBizRegNo() {
-		return String.valueOf(ThreadLocalRandom.current().nextLong(1_000_000_000L, 10_000_000_000L));
+		return BizRegNos.unique();
 	}
 
 	private static String hyphenated(String digits) {
-		return digits.substring(0, 3) + "-" + digits.substring(3, 5) + "-" + digits.substring(5);
+		return BizRegNos.hyphenated(digits);
 	}
 
 	private static String uniqueLoginId() {

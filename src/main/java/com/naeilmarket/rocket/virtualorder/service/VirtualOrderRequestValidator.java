@@ -36,7 +36,7 @@ final class VirtualOrderRequestValidator {
 	static final int MAX_ITEMS = 50;
 
 	// UUID.fromString은 "1-1-1-1-1" 같은 줄인 형식도 받아 주므로 8-4-4-4-12 자리를 직접 확인한다.
-	private static final Pattern UUID_FORMAT = Pattern
+	static final Pattern UUID_FORMAT = Pattern
 		.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 
 	private VirtualOrderRequestValidator() {

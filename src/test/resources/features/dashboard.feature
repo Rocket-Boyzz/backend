@@ -8,7 +8,7 @@ Feature: 대시보드 지표
     Given 기업 K의 상품 A가 2026-10-26부터 진열 중이다
 
   # 설계 기법: 정상 흐름 (원천 이벤트 손 계산과 대조)
-  @TC-DASH-003 @P0 @FR-033 @NFR-003 @BE @API @todo
+  @TC-DASH-003 @P0 @FR-033 @NFR-003 @BE @API
   Scenario: 상품별 조회·가상 구매 수와 참여자 수는 원천 이벤트와 같다
     Given 상품 A에 다음 이벤트가 저장돼 있고
       | 소비자 | 이벤트 종류      | 횟수 |
@@ -22,7 +22,7 @@ Feature: 대시보드 지표
     And 가상 구매 수는 3이고 고유 가상 구매자 수는 2다
 
   # AC-09: 스키마 문서 검증 사례와 같은 값
-  @TC-DASH-004 @P0 @FR-034 @BR-007 @AC-09 @NFR-003 @BE @FE @API @E2E @todo
+  @TC-DASH-004 @P0 @FR-034 @BR-007 @AC-09 @NFR-003 @BE @FE @API @E2E
   Scenario: 고유 조회자 100명 중 15명이 구매하면 전환율은 15%다
     Given 상품 A의 고유 조회자가 100명이고
     And 그중 15명이 가상 구매를 했고
@@ -31,7 +31,7 @@ Feature: 대시보드 지표
     Then 가상 구매 전환율은 15%다
 
   # 설계 기법: 동등 분할 (반복 구매 수만 다른 경우)
-  @TC-DASH-005 @P0 @FR-034 @BR-007 @AC-09 @BE @API @todo
+  @TC-DASH-005 @P0 @FR-034 @BR-007 @AC-09 @BE @API
   Scenario Outline: 반복 구매 수는 전환율에 영향을 주지 않는다
     Given 상품 A의 고유 조회자가 100명이고
     And 그중 15명이 가상 구매를 했고
@@ -49,7 +49,7 @@ Feature: 대시보드 지표
   # 메모: 고유 조회자가 0명일 때 전환율 표시 방식(0%, 빈 값, "데이터 없음")은 미정. 백엔드 API 명세 확인 후 시나리오 추가
 
   # BR-008: cart_add는 기록만 하고 지표에 쓰지 않는다
-  @TC-DASH-006 @P0 @BR-008 @AC-09 @BE @API @todo
+  @TC-DASH-006 @P0 @BR-008 @AC-09 @BE @API
   Scenario: 장바구니 담기는 전환율과 대시보드 지표에 쓰지 않는다
     Given 상품 A의 고유 조회자가 100명이고
     And 그중 15명이 가상 구매를 했고

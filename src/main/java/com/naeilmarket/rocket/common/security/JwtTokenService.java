@@ -42,7 +42,7 @@ import com.naeilmarket.rocket.common.config.JwtProperties;
  * {@code sub}·{@code role} 대신 {@code provider}·{@code providerUid}를 담는다.
  * 용도마다 검증기를 따로 두어 refresh·signup 토큰을 Authorization 헤더에 넣으면 거부된다.
  *
- * <p>검증 실패 이유는 DEBUG 로그에만 남기고 응답에는 쓰지 않는다. 토큰 원문은 로그에 남기지 않는다.
+ * <p>검증 실패 이유(예외 클래스 이름)는 DEBUG 로그에만 남기고 응답에는 쓰지 않는다. 토큰 원문은 로그에 남기지 않는다.
  */
 public class JwtTokenService {
 
@@ -191,7 +191,10 @@ public class JwtTokenService {
 			return Optional.of(decoder.decode(token));
 		}
 		catch (JwtException ex) {
-			logger.debug("Rejected {} token: {}", type, ex.getMessage());
+			// 예외 메시지 대신 클래스 이름만 남긴다(ROC-106). BadJwtException: 형식·서명 오류,
+			// JwtValidationException: 만료·typ 등 클레임 검증 실패. 메시지 문구는 라이브러리 버전마다 바뀌어
+			// 토큰 헤더 값 등이 섞일 수 있다.
+			logger.debug("Rejected {} token: {}", type, ex.getClass().getSimpleName());
 			return Optional.empty();
 		}
 	}

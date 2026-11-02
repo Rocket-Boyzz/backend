@@ -1,0 +1,77 @@
+package com.naeilmarket.rocket.dashboard.service;
+
+import java.time.Instant;
+import java.time.LocalDate;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+/**
+ * ROC-134 조회 기간: Asia/Seoul 날짜로 양 끝을 포함하고, 운영 기간(진열일 ~ 오늘)과 겹치는 부분만 쓴다(지표 정의 초안 3.1~3.3절).
+ */
+class KstDateRangeTests {
+
+	private static final LocalDate NOV_1 = LocalDate.of(2026, 11, 1);
+
+	private static final LocalDate NOV_2 = LocalDate.of(2026, 11, 2);
+
+	@Test
+	@DisplayName("ROC-134: 날짜 D는 D 00:00 KST 이상 D+1 00:00 KST 미만이다(11-01 = 10-31T15:00Z ~ 11-01T15:00Z)")
+	void kstDayBoundaries() {
+		KstDateRange nov1 = new KstDateRange(NOV_1, NOV_1);
+
+		assertThat(nov1.startInclusive()).isEqualTo(Instant.parse("2026-10-31T15:00:00Z"));
+		assertThat(nov1.endExclusive()).isEqualTo(Instant.parse("2026-11-01T15:00:00Z"));
+	}
+
+	@Test
+	@DisplayName("ROC-134: 2026-11-01T14:59:59Z의 KST 날짜는 11-01, 15:00:00Z는 11-02다")
+	void kstDateOfInstant() {
+		assertThat(KstDateRange.kstDate(Instant.parse("2026-11-01T14:59:59Z"))).isEqualTo(NOV_1);
+		assertThat(KstDateRange.kstDate(Instant.parse("2026-11-01T15:00:00Z"))).isEqualTo(NOV_2);
+	}
+
+	@Test
+	@DisplayName("ROC-134: 운영 기간은 진열 시각의 KST 날짜 ~ 오늘(KST)이다")
+	void operatingPeriod() {
+		KstDateRange period = KstDateRange.operatingPeriod(Instant.parse("2026-10-25T16:00:00Z"),
+				Instant.parse("2026-11-08T14:59:59Z"));
+
+		assertThat(period).isEqualTo(new KstDateRange(LocalDate.of(2026, 10, 26), LocalDate.of(2026, 11, 8)));
+	}
+
+	@Test
+	@DisplayName("ROC-134: 시계 차이로 오늘이 진열일보다 앞이어도 운영 기간은 진열일 하루다")
+	void operatingPeriodNeverInverted() {
+		KstDateRange period = KstDateRange.operatingPeriod(Instant.parse("2026-11-01T15:00:00Z"),
+				Instant.parse("2026-11-01T14:59:59Z"));
+
+		assertThat(period).isEqualTo(new KstDateRange(NOV_2, NOV_2));
+	}
+
+	@Test
+	@DisplayName("ROC-134: 겹치는 부분만 남기고, 겹치는 날이 없으면 빈 값이다")
+	void intersect() {
+		KstDateRange operating = new KstDateRange(LocalDate.of(2026, 10, 26), LocalDate.of(2026, 11, 8));
+
+		assertThat(operating.intersect(new KstDateRange(LocalDate.of(2026, 10, 20), LocalDate.of(2026, 11, 15))))
+			.contains(operating);
+		assertThat(operating.intersect(new KstDateRange(NOV_1, NOV_2))).contains(new KstDateRange(NOV_1, NOV_2));
+		assertThat(operating.intersect(new KstDateRange(LocalDate.of(2026, 11, 8), LocalDate.of(2026, 11, 9))))
+			.contains(new KstDateRange(LocalDate.of(2026, 11, 8), LocalDate.of(2026, 11, 8)));
+		assertThat(operating.intersect(new KstDateRange(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 25))))
+			.isEmpty();
+		assertThat(operating.intersect(new KstDateRange(LocalDate.of(2026, 11, 9), LocalDate.of(2026, 11, 9))))
+			.isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-134: 시작일이 종료일보다 늦은 기간은 만들 수 없다")
+	void rejectsInvertedRange() {
+		assertThatIllegalArgumentException().isThrownBy(() -> new KstDateRange(NOV_2, NOV_1));
+	}
+
+}

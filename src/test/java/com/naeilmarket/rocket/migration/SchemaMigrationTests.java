@@ -19,7 +19,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 빈 PostgreSQL 17에 Flyway 마이그레이션(V1 초기 스키마, V2 멱등 요청 기록)을 적용한 결과를 확인한다.
+ * 빈 PostgreSQL 17에 Flyway 마이그레이션(V1 초기 스키마, V2 멱등 요청 기록, V3 가상 주문 합계 bigint, V4 연령대 5구간,
+ * V5 가상 주문 항목 순서)을
+ * 적용한 결과를 확인한다.
  * 테스트끼리 같은 컨테이너를 쓰므로 고유값(닉네임·사업자등록번호 등)은 매번 새로 만들고,
  * 제약 위반이 다음 문장에 영향을 주지 않도록 트랜잭션 없이(문장마다 자동 커밋) 실행한다.
  */
@@ -49,10 +51,10 @@ class SchemaMigrationTests {
 	}
 
 	// Confluence 데이터 스키마 머리말의 "표 15개 · 관계 25개 · 컬럼 121개"에 idempotencyRecord(V2, ROC-114)의
-	// 컬럼 8개를 더한 값이다. idempotencyRecord는 외래 키가 없어 관계 수는 같다.
-	// 데이터 스키마 문서 갱신 필요(ADR 2026-10-29-product-review-submit-approve).
+	// 컬럼 8개와 virtualOrderItem.position(V5, ROC-128) 1개를 더한 값이다. 둘 다 외래 키가 없어 관계 수는 같다.
+	// 데이터 스키마 문서 갱신 필요(ADR 2026-10-29-product-review-submit-approve, 2026-11-02-virtual-order-lookup).
 	@Test
-	@DisplayName("관계 25개와 컬럼 129개(데이터 스키마 문서 121개 + idempotencyRecord 8개)다")
+	@DisplayName("관계 25개와 컬럼 130개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position)다")
 	void matchesDocumentedRelationAndColumnCounts() {
 		Integer foreignKeys = this.jdbc.queryForObject("""
 				select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
@@ -64,7 +66,7 @@ class SchemaMigrationTests {
 				""", Integer.class);
 
 		assertThat(foreignKeys).isEqualTo(25);
-		assertThat(columns).isEqualTo(121 + 8);
+		assertThat(columns).isEqualTo(121 + 8 + 1);
 	}
 
 	@Test
@@ -87,6 +89,26 @@ class SchemaMigrationTests {
 				String.class);
 
 		assertThat(appliedVersions).containsSubsequence("1", "2");
+	}
+
+	@Test
+	@DisplayName("ROC-165: V4 마이그레이션(연령대 5구간)이 V3 다음에 성공으로 적용된다")
+	void appliesV4AfterV3() {
+		List<String> appliedVersions = this.jdbc.queryForList(
+				"select version from flyway_schema_history where success and version is not null order by installed_rank",
+				String.class);
+
+		assertThat(appliedVersions).containsSubsequence("1", "2", "3", "4");
+	}
+
+	@Test
+	@DisplayName("ROC-128: V5 마이그레이션(가상 주문 항목 순서)이 V4 다음에 성공으로 적용된다")
+	void appliesV5AfterV4() {
+		List<String> appliedVersions = this.jdbc.queryForList(
+				"select version from flyway_schema_history where success and version is not null order by installed_rank",
+				String.class);
+
+		assertThat(appliedVersions).containsSubsequence("1", "2", "3", "4", "5");
 	}
 
 	@Test
@@ -126,13 +148,31 @@ class SchemaMigrationTests {
 	}
 
 	@Test
-	@DisplayName("소비자 연령대는 6구간만 허용한다: '60세 이상'은 저장되고 '50대+'는 거부된다")
-	void consumerAgeGroupAllowsSixGroups() {
-		assertThatCode(() -> insertConsumer("60세 이상")).doesNotThrowAnyException();
+	@DisplayName("ROC-165: 소비자 연령대는 5구간만 허용한다: '50대+'는 저장되고 6구간 값 '50대'·'60세 이상'은 거부된다")
+	void consumerAgeGroupAllowsFiveGroups() {
+		assertThatCode(() -> insertConsumer("50대+")).doesNotThrowAnyException();
 
-		assertThatThrownBy(() -> insertConsumer("50대+"))
+		assertThatThrownBy(() -> insertConsumer("50대"))
 			.isInstanceOf(DataIntegrityViolationException.class)
 			.hasMessageContaining("consumer_ageGroup_check");
+		assertThatThrownBy(() -> insertConsumer("60세 이상"))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("consumer_ageGroup_check");
+	}
+
+	@Test
+	@DisplayName("ROC-165: 행동 이벤트 연령대도 5구간만 허용한다: '50대+'는 저장되고 '60세 이상'은 거부된다")
+	void behaviorEventAgeGroupAllowsFiveGroups() {
+		UUID consumerId = insertConsumer("50대+");
+		int categoryId = insertCategory();
+		UUID productId = insertExistingProduct(categoryId);
+
+		assertThatCode(() -> insertBehaviorEvent("product_view", consumerId, productId, categoryId, "50대+"))
+			.doesNotThrowAnyException();
+
+		assertThatThrownBy(() -> insertBehaviorEvent("product_view", consumerId, productId, categoryId, "60세 이상"))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("behaviorEvent_ageGroup_check");
 	}
 
 	@Test
@@ -218,11 +258,16 @@ class SchemaMigrationTests {
 	}
 
 	private void insertBehaviorEvent(String eventType, UUID consumerId, UUID productId, int categoryId) {
+		insertBehaviorEvent(eventType, consumerId, productId, categoryId, "20대");
+	}
+
+	private void insertBehaviorEvent(String eventType, UUID consumerId, UUID productId, int categoryId,
+			String ageGroup) {
 		this.jdbc.update("""
 				insert into "behaviorEvent"
 				  (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender, "presentedPrice", "occurredAt")
-				values (?, ?, ?, ?, ?, '20대', '여', 2500, now())
-				""", UUID.randomUUID(), eventType, consumerId, productId, categoryId);
+				values (?, ?, ?, ?, ?, ?, '여', 2500, now())
+				""", UUID.randomUUID(), eventType, consumerId, productId, categoryId, ageGroup);
 	}
 
 	private void insertPendingReview(UUID draftId, UUID revisionId) {

@@ -1,11 +1,14 @@
 package com.naeilmarket.rocket.auth.controller;
 
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.WebUtils;
 
 import com.naeilmarket.rocket.auth.dto.AccessTokenResponse;
 import com.naeilmarket.rocket.auth.service.TokenRefreshService;
@@ -30,10 +33,14 @@ public class AuthController {
 
 	/**
 	 * 쿠키의 refreshToken으로 accessToken만 새로 준다. 쿠키는 다시 심지 않는다.
+	 *
+	 * <p>쿠키를 {@code @CookieValue String}으로 받지 않고 요청에서 직접 읽는다. Spring Web TRACE가 컨트롤러 인자를
+	 * {@code Arguments: [...]}로 찍어 refreshToken 원문이 로그에 남기 때문이다(ROC-106).
 	 */
 	@PostMapping("/refresh")
-	public AccessTokenResponse refresh(
-			@CookieValue(name = AuthTokenIssuer.REFRESH_COOKIE_NAME, required = false) String refreshToken) {
+	public AccessTokenResponse refresh(HttpServletRequest request) {
+		Cookie cookie = WebUtils.getCookie(request, AuthTokenIssuer.REFRESH_COOKIE_NAME);
+		String refreshToken = (cookie != null) ? cookie.getValue() : null;
 		return new AccessTokenResponse(this.refreshService.refresh(refreshToken), AuthTokenIssuer.TOKEN_TYPE);
 	}
 
