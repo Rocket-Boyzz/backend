@@ -22,6 +22,9 @@ class TrendCellsTests {
 
 	private static final LocalDate NOV_2 = LocalDate.of(2026, 11, 2);
 
+	/** 소표본 기준 기본값 30명(ROC-137). 칸의 소표본 판정은 {@link SmallSampleRuleTests}와 API 테스트가 본다. */
+	private static final SmallSampleRule SMALL_SAMPLE = new SmallSampleRule(30);
+
 	@Test
 	@DisplayName("ROC-135: 주의 시작은 그 주 월요일이다(일요일 11-01 → 10-26, 월요일 11-02 → 11-02), 일 단위는 그 날짜다")
 	void periodStart() {
@@ -37,10 +40,10 @@ class TrendCellsTests {
 		KstDateRange range = new KstDateRange(LocalDate.of(2026, 10, 30), LocalDate.of(2026, 11, 2));
 
 		List<TrendPoint> cells = TrendCells.fill(range, MetricsUnit.DAY,
-				List.of(new TrendCounts(LocalDate.of(2026, 10, 31), 3, 1, 2, 1)));
+				List.of(new TrendCounts(LocalDate.of(2026, 10, 31), 3, 1, 2, 1)), SMALL_SAMPLE);
 
 		assertThat(cells).containsExactly(empty(LocalDate.of(2026, 10, 30), 1),
-				new TrendPoint(LocalDate.of(2026, 10, 31), 1, 3, 1, 2, 1, ConversionRate.of(1, 2)),
+				new TrendPoint(LocalDate.of(2026, 10, 31), 1, 3, 1, 2, 1, ConversionRate.of(1, 2), true),
 				empty(LocalDate.of(2026, 11, 1), 1), empty(NOV_2, 1));
 		assertThat(cells.get(0).conversionRate()).isNull();
 	}
@@ -50,7 +53,7 @@ class TrendCellsTests {
 	void weeklyCellsCountDaysInsideRange() {
 		KstDateRange range = new KstDateRange(LocalDate.of(2026, 10, 29), LocalDate.of(2026, 11, 3));
 
-		List<TrendPoint> cells = TrendCells.fill(range, MetricsUnit.WEEK, List.of());
+		List<TrendPoint> cells = TrendCells.fill(range, MetricsUnit.WEEK, List.of(), SMALL_SAMPLE);
 
 		assertThat(cells).containsExactly(empty(OCT_26, 4), empty(NOV_2, 2));
 	}
@@ -61,10 +64,10 @@ class TrendCellsTests {
 		KstDateRange range = new KstDateRange(OCT_26, LocalDate.of(2026, 11, 8));
 
 		List<TrendPoint> cells = TrendCells.fill(range, MetricsUnit.WEEK,
-				List.of(new TrendCounts(NOV_2, 5, 3, 3, 2), new TrendCounts(OCT_26, 4, 1, 4, 3)));
+				List.of(new TrendCounts(NOV_2, 5, 3, 3, 2), new TrendCounts(OCT_26, 4, 1, 4, 3)), SMALL_SAMPLE);
 
-		assertThat(cells).containsExactly(new TrendPoint(OCT_26, 7, 4, 1, 4, 3, ConversionRate.of(3, 4)),
-				new TrendPoint(NOV_2, 7, 5, 3, 3, 2, ConversionRate.of(2, 3)));
+		assertThat(cells).containsExactly(new TrendPoint(OCT_26, 7, 4, 1, 4, 3, ConversionRate.of(3, 4), true),
+				new TrendPoint(NOV_2, 7, 5, 3, 3, 2, ConversionRate.of(2, 3), true));
 	}
 
 	@Test
@@ -72,7 +75,7 @@ class TrendCellsTests {
 	void weeklyCellOfSingleDay() {
 		KstDateRange range = new KstDateRange(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 1));
 
-		assertThat(TrendCells.fill(range, MetricsUnit.WEEK, List.of())).containsExactly(empty(OCT_26, 1));
+		assertThat(TrendCells.fill(range, MetricsUnit.WEEK, List.of(), SMALL_SAMPLE)).containsExactly(empty(OCT_26, 1));
 	}
 
 	@Test
@@ -81,11 +84,11 @@ class TrendCellsTests {
 		KstDateRange range = new KstDateRange(OCT_26, LocalDate.of(2026, 11, 1));
 
 		assertThatIllegalStateException().isThrownBy(() -> TrendCells.fill(range, MetricsUnit.WEEK,
-				List.of(new TrendCounts(LocalDate.of(2026, 10, 27), 1, 0, 1, 0))));
+				List.of(new TrendCounts(LocalDate.of(2026, 10, 27), 1, 0, 1, 0)), SMALL_SAMPLE));
 	}
 
 	private static TrendPoint empty(LocalDate period, int days) {
-		return new TrendPoint(period, days, 0, 0, 0, 0, null);
+		return new TrendPoint(period, days, 0, 0, 0, 0, null, true);
 	}
 
 }

@@ -29,8 +29,8 @@ import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
 
 /**
- * 상품·기간별 핵심 지표, 일·주 추이, 고객군(API 명세서 §10, FR-032~036, BR-007·008·010, 지표 정의 초안 ROC-157, ADR
- * 2026-11-02-dashboard-core-metrics·2026-11-02-dashboard-trend·2026-11-02-dashboard-segments).
+ * 상품·기간별 핵심 지표, 일·주 추이, 고객군, 소표본 여부(API 명세서 §10, FR-032~036, BR-007~010, 지표 정의 초안 ROC-157, ADR
+ * 2026-11-02-dashboard-core-metrics·2026-11-02-dashboard-trend·2026-11-02-dashboard-segments·2026-11-02-dashboard-small-sample).
  *
  * <p>
  * 지킬 것:
@@ -46,6 +46,8 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * 겹치지 않으면 빈 배열이다. 추이의 {@code uniqueBuyers}는 "전환한 조회자"라 {@code core.uniqueBuyers}(기간 안 구매자)와 뜻이 다르다.</li>
  * <li>고객군({@code segments})은 core와 같은 산식을 이벤트 행의 연령대·성별별로 센다({@link SegmentCells}). 데이터 없음이거나 운영 기간과
  * 겹치지 않으면 고객군 SQL을 부르지 않고 세 배열이 빈 객체다.</li>
+ * <li>소표본({@code smallSample})은 상품 전체({@code core})·추이 칸·고객군 칸마다 따로 {@link SmallSampleRule}로 판단한다. 데이터 없음이면
+ * {@code core.smallSample}은 {@code true}다(고유 조회자 0명).</li>
  * </ul>
  */
 @Service
@@ -64,12 +66,16 @@ public class ProductMetricsService {
 
 	private final Duration trendConversionWindow;
 
+	private final SmallSampleRule smallSample;
+
 	/**
 	 * @param trendConversionWindow 추이의 전환 기간(초안 3.4절, 기본 7일). 칸 안 첫 조회 시각 이상, 첫 조회 + 이 기간 미만의 구매를 전환으로
 	 * 본다
+	 * @param smallSample 소표본 판정(ROC-137). 기준값은 설정 {@code rocket.dashboard.small-sample-viewers}
 	 */
 	public ProductMetricsService(ProductRepository products, ProductMetricsQuery query, Clock clock,
-			@Value("${rocket.dashboard.trend-conversion-window}") Duration trendConversionWindow) {
+			@Value("${rocket.dashboard.trend-conversion-window}") Duration trendConversionWindow,
+			SmallSampleRule smallSample) {
 		if (trendConversionWindow == null || trendConversionWindow.isNegative() || trendConversionWindow.isZero()) {
 			throw new IllegalArgumentException(
 					"rocket.dashboard.trend-conversion-window는 0보다 큰 기간이어야 한다: " + trendConversionWindow);
@@ -78,6 +84,7 @@ public class ProductMetricsService {
 		this.query = query;
 		this.clock = clock;
 		this.trendConversionWindow = trendConversionWindow;
+		this.smallSample = smallSample;
 	}
 
 	/**
@@ -119,13 +126,13 @@ public class ProductMetricsService {
 						KstDateRange.ZONE.getId()),
 				new ProductMetricsResponse.CollectionInfo(product.getListedAt(), COLLECTION_BASIS),
 				new ProductMetricsResponse.Core(counts.views(), counts.purchases(), counts.uniqueViewers(),
-						counts.uniqueBuyers()),
+						counts.uniqueBuyers(), this.smallSample.isSmallSample(counts.uniqueViewers())),
 				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments);
 	}
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {
 		return TrendCells.fill(range, unit, this.query.countTrend(product.getId(), range.startInclusive(),
-				range.endExclusive(), unit, this.trendConversionWindow));
+				range.endExclusive(), unit, this.trendConversionWindow), this.smallSample);
 	}
 
 	private Segments segments(Product product, KstDateRange range) {

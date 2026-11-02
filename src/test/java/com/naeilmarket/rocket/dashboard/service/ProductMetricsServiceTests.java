@@ -55,7 +55,8 @@ class ProductMetricsServiceTests {
 	@DisplayName("ROC-135: 전환 기간이 0 이하면 서비스를 만들 수 없다")
 	void rejectsNonPositiveConversionWindow(String window) {
 		assertThatIllegalArgumentException()
-			.isThrownBy(() -> new ProductMetricsService(null, null, Clock.systemUTC(), Duration.parse(window)));
+			.isThrownBy(() -> new ProductMetricsService(null, null, Clock.systemUTC(), Duration.parse(window),
+					new SmallSampleRule(30)));
 	}
 
 	@Test
@@ -99,7 +100,8 @@ class ProductMetricsServiceTests {
 		when(product.getListedAt()).thenReturn(LISTED_AT);
 		ProductRepository products = mock(ProductRepository.class);
 		when(products.findById(this.productId)).thenReturn(Optional.of(product));
-		return new ProductMetricsService(products, this.query, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofDays(7));
+		return new ProductMetricsService(products, this.query, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofDays(7),
+				new SmallSampleRule(30));
 	}
 
 	private AuthenticatedAccount owner() {

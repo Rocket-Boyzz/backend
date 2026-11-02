@@ -8,7 +8,12 @@ import java.util.UUID;
 
 /**
  * 상품 지표 응답(API 명세서 §10, 지표 정의 초안 ROC-157 7절). 핵심 지표(ROC-134), 일·주 추이 {@code trend}(ROC-135), 고객군
- * {@code segments}(ROC-136)를 싣는다. 소표본 {@code smallSample}(ROC-137)은 그 작업이 필드를 더한다.
+ * {@code segments}(ROC-136)를 싣고, 상품 전체·추이 칸·고객군 칸마다 소표본 여부 {@code smallSample}(ROC-137)을 싣는다.
+ *
+ * <p>
+ * 데이터 없음(기간 안 {@code product_view}·{@code virtual_purchase} 0건, 또는 운영 기간과 겹치지 않음, 초안 5.3절)이면 {@code core} 값은
+ * 모두 0이고 {@code core.smallSample}은 {@code true}(고유 조회자 0명), {@code conversionRate}는 {@code null}, {@code trend}는 빈
+ * 배열, {@code segments}는 세 배열이 빈 객체다.
  *
  * <p>
  * 기업에는 집계 값만 준다. 소비자 ID·닉네임 등 개인을 알 수 있는 값을 넣지 않는다. 장바구니 지표는 넣지 않는다(BR-008).
@@ -34,8 +39,12 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	public record CollectionInfo(Instant listedAt, String basis) {
 	}
 
-	/** 핵심 지표. 정수 그대로 준다(천 단위 쉼표는 화면이 붙인다). */
-	public record Core(long views, long purchases, long uniqueViewers, long uniqueBuyers) {
+	/**
+	 * 핵심 지표. 정수 그대로 준다(천 단위 쉼표는 화면이 붙인다).
+	 * @param smallSample 상품 전체의 고유 조회자가 소표본 기준(설정, 기본 30명) 미만이면 {@code true}(초안 5.1절, ROC-137). 데이터
+	 * 없음이면 고유 조회자 0명이라 {@code true}다
+	 */
+	public record Core(long views, long purchases, long uniqueViewers, long uniqueBuyers, boolean smallSample) {
 	}
 
 	/**
@@ -51,9 +60,11 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * @param purchases 이 칸 안에 구매한 {@code virtual_purchase} 행 수(구매한 날짜 기준)
 	 * @param uniqueBuyers 전환한 조회자 수(위 설명)
 	 * @param conversionRate {@code uniqueBuyers ÷ uniqueViewers}(0~1, 소수 셋째 자리 HALF_UP). 고유 조회자가 0이면 {@code null}
+	 * @param smallSample 이 칸의 {@code uniqueViewers}가 소표본 기준 미만이면 {@code true}(초안 5.1절, ROC-137). {@code core}와 따로
+	 * 판단하고, 조회자가 없는 칸은 {@code true}다
 	 */
 	public record TrendPoint(LocalDate period, int days, long views, long purchases, long uniqueViewers,
-			long uniqueBuyers, BigDecimal conversionRate) {
+			long uniqueBuyers, BigDecimal conversionRate, boolean smallSample) {
 	}
 
 	/**

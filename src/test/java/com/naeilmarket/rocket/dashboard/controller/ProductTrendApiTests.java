@@ -61,7 +61,10 @@ class ProductTrendApiTests {
 	private static final Instant NOW = MetricsTestData.kst(LocalDate.of(2026, 11, 8), LocalTime.NOON);
 
 	private static final List<String> TREND_KEYS = List.of("period", "days", "views", "purchases", "uniqueViewers",
-			"uniqueBuyers", "conversionRate");
+			"uniqueBuyers", "conversionRate", "smallSample");
+
+	/** 소표본 기준 기본값(ROC-137). 칸의 smallSample 경계값은 ProductSmallSampleApiTests가 본다. */
+	private static final int SMALL_SAMPLE_VIEWERS = 30;
 
 	@Autowired
 	private MockMvc mvc;
@@ -101,13 +104,13 @@ class ProductTrendApiTests {
 		assertThat(trend(body)).containsExactly(cell(OCT_26, 7, 4, 1, 4, 3, "0.75"),
 				cell(NOV_2, 7, 3, 3, 3, 2, "0.667"));
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.core")).containsExactlyInAnyOrderEntriesOf(
-				Map.of("views", 7, "purchases", 4, "uniqueViewers", 6, "uniqueBuyers", 4));
+				Map.of("views", 7, "purchases", 4, "uniqueViewers", 6, "uniqueBuyers", 4, "smallSample", true));
 		assertThat(String.valueOf((Object) JsonPath.read(body, "$.conversionRate"))).isEqualTo("0.667");
 		assertThat((String) JsonPath.read(body, "$.range.unit")).isEqualTo("week");
 	}
 
 	@Test
-	@DisplayName("ROC-135: 응답에 trend가 더해지고, 칸의 키는 period·days·views·purchases·uniqueViewers·uniqueBuyers·conversionRate뿐이다")
+	@DisplayName("ROC-135: 응답에 trend가 더해지고, 칸의 키는 period·days·views·purchases·uniqueViewers·uniqueBuyers·conversionRate·smallSample(ROC-137)뿐이다")
 	void trendShape() throws Exception {
 		Owned owned = ownedProduct();
 		insertDraftExample(owned.product());
@@ -457,6 +460,7 @@ class ProductTrendApiTests {
 
 	/**
 	 * 기대하는 칸. conversionRate는 응답 숫자를 문자열로 바꾼 값(0.75, 0.667, 1, 0)과 비교한다. 0.750·1.0처럼 다른 모양이면 실패한다.
+	 * smallSample(ROC-137)은 기본 기준 30명으로 uniqueViewers에서 정한다.
 	 */
 	private static Map<String, Object> cell(LocalDate period, int days, int views, int purchases, int uniqueViewers,
 			int uniqueBuyers, String conversionRate) {
@@ -468,6 +472,7 @@ class ProductTrendApiTests {
 		cell.put("uniqueViewers", uniqueViewers);
 		cell.put("uniqueBuyers", uniqueBuyers);
 		cell.put("conversionRate", conversionRate);
+		cell.put("smallSample", uniqueViewers < SMALL_SAMPLE_VIEWERS);
 		return cell;
 	}
 

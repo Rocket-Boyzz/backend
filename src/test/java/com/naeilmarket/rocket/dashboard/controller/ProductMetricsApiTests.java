@@ -61,6 +61,9 @@ class ProductMetricsApiTests {
 
 	private static final String BASIS = "로그인한 소비자의 상세 조회·가상 구매";
 
+	/** 소표본 기준 기본값(ROC-137, 설정 rocket.dashboard.small-sample-viewers). 경계값은 ProductSmallSampleApiTests가 본다. */
+	private static final int SMALL_SAMPLE_VIEWERS = 30;
+
 	@Autowired
 	private MockMvc mvc;
 
@@ -115,7 +118,7 @@ class ProductMetricsApiTests {
 		assertThat(Instant.parse(JsonPath.read(body, "$.collection.listedAt"))).isEqualTo(LISTED_AT);
 		assertThat((String) JsonPath.read(body, "$.collection.basis")).isEqualTo(BASIS);
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.core")).containsExactlyInAnyOrderEntriesOf(
-				Map.of("views", 4, "purchases", 3, "uniqueViewers", 3, "uniqueBuyers", 2));
+				Map.of("views", 4, "purchases", 3, "uniqueViewers", 3, "uniqueBuyers", 2, "smallSample", true));
 		assertRawRate(body, "0.667");
 	}
 
@@ -588,7 +591,7 @@ class ProductMetricsApiTests {
 	private static void assertCore(String body, int views, int purchases, int uniqueViewers, int uniqueBuyers) {
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.core")).containsExactlyInAnyOrderEntriesOf(
 				Map.of("views", views, "purchases", purchases, "uniqueViewers", uniqueViewers, "uniqueBuyers",
-						uniqueBuyers));
+						uniqueBuyers, "smallSample", uniqueViewers < SMALL_SAMPLE_VIEWERS));
 	}
 
 	private static void assertRange(String body, String from, String to) {
