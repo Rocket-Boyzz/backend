@@ -545,7 +545,7 @@ class ProductReviewApiTests {
 	}
 
 	@Test
-	@DisplayName("반려된 등록 건의 재요청은 아직 열지 않아(ROC-130) 409 CONFLICT다")
+	@DisplayName("반려된 등록 건에 반려 뒤 새 수정본 없이(가장 최근 심사의 수정본이 최신) 다시 진열 요청하면 409 CONFLICT다(ROC-130)")
 	void submitRejectedDraftConflicts() throws Exception {
 		Fixture f = fixture();
 		Draft draft = draftWithRevision(f, "그래놀라바", null);

@@ -33,8 +33,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * TC-REG-006은 D1에 수정본을 더 저장해 최신 수정본의 내용 검사 결과를 만들고, 진열 요청 응답과 만들어진 심사 수를 확인한다.
  *
  * <p>
- * 등록 건 생성·수정본 저장·진열 요청·승인은 실제 API를 부른다. 반려 API(ROC-130)는 아직 없어 rejected만 진열 요청 뒤 DB를 직접
- * 바꾼다. 계정·카테고리·이미지 행은 가입·업로드 흐름이 이 시나리오의 대상이 아니라 DB에 직접 넣는다.
+ * 등록 건 생성·수정본 저장·진열 요청·승인·반려는 실제 API를 부른다. 계정·카테고리·이미지 행은 가입·업로드 흐름이 이 시나리오의 대상이 아니라 DB에 직접 넣는다.
  * 다른 연결 코드(장보기 등)는 이 클래스를 주입받아 D1의 상품 ID·상품명을 읽는다.
  */
 public class ProductRegisterSteps {
@@ -233,14 +232,15 @@ public class ProductRegisterSteps {
 		assertThat(approved.getResponse().getStatus()).as("운영자 승인").isEqualTo(200);
 	}
 
-	// 반려 API(ROC-130)가 생기면 그 API로 바꾼다.
-	private void reject(UUID productReviewId) {
-		UUID operatorId = insertOperator();
-		this.jdbc.update("""
-				update "productReview" set status = 'rejected', reason = '상표가 드러납니다.', "operatorId" = ?,
-				  "reviewedAt" = now()
-				where id = ?""", operatorId, productReviewId);
-		this.jdbc.update("update \"productDraft\" set status = 'rejected' where id = ?", this.draftId);
+	private void reject(UUID productReviewId) throws Exception {
+		MvcResult rejected = this.mvc
+			.perform(post("/api/v1/operator/product-reviews/" + productReviewId + "/reject")
+				.header(HttpHeaders.AUTHORIZATION, bearer(this.tokens.issueAccessToken(insertOperator(),
+						AccountRole.OPERATOR)))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(JSON.writeValueAsString(Map.of("reason", "상표가 드러납니다."))))
+			.andReturn();
+		assertThat(rejected.getResponse().getStatus()).as("운영자 반려").isEqualTo(200);
 	}
 
 	/** 대분류 → 카테고리 → 세부 카테고리를 새로 넣고 세부 카테고리 ID를 돌려준다. 수정본은 세부 카테고리만 받는다. */
