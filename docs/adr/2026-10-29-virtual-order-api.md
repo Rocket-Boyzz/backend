@@ -1,6 +1,6 @@
 # 가상 주문 API는 주문 저장만 하고, orderNo는 KST 날짜별 순번을 advisory lock으로 만든다
 
-- 상태: 확정(일부 대체됨 → 2026-10-29-virtual-order-purchase-event.md: 구현의 `product` 읽기 컬럼에 `categoryId` 추가, 구매 이벤트 기록 구현; 2026-10-30-virtual-order-limits.md: `items` 상한 50개, 합계 long·bigint, 상품 조회 `= any(?)`)
+- 상태: 확정(일부 대체됨 → 2026-10-29-virtual-order-purchase-event.md: 구현의 `product` 읽기 컬럼에 `categoryId` 추가, 구매 이벤트 기록 구현; 2026-10-30-virtual-order-limits.md: `items` 상한 50개, 합계 long·bigint, 상품 조회 `= any(?)`; [2026-11-02-virtual-order-idempotency.md](2026-11-02-virtual-order-idempotency.md): Idempotency-Key 필수·같은 키 재생, 검사 순서, `PRODUCT_NOT_LISTED` `details.productIds`)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: 문주현
@@ -15,6 +15,7 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
 - 범위: ROC-112는 주문 저장만 한다. `virtualOrder` 1행과 항목마다 `virtualOrderItem` 1행(주문 당시 `productName`·`presentedPrice`)을 한 트랜잭션에 넣는다. 가격·합계는 진열 중인 `product.price`로 서버가 계산하고, 주문자는 토큰의 계정이다. 실제 결제·외부 호출은 없다(BR-001).
 - 구매 이벤트: ROC-112는 `behaviorEvent`를 쓰지 않는다. 공통 ADR-028(제안)에 따라 ROC-117에서 이 API가 주문을 저장하는 같은 트랜잭션에서 품목마다 `virtual_purchase` 이벤트를 1건씩 기록한다. 브라우저는 `virtual_purchase`를 `POST /events`로 보내지 않는다.
 - Idempotency-Key: ROC-126에서 `IdempotencyService`(`VIRTUAL_ORDER`)로 연결한다. 그 전까지 헤더를 읽지 않는다.
+  - ROC-126에서 구현(헤더 필수): [2026-11-02-virtual-order-idempotency.md](2026-11-02-virtual-order-idempotency.md)
 - `orderNo`: `yyyyMMdd-NNNNNN`. 날짜는 한국 시간(Asia/Seoul), 순번은 그날 000001부터.
   - 시퀀스·카운터 표 없이, 트랜잭션 안에서 `pg_advisory_xact_lock(hashtext('virtualOrder.orderNo'), yyyyMMdd)`로 줄 세운 뒤 그날 `max("orderNo") + 1`을 쓴다(`"orderNo" between 'yyyyMMdd-000000' and 'yyyyMMdd-999999'`, UNIQUE 인덱스 사용).
   - 롤백된 주문의 번호는 다음 주문이 다시 쓴다. 하루 999,999건을 넘으면 500.
@@ -32,6 +33,7 @@ Jira는 중복 요청·내려간 상품 처리(ROC-126)와 주문 조회(ROC-128
   | 없거나 `status`가 `listed`가 아닌 상품이 하나라도 있음 | 400 `PRODUCT_NOT_LISTED` "진열 중이 아닌 상품입니다.", `details: {}` |
 
   - 검사 순서: 역할 → 소비자 상태 → `INVALID_INPUT` → `INVALID_QUANTITY` → `PRODUCT_NOT_LISTED`. 오류가 나면 아무것도 저장하지 않는다.
+    - ROC-126에서 대체: 역할 → 소비자 상태 → 헤더 → 같은 키 재생 → `INVALID_INPUT` → `INVALID_QUANTITY` → `PRODUCT_NOT_LISTED`, `PRODUCT_NOT_LISTED`는 `details.productIds`([2026-11-02-virtual-order-idempotency.md](2026-11-02-virtual-order-idempotency.md))
   - `INVALID_INPUT` 경우: `purchasePath` 없음 또는 `cart`·`direct`가 아님(대소문자 구분), `items` 없음·빈 배열, 항목 `null`, `productId` 없음·8-4-4-4-12 16진수 형식이 아님, 같은 `productId` 두 번(대소문자 무시, 합치지 않고 거부), `quantity` 없음·JSON 정수가 아님(`1.5`, `"2"`, `2.0`), `payLabel` 50자 초과(코드 포인트 기준).
   - `items` 개수 상한은 두지 않는다. `payLabel`은 선택이고, 없으면 NULL. 빈 문자열·공백은 그대로 저장한다.
 - 응답: 201, 본문은 명세 §8의 7개 필드(`id`, `orderNo`, `purchasePath`, `totalAmount`, `payLabel`, `items[{productId, productName, presentedPrice, quantity}]`, `createdAt`). `Location` 헤더는 넣지 않는다.

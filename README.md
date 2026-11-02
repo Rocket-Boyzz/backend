@@ -135,7 +135,7 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 결정 기록: `docs/adr/2026-10-29-product-review-submit-approve.md`. 근거는 공통 ADR-012.
 
-진열 요청과 가상 주문은 `Idempotency-Key` 헤더를 받습니다(가상 주문은 ROC-126에서 연결하며, 그 전까지는 헤더를 읽지 않습니다). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
+진열 요청과 가상 주문은 `Idempotency-Key` 헤더가 필수입니다(가상 주문: ROC-126, `docs/adr/2026-11-02-virtual-order-idempotency.md`). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
 
 | 경우 | 응답 |
 |---|---|
@@ -355,9 +355,11 @@ src/main/java/com/naeilmarket/rocket/
 ├── virtualorder/                            가상 주문 저장. 실제 결제 없음, 같은 트랜잭션에서 품목마다 virtual_purchase 이벤트 기록(ROC-117, 공통 ADR-028)
 │   │                                        items 최대 50개(51개부터 400 INVALID_INPUT, fields: items), 합계 totalAmount는 long(bigint)
 │   │                                        (docs/adr/2026-10-30-virtual-order-limits.md)
+│   │                                        Idempotency-Key 필수: 같은 키·같은 본문은 주문 스냅샷으로 처음 201 재생, 다른 본문 409 CONFLICT,
+│   │                                        PRODUCT_NOT_LISTED는 details.productIds(docs/adr/2026-11-02-virtual-order-idempotency.md, ROC-126)
 │   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse
-│   ├── persistence/                         엔티티 없이 JDBC로 저장(VirtualOrderStore), orderNo 일별 순번(VirtualOrderNumberGenerator)
-│   └── service/                             VirtualOrderService, 요청 검사(VirtualOrderRequestValidator)
+│   ├── persistence/                         엔티티 없이 JDBC로 저장·재생용 조회(VirtualOrderStore), orderNo 일별 순번(VirtualOrderNumberGenerator)
+│   └── service/                             VirtualOrderService, 요청 검사(VirtualOrderRequestValidator), 요청 해시 정규화(VirtualOrderRequestHash)
 └── common/
     ├── config/SecurityConfig.java           Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
     ├── config/PasswordHashConfig.java       scrypt PasswordEncoder

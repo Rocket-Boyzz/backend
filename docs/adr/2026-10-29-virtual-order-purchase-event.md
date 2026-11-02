@@ -1,6 +1,6 @@
 # 가상 주문은 주문 저장과 같은 트랜잭션에서 품목마다 virtual_purchase 이벤트를 기록한다
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → [2026-11-02-virtual-order-idempotency.md](2026-11-02-virtual-order-idempotency.md): 같은 키 재요청은 이벤트를 다시 기록하지 않고 처음 응답을 재생)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: 문주현
@@ -49,6 +49,7 @@ ROC-112(가상 주문 API)는 주문만 저장하고 이벤트 기록을 ROC-117
   - `BehaviorEventRecorder`에 `record(events, receivedAt)`가 생긴다.
   - ROC-112 ADR의 "`product`의 `id, name, price`만 읽는다"에 `categoryId`가 더해진다(그 ADR의 상태를 일부 대체됨으로 표시).
 - 후속 작업: ROC-126(Idempotency-Key)은 공통 ADR-028 결정 4에 따라, 같은 키로 다시 요청하면 기존 주문을 돌려주고 이벤트를 새로 만들지 않는다. 처음 응답을 재생할 때 구매 이벤트 기록이 다시 실행되지 않도록 순서를 맞춘다.
+  - ROC-126에서 구현: 이벤트 기록은 `IdempotencyService.execute`의 action 안에서만 실행된다([2026-11-02-virtual-order-idempotency.md](2026-11-02-virtual-order-idempotency.md)).
 - 테스트: TC 시나리오 없음. `VirtualOrderApiTests`·`VirtualOrderRollbackTests`·`JdbcBehaviorEventRecorderTests`로 확인한다.
 
 ## 확인 필요

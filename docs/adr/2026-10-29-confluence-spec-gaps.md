@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·129·130·131·132, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·126·129·130·131·132, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -56,6 +56,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §7 상품 내리기 `PATCH /company/products/{productId}` | 요청 `{ status: "hidden" }`, 200 `{ id, name, price, status, listedAt, productDraftId }`, 400 `INVALID_STATUS`(hidden 외의 값), 403 `FORBIDDEN_COMPANY`. 없는 상품·확인 순서·이미 내린 상품·본문 없음 없음 | 없는 상품 404 `PRODUCT_NOT_FOUND`. 확인 순서 403 `FORBIDDEN`(기업 아님) → 404 → 403 `FORBIDDEN_COMPANY`(기존 상품 포함) → 400 `INVALID_STATUS`(본문 없음·`status` 없음·문자열 아님·`listed` 포함, 메시지 "상품은 내리기(hidden)만 할 수 있습니다."). 본문이 있는데 `Content-Type`이 없거나 JSON이 아니면 컨트롤러 전에 415 `UNSUPPORTED_MEDIA_TYPE`(404·403보다 먼저). 이미 내린 상품은 바꾸지 않고 200(멱등). 재진열 없음. `GET /company/products`는 만들지 않음 | product-hide · ROC-131 |
 | §9 행동 이벤트 — 내린 상품 | 내린 상품의 이벤트 처리 없음(FR-048 "이후 행동 이벤트가 수집되지 않는다") | 내린(hidden) 상품을 가리키는 이벤트는 없는 상품과 같이 400 `INVALID_EVENT` + `details.eventIds`, 묶음 전체를 저장하지 않음. 내리기 전에 저장된 id를 내린 뒤 다시 보내도 duplicates가 아니라 400(상품 확인이 중복 판정보다 먼저). 내리기 전 이벤트·주문은 그대로 | product-hide · ROC-131 |
 | §8 `POST /virtual-orders` items·totalAmount | `items` 상한 없음, `totalAmount` 타입·범위 없음(예시 4500) | `items` 최대 50개(51개 이상이면 400 `INVALID_INPUT`, `details.fields`에 `items`), `totalAmount`는 int 범위를 넘을 수 있음(long) | 2026-10-30-virtual-order-limits.md · #72 |
+| §8 `POST /virtual-orders` Idempotency-Key·구매 불가 상품 | 같은 키 재요청은 기존 결과. 헤더 필수 여부·같은 키 다른 본문·검사 순서 없음, `PRODUCT_NOT_LISTED` details 없음 | 헤더 필수(없음·빈 값·255바이트 초과 400 `INVALID_INPUT`, fields `Idempotency-Key`), 같은 키·같은 본문은 주문 스냅샷으로 처음 201 재생(상품을 내린 뒤에도, 이벤트 새로 없음), 같은 키·다른 본문 409 `CONFLICT`, 요청 해시는 정규화한 본문, 업무 오류로 실패한 키는 기록이 롤백되어 고친 본문으로 다시 보내면 201, 다른 키 같은 본문은 새 주문(반복 구매). `PRODUCT_NOT_LISTED` `details.productIds`(요청 순서, 없는·내린 상품 모두). 검사 순서 역할 → 소비자 상태 → 헤더 → 재생 → `INVALID_INPUT` → `INVALID_QUANTITY` → `PRODUCT_NOT_LISTED` | 2026-11-02-virtual-order-idempotency.md · ROC-126 |
 | §14 결정 필요 | JWT·소셜 로그인 흐름·페이지네이션 등 | 위 항목으로 정함(페이지네이션은 임시) | 위 ADR들 |
 
 ### 공통 ADR (4390926)
