@@ -12,9 +12,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -83,21 +85,89 @@ class ShoppingProductApiTests {
 	// ===== 목록: categoryId =====
 
 	@Test
-	@DisplayName("categoryId를 주면 그 카테고리와 정확히 같은 상품만 나오고 하위·다른 카테고리 상품은 빠진다")
-	void listFiltersByExactCategory() throws Exception {
-		int parent = insertCategory();
-		int child = insertCategory(parent, 2);
-		int other = insertCategory();
-		UUID inParent = product(parent).insert();
-		product(child).insert();
-		product(other).insert();
-		product(parent).status("hidden").insert();
+	@DisplayName("ROC-125: 대분류로 조회하면 그 아래 모든 중분류·세부 카테고리 상품이 나오고 다른 대분류 상품은 빠진다")
+	void listByTopCategoryIncludesAllDescendants() throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		UUID inLeafA1 = product(tree.leafA1()).insert();
+		UUID inLeafA2 = product(tree.leafA2()).insert();
+		UUID inLeafB1 = product(tree.leafB1()).insert();
+		product(tree.otherLeaf()).insert();
 
-		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(parent))))
+		assertThat(listAllIds("categoryId=" + tree.top())).containsExactlyInAnyOrder(inLeafA1.toString(),
+				inLeafA2.toString(), inLeafB1.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-125: 중분류로 조회하면 그 아래 세부 카테고리 상품만 나오고 다른 중분류 상품은 섞이지 않는다")
+	void listByMiddleCategoryIncludesOnlyItsLeaves() throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		UUID inLeafA1 = product(tree.leafA1()).insert();
+		UUID inLeafA2 = product(tree.leafA2()).insert();
+		UUID inLeafB1 = product(tree.leafB1()).insert();
+		product(tree.otherLeaf()).insert();
+
+		assertThat(listAllIds("categoryId=" + tree.middleA())).containsExactlyInAnyOrder(inLeafA1.toString(),
+				inLeafA2.toString());
+		assertThat(listAllIds("categoryId=" + tree.middleB())).containsExactly(inLeafB1.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-125: 세부 카테고리로 조회하면 그 카테고리 상품만 나온다")
+	void listByLeafCategoryReturnsOnlyThatCategory() throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		UUID inLeafA1 = product(tree.leafA1()).insert();
+		product(tree.leafA2()).insert();
+		product(tree.leafB1()).insert();
+
+		assertThat(listAllIds("categoryId=" + tree.leafA1())).containsExactly(inLeafA1.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-125: 상품이 달린 상위 카테고리로 조회해도 그 카테고리 자신의 상품이 함께 나온다")
+	void listByCategoryIncludesItsOwnProducts() throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		UUID onMiddle = product(tree.middleA()).insert();
+		UUID inLeafA1 = product(tree.leafA1()).insert();
+
+		assertThat(listAllIds("categoryId=" + tree.middleA())).containsExactlyInAnyOrder(onMiddle.toString(),
+				inLeafA1.toString());
+		assertThat(listAllIds("categoryId=" + tree.leafA1())).containsExactly(inLeafA1.toString());
+	}
+
+	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	@DisplayName("ROC-125: 카테고리 부모 관계가 순환해도 조회가 끝나고 순환 안의 상품은 한 번씩만 나온다")
+	void listByCategoryTerminatesOnCycle() throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		UUID onMiddleA = product(tree.middleA()).insert();
+		UUID onMiddleB = product(tree.middleB()).insert();
+		UUID inLeafA1 = product(tree.leafA1()).insert();
+		UUID inLeafB1 = product(tree.leafB1()).insert();
+		// 스키마는 순환을 막지 않는다. 잘못 적재된 데이터를 흉내 내려고 두 중분류를 서로의 부모로 바꾼다.
+		String setParent = "update category set \"parentCategoryId\" = ? where id = ?";
+		this.jdbc.update(setParent, tree.middleB(), tree.middleA());
+		this.jdbc.update(setParent, tree.middleA(), tree.middleB());
+		try {
+			for (int categoryId : List.of(tree.middleA(), tree.middleB())) {
+				assertThat(listAllIds("categoryId=" + categoryId)).as("categoryId=%d", categoryId)
+					.containsExactlyInAnyOrder(onMiddleA.toString(), onMiddleB.toString(), inLeafA1.toString(),
+							inLeafB1.toString());
+			}
+		}
+		finally {
+			// 다른 테스트가 같은 DB를 쓰므로 순환을 되돌린다.
+			this.jdbc.update(setParent, tree.top(), tree.middleA());
+			this.jdbc.update(setParent, tree.top(), tree.middleB());
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-125: 없는 카테고리면 400이 아니라 빈 목록과 nextCursor null이다")
+	void listUnknownCategoryIsEmpty() throws Exception {
+		this.mvc.perform(asConsumer(get(PRODUCTS).param("categoryId", String.valueOf(Integer.MAX_VALUE))))
 			.andExpect(status().isOk())
-			.andReturn();
-
-		assertThat(ids(result)).containsExactly(inParent.toString());
+			.andExpect(jsonPath("$.items").isEmpty())
+			.andExpect(jsonPath("$.nextCursor").isEmpty());
 	}
 
 	@Test
@@ -114,26 +184,43 @@ class ShoppingProductApiTests {
 	// ===== 목록: keyword =====
 
 	@Test
-	@DisplayName("keyword는 keywords 원소 중 하나라도 검색어를 포함하면 나오고, 대소문자를 구분하지 않으며 앞뒤 공백을 지운다")
+	@DisplayName("ROC-125: keyword는 상품명 또는 keywords 원소 중 하나라도 검색어를 포함하면 나오고, 대소문자를 구분하지 않으며 앞뒤 공백을 지운다")
 	void listFiltersByKeywordPartialCaseInsensitive() throws Exception {
 		int categoryId = insertCategory();
 		String token = uniqueToken();
-		UUID matchesSecond = product(categoryId).keywords("사과", "Fresh-" + token + "-Apple").insert();
-		UUID matchesFirst = product(categoryId).keywords(token.toUpperCase(), "배").insert();
-		// 상품명은 검색 대상이 아니다.
-		product(categoryId).name(token).keywords("배").insert();
-		product(categoryId).status("hidden").keywords(token).insert();
+		UUID keywordsMatchSecond = product(categoryId).keywords("사과", "Fresh-" + token + "-Apple").insert();
+		UUID keywordsMatchFirst = product(categoryId).keywords(token.toUpperCase(), "배").insert();
+		UUID nameMatches = product(categoryId).name("유기농 " + token + " 사과").keywords("배").insert();
+		product(categoryId).name("상관없는 상품").keywords("배").insert();
+		product(categoryId).status("hidden").name(token).keywords(token).insert();
 
 		MvcResult result = this.mvc
 			.perform(asConsumer(get(PRODUCTS).param("keyword", "  " + token.toLowerCase() + "\t")))
 			.andExpect(status().isOk())
 			.andReturn();
 
-		assertThat(ids(result)).containsExactlyInAnyOrder(matchesSecond.toString(), matchesFirst.toString());
+		assertThat(ids(result)).containsExactlyInAnyOrder(keywordsMatchSecond.toString(),
+				keywordsMatchFirst.toString(), nameMatches.toString());
 	}
 
 	@Test
-	@DisplayName("keyword의 %·_·\\는 LIKE 특수문자가 아니라 글자 그대로 찾는다")
+	@DisplayName("ROC-125: 상품명만 일치, keywords만 일치, 둘 다 일치한 상품이 모두 나오고 둘 다 일치해도 한 번만 나온다")
+	void listKeywordMatchesNameOrKeywordsWithoutDuplicates() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID nameOnly = product(categoryId).name("국산 " + token.toUpperCase()).keywords("배").insert();
+		UUID keywordsOnly = product(categoryId).name("다른 이름").keywords("사과", token.toLowerCase()).insert();
+		UUID both = product(categoryId).name(token + " 세트").keywords(token, "x" + token + "y").insert();
+		product(categoryId).name("다른 이름").keywords("배").insert();
+
+		for (String keyword : List.of(token, token.toLowerCase(), token.toUpperCase())) {
+			assertThat(ids(listByKeyword(keyword))).as("keyword=%s", keyword)
+				.containsExactlyInAnyOrder(nameOnly.toString(), keywordsOnly.toString(), both.toString());
+		}
+	}
+
+	@Test
+	@DisplayName("keyword의 %·_·\\는 LIKE 특수문자가 아니라 글자 그대로 찾는다(keywords·상품명 모두)")
 	void listKeywordEscapesLikeWildcards() throws Exception {
 		int categoryId = insertCategory();
 		String token = uniqueToken();
@@ -143,10 +230,71 @@ class ShoppingProductApiTests {
 		product(categoryId).keywords(token + "axb").insert();
 		UUID backslash = product(categoryId).keywords(token + "c\\d").insert();
 		product(categoryId).keywords(token + "cd").insert();
+		UUID namePercent = product(categoryId).name(token + "할인 50%").insert();
+		product(categoryId).name(token + "할인 500").insert();
+		UUID nameUnderscore = product(categoryId).name(token + "e_f").insert();
+		product(categoryId).name(token + "exf").insert();
 
 		assertThat(ids(listByKeyword(token + "100%"))).containsExactly(percent.toString());
 		assertThat(ids(listByKeyword(token + "a_b"))).containsExactly(underscore.toString());
 		assertThat(ids(listByKeyword(token + "c\\d"))).containsExactly(backslash.toString());
+		assertThat(ids(listByKeyword(token + "할인 50%"))).containsExactly(namePercent.toString());
+		assertThat(ids(listByKeyword(token + "e_f"))).containsExactly(nameUnderscore.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-125: keyword는 앞뒤 공백을 지운 뒤 코드 포인트 50자까지 받는다")
+	void listAcceptsKeywordOf50CodePoints() throws Exception {
+		int categoryId = insertCategory();
+		// 이모지는 UTF-16으로 2글자라, String.length()로 세면 50자를 넘는다.
+		String keyword = uniqueToken() + "😀".repeat(50 - 16);
+		assertThat(keyword.codePointCount(0, keyword.length())).isEqualTo(50);
+		UUID matches = product(categoryId).name("상품 " + keyword).insert();
+
+		MvcResult result = this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", "   " + keyword + "   ")))
+			.andExpect(status().isOk())
+			.andReturn();
+
+		assertThat(ids(result)).containsExactly(matches.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-125: 앞뒤 공백을 지운 keyword가 51자 이상이면 400 INVALID_INPUT이고 details.fields에 keyword가 있다")
+	void listRejectsKeywordOver50CodePoints() throws Exception {
+		String keyword = "가".repeat(51);
+
+		MvcResult hangul = this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", keyword))).andReturn();
+		MvcResult emoji = this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", "a" + "😀".repeat(50))))
+			.andReturn();
+
+		for (MvcResult result : List.of(hangul, emoji)) {
+			assertInvalidFields(result, "keyword");
+			assertThat(reasonsOf(result, "keyword")).containsExactly("검색어는 50자 이하로 입력해 주세요.");
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-125: NUL 문자가 있으면서 51자 이상인 keyword는 NUL 오류 하나만 details.fields에 담는다")
+	void listReportsOnlyNulErrorForLongKeywordWithNul() throws Exception {
+		MvcResult result = this.mvc
+			.perform(asConsumer(get(URI.create(PRODUCTS + "?keyword=" + "a".repeat(30) + "%00" + "b".repeat(30)))))
+			.andReturn();
+
+		assertInvalidFields(result, "keyword");
+		assertThat(reasonsOf(result, "keyword")).containsExactly("검색어에 사용할 수 없는 문자가 있습니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-125: 51자 keyword 오류도 다른 파라미터 오류와 함께 모아 응답한다")
+	void listReportsLongKeywordWithOtherInvalidFields() throws Exception {
+		MvcResult result = this.mvc
+			.perform(asConsumer(get(PRODUCTS).param("keyword", "a".repeat(51))
+				.param("categoryId", "x")
+				.param("cursor", "bad!")
+				.param("size", "0")))
+			.andReturn();
+
+		assertInvalidFields(result, "categoryId", "keyword", "cursor", "size");
 	}
 
 	@Test
@@ -182,6 +330,99 @@ class ShoppingProductApiTests {
 			.andReturn();
 
 		assertThat(ids(result)).containsExactly(both.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-125: 상위 카테고리와 keyword를 함께 주면 하위 카테고리 상품 중 상품명·keywords가 일치하는 것만 나온다(AND)")
+	void listCombinesCategoryTreeAndKeyword() throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		String token = uniqueToken();
+		UUID leafA1ByName = product(tree.leafA1()).name("맛있는 " + token).insert();
+		UUID leafA2ByKeywords = product(tree.leafA2()).keywords(token.toLowerCase()).insert();
+		product(tree.leafA1()).keywords("배").insert();
+		UUID leafB1ByName = product(tree.leafB1()).name(token).insert();
+		product(tree.otherLeaf()).name(token).keywords(token).insert();
+
+		assertThat(listAllIds("categoryId=" + tree.middleA() + "&keyword=" + token))
+			.containsExactlyInAnyOrder(leafA1ByName.toString(), leafA2ByKeywords.toString());
+		assertThat(listAllIds("categoryId=" + tree.top() + "&keyword=" + token)).containsExactlyInAnyOrder(
+				leafA1ByName.toString(), leafA2ByKeywords.toString(), leafB1ByName.toString());
+	}
+
+	@ParameterizedTest(name = "size={0}")
+	@ValueSource(ints = { 1, 2, 3, 4 })
+	@DisplayName("ROC-125: 상위 카테고리 + keyword 결과도 nextCursor를 따라가면 정렬대로 빠짐·중복 없이 끝까지 읽는다")
+	void listPagesCategoryTreeAndKeywordWithoutGapsOrDuplicates(int size) throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		String token = uniqueToken();
+		Instant base = Instant.parse("2026-10-24T00:00:00.000001Z");
+		UUID oldest = product(tree.leafA2()).name(token).listedAt(base).insert();
+		UUID tieA = product(tree.leafA1()).keywords(token).listedAt(base.plusSeconds(60)).insert();
+		UUID tieB = product(tree.leafB1()).name(token).keywords(token).listedAt(base.plusSeconds(60)).insert();
+		UUID newest = product(tree.top()).name(token).listedAt(base.plusSeconds(120)).insert();
+		product(tree.leafA1()).listedAt(base.plusSeconds(90)).insert();
+		product(tree.otherLeaf()).name(token).listedAt(base.plusSeconds(90)).insert();
+		product(tree.leafA1()).name(token).status("hidden").listedAt(base.plusSeconds(90)).insert();
+		List<String> ties = new ArrayList<>(List.of(tieA.toString(), tieB.toString()));
+		ties.sort(Comparator.reverseOrder());
+		List<String> expected = new ArrayList<>();
+		expected.add(newest.toString());
+		expected.addAll(ties);
+		expected.add(oldest.toString());
+
+		List<String> ids = new ArrayList<>();
+		String cursor = null;
+		int pages = 0;
+		do {
+			MockHttpServletRequestBuilder request = get(PRODUCTS).param("categoryId", String.valueOf(tree.top()))
+				.param("keyword", token)
+				.param("size", String.valueOf(size));
+			if (cursor != null) {
+				request.param("cursor", cursor);
+			}
+			MvcResult result = this.mvc.perform(asConsumer(request)).andExpect(status().isOk()).andReturn();
+			List<String> page = ids(result);
+			assertThat(page).hasSizeLessThanOrEqualTo(size);
+			ids.addAll(page);
+			cursor = JsonPath.read(body(result), "$.nextCursor");
+			pages++;
+			assertThat(pages).isLessThanOrEqualTo(expected.size());
+		}
+		while (cursor != null);
+
+		assertThat(ids).containsExactlyElementsOf(expected);
+		assertThat(pages).isEqualTo((expected.size() + size - 1) / size);
+	}
+
+	@Test
+	@DisplayName("ROC-125: hidden 상품과 승인 전 등록 건은 카테고리·keyword 어떤 조건으로도 나오지 않는다")
+	void hiddenAndUnapprovedNeverAppearInSearch() throws Exception {
+		CategoryTree tree = insertCategoryTree();
+		String token = uniqueToken();
+		UUID listed = product(tree.leafA1()).name(token).insert();
+		String hiddenName = token + " 내린 상품";
+		UUID hidden = product(tree.leafA1()).name(hiddenName).keywords(token).status("hidden").insert();
+		String pendingName = token + " 심사 대기 상품";
+		// 승인 전 등록 건 부분은 회귀 방지용이다. 지금은 승인 전 등록 건에 product 행이 없어 항상 통과한다.
+		// 나중에 승인 전에 product 행을 만들거나 검색이 productRevision을 읽게 바뀌면 여기서 걸린다.
+		UUID companyId = insertCompany("회사-" + UUID.randomUUID());
+		insertUnapprovedDraft(companyId, tree.leafA1(), pendingName, token, "pending");
+		insertUnapprovedDraft(companyId, tree.leafA2(), token + " 작성 중 상품", token, "draft");
+		insertUnapprovedDraft(companyId, tree.leafB1(), token + " 반려 상품", token, "rejected");
+
+		List<String> queries = List.of("", "categoryId=" + tree.top(), "categoryId=" + tree.middleA(),
+				"categoryId=" + tree.leafA1(), "keyword=" + token, "categoryId=" + tree.top() + "&keyword=" + token,
+				"categoryId=" + tree.leafA1() + "&keyword=" + token);
+		for (String query : queries) {
+			List<String> ids = listAllIds(query);
+			assertThat(ids).as("query=%s", query).contains(listed.toString()).doesNotContain(hidden.toString());
+		}
+		MvcResult byKeyword = listByKeyword(token);
+		assertThat(ids(byKeyword)).containsExactly(listed.toString());
+		assertThat(body(byKeyword)).doesNotContain(hiddenName)
+			.doesNotContain(pendingName)
+			.doesNotContain("작성 중 상품")
+			.doesNotContain("반려 상품");
 	}
 
 	// ===== 목록: 정렬·페이지네이션 =====
@@ -619,6 +860,11 @@ class ShoppingProductApiTests {
 		assertThat(reasons).allMatch((reason) -> !reason.isBlank());
 	}
 
+	/** details.fields 중 field가 이 이름인 항목의 reason들. */
+	private static List<String> reasonsOf(MvcResult result, String field) throws Exception {
+		return JsonPath.read(body(result), "$.error.details.fields[?(@.field == '" + field + "')].reason");
+	}
+
 	private MvcResult listByKeyword(String keyword) throws Exception {
 		return this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", keyword)))
 			.andExpect(status().isOk())
@@ -687,6 +933,39 @@ class ShoppingProductApiTests {
 				"insert into category (\"parentCategoryId\", depth, name) values (?, ?, ?) returning id", Integer.class,
 				parentCategoryId, depth, "카테고리-" + UUID.randomUUID());
 		return id;
+	}
+
+	/**
+	 * 대분류 하나 아래 중분류 A·B, A 아래 세부 A1·A2, B 아래 세부 B1을 넣는다. 비교용으로 다른 대분류의 세부 카테고리도 하나 넣는다.
+	 */
+	private CategoryTree insertCategoryTree() {
+		int top = insertCategory();
+		int middleA = insertCategory(top, 2);
+		int middleB = insertCategory(top, 2);
+		int otherTop = insertCategory();
+		int otherMiddle = insertCategory(otherTop, 2);
+		return new CategoryTree(top, middleA, middleB, insertCategory(middleA, 3), insertCategory(middleA, 3),
+				insertCategory(middleB, 3), insertCategory(otherMiddle, 3));
+	}
+
+	private record CategoryTree(int top, int middleA, int middleB, int leafA1, int leafA2, int leafB1,
+			int otherLeaf) {
+	}
+
+	/**
+	 * 승인 전(draft·pending·rejected) 등록 건과 수정본. 진열 상품(product) 행은 승인 때만 생기므로 만들지 않는다.
+	 */
+	private void insertUnapprovedDraft(UUID companyId, int categoryId, String name, String keyword, String status) {
+		UUID draftId = this.jdbc.queryForObject("""
+				insert into "productDraft" ("companyId", "entryPath", status) values (?, 'direct', ?) returning id""",
+				UUID.class, companyId, status);
+		UUID revisionId = this.jdbc.queryForObject("""
+				insert into "productRevision" ("productDraftId", "revisionNo", name, "categoryId", price,
+				  "unitLabel", "companyDescription", keywords, description, "mainProductImageId")
+				values (?, 1, ?, ?, 3500, '500g', '설명', cast(? as text[]), '설명', ?) returning id""", UUID.class,
+				draftId, name, categoryId, new String[] { keyword }, insertImage(companyId));
+		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
+				draftId);
 	}
 
 	private UUID insertImage(UUID companyId) {
