@@ -144,7 +144,8 @@ public class VirtualOrderStore {
 	}
 
 	/**
-	 * 소비자의 주문을 createdAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset). 항목은 읽은 주문 모두를 한 번에 읽는다(N+1 없음).
+	 * 소비자의 주문 행(항목 없음)을 createdAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset). 항목은 부르는 쪽이 페이지를 자른 뒤
+	 * 남은 주문만 {@link #findItems}로 한 번에 읽는다(N+1 없음, 다음 페이지 확인용으로 더 읽은 행의 항목은 읽지 않음).
 	 *
 	 * <p>
 	 * 인덱스 {@code virtualOrder_consumerId_createdAt_idx (consumerId, createdAt)}를 쓴다. 행 비교
@@ -153,7 +154,7 @@ public class VirtualOrderStore {
 	 * @param after 이 위치 다음부터. {@code null}이면 처음부터
 	 * @param limit 최대 주문 수
 	 */
-	public List<VirtualOrderResponse> findOrders(UUID consumerId, VirtualOrderCursor after, int limit) {
+	public List<OrderRow> findOrderRows(UUID consumerId, VirtualOrderCursor after, int limit) {
 		StringBuilder sql = new StringBuilder(ORDER_COLUMNS_SQL).append(" where \"consumerId\" = :consumerId");
 		MapSqlParameterSource params = new MapSqlParameterSource("consumerId", consumerId);
 		if (after != null) {
@@ -163,21 +164,20 @@ public class VirtualOrderStore {
 		}
 		sql.append(" order by \"createdAt\" desc, id desc limit :limit");
 		params.addValue("limit", limit);
-		List<OrderRow> rows = this.jdbc.query(sql.toString(), params, ORDER_ROW);
-		if (rows.isEmpty()) {
-			return List.of();
-		}
-		Map<UUID, List<VirtualOrderResponse.Item>> items = findItems(rows.stream().map(OrderRow::id).toList());
-		return rows.stream().map((row) -> row.withItems(items.getOrDefault(row.id(), List.of()))).toList();
+		return this.jdbc.query(sql.toString(), params, ORDER_ROW);
 	}
 
 	/**
 	 * 여러 주문의 항목을 한 번에 주문별·position 순서로 읽는다. id 목록은 배열 바인드 변수 하나로 넘긴다
 	 * ({@link #findListedProducts}와 같은 방식).
+	 * @return 주문 ID → 항목(position 순서). 항목이 없는 주문은 키가 없다
 	 */
-	private Map<UUID, List<VirtualOrderResponse.Item>> findItems(List<UUID> orderIds) {
-		Object[] ids = orderIds.toArray();
+	public Map<UUID, List<VirtualOrderResponse.Item>> findItems(List<UUID> orderIds) {
 		Map<UUID, List<VirtualOrderResponse.Item>> items = new HashMap<>();
+		if (orderIds.isEmpty()) {
+			return items;
+		}
+		Object[] ids = orderIds.toArray();
 		RowCallbackHandler collect = (rs) -> items
 			.computeIfAbsent(rs.getObject("virtualOrderId", UUID.class), (orderId) -> new ArrayList<>())
 			.add(item(rs));
@@ -204,10 +204,10 @@ public class VirtualOrderStore {
 	/**
 	 * 항목을 붙이기 전의 주문 한 행.
 	 */
-	private record OrderRow(UUID id, String orderNo, String purchasePath, long totalAmount, String payLabel,
+	public record OrderRow(UUID id, String orderNo, String purchasePath, long totalAmount, String payLabel,
 			Instant createdAt) {
 
-		VirtualOrderResponse withItems(List<VirtualOrderResponse.Item> items) {
+		public VirtualOrderResponse withItems(List<VirtualOrderResponse.Item> items) {
 			return new VirtualOrderResponse(this.id, this.orderNo, this.purchasePath, this.totalAmount, this.payLabel,
 					items, this.createdAt);
 		}

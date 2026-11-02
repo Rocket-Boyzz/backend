@@ -32,6 +32,7 @@ import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderCursor;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderNumberGenerator;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.ListedProduct;
+import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.OrderRow;
 import com.naeilmarket.rocket.virtualorder.service.VirtualOrderRequestValidator.OrderLine;
 
 /**
@@ -171,14 +172,20 @@ public class VirtualOrderService {
 					Map.of("fields", invalid));
 		}
 
-		// 한 행 더 읽어 다음 페이지가 있는지 본다.
-		List<VirtualOrderResponse> orders = this.store.findOrders(consumer.getId(), after, pageSize + 1);
-		if (orders.size() <= pageSize) {
+		// 한 행 더 읽어 다음 페이지가 있는지 본다. 항목은 페이지를 자른 뒤 남은 주문의 것만 한 번에 읽는다.
+		List<OrderRow> rows = this.store.findOrderRows(consumer.getId(), after, pageSize + 1);
+		boolean hasNext = rows.size() > pageSize;
+		List<OrderRow> page = hasNext ? rows.subList(0, pageSize) : rows;
+		Map<UUID, List<VirtualOrderResponse.Item>> items = this.store
+			.findItems(page.stream().map(OrderRow::id).toList());
+		List<VirtualOrderResponse> orders = page.stream()
+			.map((row) -> row.withItems(items.getOrDefault(row.id(), List.of())))
+			.toList();
+		if (!hasNext) {
 			return new VirtualOrderPage(orders, null);
 		}
-		List<VirtualOrderResponse> page = orders.subList(0, pageSize);
-		VirtualOrderResponse last = page.get(page.size() - 1);
-		return new VirtualOrderPage(List.copyOf(page), new VirtualOrderCursor(last.createdAt(), last.id()).encode());
+		OrderRow last = page.get(page.size() - 1);
+		return new VirtualOrderPage(orders, new VirtualOrderCursor(last.createdAt(), last.id()).encode());
 	}
 
 	/**
