@@ -49,6 +49,11 @@ public class ShoppingSteps {
 
 	private static final String VIRTUAL_ORDERS = "/api/v1/virtual-orders";
 
+	/**
+	 * "소비자 C2의 가상 주문 O2가 있고"가 주문하는 상품. 문장에 상품이 없어 shopping.feature 배경의 "진열 중인 상품 A"를 쓴다.
+	 */
+	private static final String ORDERED_PRODUCT = "A";
+
 	@Autowired
 	private MockMvc mvc;
 
@@ -162,7 +167,7 @@ public class ShoppingSteps {
 
 	@Given("소비자 {word}의 가상 주문 {word}가 있고")
 	public void consumerHasOrder(String consumer, String order) throws Exception {
-		this.orders.put(order, placeOrderOfFirstProduct(consumer));
+		this.orders.put(order, placeOrder(consumer, ORDERED_PRODUCT));
 	}
 
 	@Given("소비자 {word}의 가상 주문 {word}과 소비자 {word}의 가상 주문 {word}가 있고")
@@ -200,7 +205,10 @@ public class ShoppingSteps {
 		this.listedOrderIds = ids;
 	}
 
-	/** 다른 소비자의 주문은 API 명세서 §8대로 403 FORBIDDEN_ORDER로 거부한다. */
+	/**
+	 * 주문 상세 전용: "{word}이 주문 {word}의 상세를 요청하면"의 응답만 본다. 다른 요청의 거부에는 쓰지 않는다. 다른 소비자의 주문은
+	 * API 명세서 §8대로 403 FORBIDDEN_ORDER로 거부한다.
+	 */
 	@Then("요청은 거부된다")
 	public void requestRejected() throws Exception {
 		assertThat(this.lookupResult.getResponse().getStatus()).as(body(this.lookupResult)).isEqualTo(403);
@@ -286,11 +294,11 @@ public class ShoppingSteps {
 	}
 
 	/**
-	 * 그 소비자(없으면 새로 만든다)로 시나리오의 첫 상품(배경의 상품 A)을 2개 주문하고 주문 응답 값을 돌려준다.
+	 * 그 소비자(없으면 새로 만든다)로 별칭의 상품을 2개 주문하고 주문 응답 값을 돌려준다.
 	 */
-	private PlacedOrder placeOrderOfFirstProduct(String consumer) throws Exception {
+	private PlacedOrder placeOrder(String consumer, String product) throws Exception {
+		assertThat(this.products).as("주문할 상품 " + product + "이 시나리오에 준비돼 있다").containsKey(product);
 		consumerLoggedIn(consumer);
-		String product = this.products.keySet().iterator().next();
 		int quantity = 2;
 		MvcResult placed = this.mvc.perform(post(VIRTUAL_ORDERS).header(HttpHeaders.AUTHORIZATION, bearer(consumer))
 			.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())
