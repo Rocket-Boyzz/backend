@@ -1,0 +1,63 @@
+package com.naeilmarket.rocket.dashboard.service;
+
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.TrendCounts;
+
+/**
+ * 추이 칸 만들기(지표 정의 초안 3.3·3.4·5.3절). 값은 SQL이 칸별로 센 것({@link TrendCounts})을 그대로 쓰고, 여기서는 조회 범위 R 안의 모든 칸을
+ * 날짜 오름차순으로 늘어놓아 SQL이 돌려주지 않은 칸(이벤트가 없는 날·주)을 0으로 채운다.
+ *
+ * <ul>
+ * <li>{@code period}: 일 단위는 그 날짜, 주 단위는 그 주 월요일. R이 주 중간에 시작해도 월요일이다(진열일 이전 날짜일 수 있다).</li>
+ * <li>{@code days}: 칸에서 센 R 안의 날 수. 일 단위 1, 주 단위 1~7.</li>
+ * <li>0 칸의 {@code conversionRate}는 {@code null}이다(고유 조회자 0, {@link ConversionRate}).</li>
+ * </ul>
+ * 데이터 없음이면 칸을 만들지 않는 규칙(빈 배열)은 부르는 쪽({@link ProductMetricsService})이 정한다.
+ */
+final class TrendCells {
+
+	private TrendCells() {
+	}
+
+	/**
+	 * @param counts SQL이 센 칸. {@code period}는 R의 칸 이름 중 하나여야 한다
+	 * @throws IllegalStateException R의 칸이 아닌 {@code period}가 있으면(SQL과 이 클래스의 날짜·주 경계가 다르다는 뜻이라 숨기지 않는다)
+	 */
+	static List<TrendPoint> fill(KstDateRange range, MetricsUnit unit, List<TrendCounts> counts) {
+		Map<LocalDate, TrendCounts> byPeriod = new HashMap<>();
+		for (TrendCounts count : counts) {
+			byPeriod.put(count.period(), count);
+		}
+		List<TrendPoint> cells = new ArrayList<>();
+		for (LocalDate period = unit.periodStart(range.from()); !period.isAfter(range.to()); period = unit
+			.nextPeriodStart(period)) {
+			TrendCounts count = byPeriod.remove(period);
+			int days = daysInRange(range, period, unit.nextPeriodStart(period));
+			cells.add((count != null) ? point(period, days, count) : new TrendPoint(period, days, 0, 0, 0, 0, null));
+		}
+		if (!byPeriod.isEmpty()) {
+			throw new IllegalStateException("조회 범위 " + range + "의 " + unit.value() + " 칸이 아닌 집계: " + byPeriod.keySet());
+		}
+		return cells;
+	}
+
+	/** [periodStart, nextPeriodStart)와 R(양 끝 포함)이 겹치는 날 수. */
+	private static int daysInRange(KstDateRange range, LocalDate periodStart, LocalDate nextPeriodStart) {
+		LocalDate first = periodStart.isBefore(range.from()) ? range.from() : periodStart;
+		LocalDate endExclusive = nextPeriodStart.isAfter(range.to()) ? range.to().plusDays(1) : nextPeriodStart;
+		return (int) ChronoUnit.DAYS.between(first, endExclusive);
+	}
+
+	private static TrendPoint point(LocalDate period, int days, TrendCounts count) {
+		return new TrendPoint(period, days, count.views(), count.purchases(), count.uniqueViewers(),
+				count.convertedViewers(), ConversionRate.of(count.convertedViewers(), count.uniqueViewers()));
+	}
+
+}

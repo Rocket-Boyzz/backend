@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.bdd;
 
+import java.time.Instant;
 import java.time.LocalDate;
 
 import io.cucumber.java.ParameterType;
@@ -24,6 +25,14 @@ public class ParameterTypes {
 	@ParameterType("\\d{4}-\\d{2}-\\d{2}")
 	public LocalDate date(String value) {
 		return LocalDate.parse(value);
+	}
+
+	/**
+	 * "2026-11-01T14:59:59Z"처럼 UTC(Z)로 쓴 시각. 이벤트 발생 시각({@code occurredAt})을 문장에 그대로 쓸 때 받는다.
+	 */
+	@ParameterType("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z")
+	public Instant instant(String value) {
+		return Instant.parse(value);
 	}
 
 }
