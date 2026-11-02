@@ -137,7 +137,7 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
 
 결정 기록: `docs/adr/2026-10-29-product-review-submit-approve.md`. 근거는 공통 ADR-012.
 
-진열 요청과 가상 주문은 `Idempotency-Key` 헤더가 필수입니다(가상 주문: ROC-126, `docs/adr/2026-11-02-virtual-order-idempotency.md`). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
+진열 요청과 가상 주문은 `Idempotency-Key` 헤더가 필수입니다(가상 주문: ROC-126, `docs/adr/2026-11-02-virtual-order-idempotency.md`). 같은 계정이 같은 종류·키로 다시 요청하면 새로 실행하지 않고 처음 결과(같은 상태 코드·본문)를 돌려줍니다. 예외: V5(ROC-128) 전에 만든 가상 주문을 재생하면 항목이 `productName` 순서로 나와 처음 응답과 항목 순서가 다를 수 있습니다. 기록은 `"idempotencyRecord"` 표(V2)에 남고, 유효 기간은 아직 없습니다(만료·삭제하지 않음).
 
 | 경우 | 응답 |
 |---|---|
@@ -401,6 +401,7 @@ src/main/java/com/naeilmarket/rocket/
 │   │                                        items 최대 50개(51개부터 400 INVALID_INPUT, fields: items), 합계 totalAmount는 long(bigint)
 │   │                                        (docs/adr/2026-10-30-virtual-order-limits.md)
 │   │                                        Idempotency-Key 필수: 같은 키·같은 본문은 주문 스냅샷으로 처음 201 재생, 다른 본문 409 CONFLICT,
+│   │                                        (V5 전 주문의 재생은 항목이 productName 순서라 처음 응답과 순서가 다를 수 있음)
 │   │                                        PRODUCT_NOT_LISTED는 details.productIds(docs/adr/2026-11-02-virtual-order-idempotency.md, ROC-126)
 │   │                                        본인 주문 목록·상세 조회, 항목은 position(요청 순서) 순(docs/adr/2026-11-02-virtual-order-lookup.md, ROC-128)
 │   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse·VirtualOrderListResponse

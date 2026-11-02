@@ -34,7 +34,7 @@ API 명세서 §8은 `GET /virtual-orders`(내 주문 목록)와 `GET /virtual-o
 - 커서는 마지막 항목의 `(createdAt, id)`를 JSON으로 만들어 base64url(패딩 없음)로 감싼 불투명 문자열이다(`VirtualOrderCursor`). 등록 건·장보기 목록과 같은 임시 형식이다.
 - `size`는 기본 20, 1~100 정수. 빈 문자열은 생략과 같다. `size`·`cursor`가 틀리면 400 `INVALID_INPUT`이고 틀린 항목을 모두 `details.fields`에 담는다.
 - 확인 순서: 역할 → 소비자 상태 → `cursor`·`size`.
-- 조회는 두 번이다: 주문 `size + 1`행(다음 페이지 확인용), 그 주문들의 항목 한 번(`"virtualOrderId" = any(?)`, 주문별 `position` 순서). 주문마다 항목을 읽지 않는다(N+1 없음).
+- 조회는 두 번이다: 주문 행 `size + 1`개(다음 페이지 확인용, `VirtualOrderStore.findOrderRows`), 그리고 서비스가 페이지를 `size`개로 자른 뒤 남은 주문의 항목 한 번(`findItems`, `"virtualOrderId" = any(?)`, 주문별 `position` 순서). 더 읽은 한 행의 항목은 읽지 않고, 주문마다 항목을 읽지도 않는다(N+1 없음).
 - 인덱스는 V1의 `virtualOrder_consumerId_createdAt_idx ("consumerId", "createdAt")`를 쓴다. 행 비교 `("createdAt", id) < (…)`는 이 인덱스의 조건이 되지 못해 `"createdAt" <= …`를 함께 둔다. 같은 시각 안의 id 순서는 인덱스 밖에서 정렬한다.
 
 ### 스냅샷
@@ -54,7 +54,9 @@ API 명세서 §8은 `GET /virtual-orders`(내 주문 목록)와 `GET /virtual-o
   - 새 API 2개: `GET /api/v1/virtual-orders`, `GET /api/v1/virtual-orders/{virtualOrderId}`. 새 오류 코드 `ORDER_NOT_FOUND`(404).
   - DB: `virtualOrderItem."position"` 컬럼·CHECK·UNIQUE 추가(V5). 컬럼 수 129 → 130.
   - POST 응답·재생의 항목 순서는 요청 순서 그대로다(저장 위치만 `position`으로 바뀜). V5 전에 만든 주문을 같은 키로 재생하면 항목이 `productName, productId` 순서로 나와 처음 201 본문과 순서가 다를 수 있다.
-  - 코드: `VirtualOrderController`(GET 2개), `VirtualOrderService.detail`·`list`, `VirtualOrderStore.findConsumerId`·`findOrder(orderId)`·`findOrders`, `VirtualOrderCursor`, `VirtualOrderListResponse`.
+  - 코드: `VirtualOrderController`(GET 2개), `VirtualOrderService.detail`·`list`, `VirtualOrderStore.findConsumerId`·`findOrder(orderId)`·`findOrderRows`·`findItems`, `VirtualOrderCursor`, `VirtualOrderListResponse`.
+  - 배포 주의: V5가 적용되면 `position` 없이 `virtualOrderItem`에 INSERT하는 옛 인스턴스(ROC-128 전 코드)는 NOT NULL 위반으로 주문이 실패한다. 옛 인스턴스를 멈춘 뒤 새 인스턴스를 기동한다(새 인스턴스가 기동할 때 Flyway가 V5를 적용).
+  - V5가 도는 동안 `virtualOrderItem` 표가 잠긴다(`alter table`의 ACCESS EXCLUSIVE, 기존 행 채우기 포함). 그동안 주문 저장·조회는 기다린다. 잠금을 얻으려고 기다리는 시간은 `set local lock_timeout = '5s'`로 제한해, 넘으면 V5가 실패하고 기동도 실패한다(다시 기동하면 재시도).
 - 수정해야 할 문서: Confluence 백엔드 API 명세서 §8(확인 순서 404 → 403, 형식 틀린 ID 400, 목록 정렬·크기·커서, 탈퇴 소비자 403, 항목 순서), 데이터 스키마 `virtualOrderItem`(`position` 컬럼). `2026-10-29-confluence-spec-gaps.md`에 ROC-128 행을 더했다. `docs/db-schema.html`을 고쳤고 README 링크의 게시 페이지는 다시 게시해야 한다.
 - 후속 작업
   - frontend(ROC-40): 목록은 `nextCursor`를 그대로 다음 요청에 넣는다. 항목은 응답 순서대로 보여 준다. 403 `FORBIDDEN_ORDER`·404 `ORDER_NOT_FOUND`는 같은 "주문을 볼 수 없음" 화면으로 보여도 된다.
@@ -63,4 +65,5 @@ API 명세서 §8은 `GET /virtual-orders`(내 주문 목록)와 `GET /virtual-o
 ## 확인 필요
 - 목록 정렬·기본 크기·커서 형식의 공통 규칙: ROC-14에서 정하면 이 목록도 맞춘다.
 - 탈퇴 소비자의 주문 조회: 지금은 주문 생성과 같이 403 `ACCOUNT_WITHDRAWN`이다. 탈퇴 뒤에도 본인 주문 내역을 볼 수 있어야 하는지 정해야 한다.
+- 주문 시각과 목록 순서: `createdAt`은 앱 서버 시계(`Instant.now()`)라 인스턴스끼리 시계가 어긋나면 목록 순서가 실제 저장 순서와 다를 수 있다. 또 페이지를 넘기는 동안 커서보다 이른 시각으로 들어온(늦게 커밋됐지만 시각은 앞선) 주문은 다음 페이지에 나오지 않고 빠질 수 있다.
 - 내린 상품이 든 주문 항목의 화면 표시: 응답은 스냅샷을 그대로 주지만, 그 상품의 상세 링크(`GET /products/{productId}`)는 404 `PRODUCT_NOT_FOUND`다. 화면에서 링크를 숨길지, 응답에 진열 여부를 넣을지 정해야 한다(명세에 없는 필드라 지금은 넣지 않음).

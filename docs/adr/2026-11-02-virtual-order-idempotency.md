@@ -20,6 +20,7 @@ ROC-112는 헤더를 읽지 않았고, 본문·상품 검사를 먼저 해서 �
   - 헤더 없음·빈 값·공백뿐·255바이트 초과·방화벽이 거부하는 문자 → 400 `INVALID_INPUT`, `details.fields` = `[{ "field": "Idempotency-Key", "reason": … }]`.
   - 컨트롤러는 `@RequestHeader`로 받지 않고 `IdempotencyService.header(request)`를 넘겨, 서비스가 소비자 상태 확인 뒤에 읽는다.
 - 같은 키 + 같은 본문: 주문·항목·`virtual_purchase` 이벤트를 새로 만들지 않고 **처음 201 본문을 그대로** 돌려준다. 그 사이 상품을 내리거나 이름·가격이 바뀌어도 같다.
+  - 예외: V5(ROC-128) 전에 만든 주문을 같은 키로 재생하면 항목이 `productName, productId` 순서(V5가 채운 `position`)로 나와 처음 201 본문과 항목 순서가 다를 수 있다([2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md)).
   - 응답은 DB의 주문(`virtualOrder`)과 항목 스냅샷(`virtualOrderItem.productName`·`presentedPrice`·`quantity`)으로 만든다. 첫 요청의 응답도 같은 방법(저장한 행을 다시 읽음)으로 만들어 두 응답이 어긋나지 않게 했다.
   - `virtualOrderItem`에는 순서 컬럼이 없다. 응답 항목은 요청 순서이고, 같은 키의 재요청은 요청 해시가 같아 항목 순서도 같으므로 요청 본문의 순서로 항목을 정렬한다. 마이그레이션은 추가하지 않았다. → ROC-128에서 `position` 컬럼(V5)으로 대체: [2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md)
   - 이벤트는 `execute`의 action 안에서만 기록되므로 재생 때는 기록하지 않는다(공통 ADR-028 결정 4).
