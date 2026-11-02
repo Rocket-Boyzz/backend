@@ -16,7 +16,7 @@ class ConversionRateTests {
 
 	@ParameterizedTest(name = "[{index}] {0}/{1} = {2}")
 	@CsvSource({ "2, 3, 0.667", "1, 8, 0.125", "1, 6, 0.167", "15, 100, 0.15", "1, 16, 0.063", "3, 16, 0.188",
-			"0, 5, 0", "1, 1, 1", "39, 200, 0.195" })
+			"0, 5, 0", "1, 1, 1", "39, 200, 0.195", "1, 22, 0.045" })
 	@DisplayName("ROC-134: 고유 구매자 ÷ 고유 조회자를 소수 셋째 자리에서 HALF_UP으로 반올림하고 끝의 0은 지운다")
 	void roundsHalfUpToThreeDecimals(long buyers, long viewers, String expected) {
 		BigDecimal rate = ConversionRate.of(buyers, viewers);

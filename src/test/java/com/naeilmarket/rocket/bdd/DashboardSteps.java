@@ -172,7 +172,7 @@ public class DashboardSteps {
 
 	@When("기업 {word}가 상품 {word}의 대시보드를 조회하면")
 	public void companyReadsDashboard(String company, String product) throws Exception {
-		String token = this.tokens.issueAccessToken(this.companies.get(company), AccountRole.COMPANY);
+		String token = this.tokens.issueAccessToken(company(company), AccountRole.COMPANY);
 		this.result = this.mvc.perform(get(COMPANY_PRODUCTS + "/" + product(product).id() + "/metrics")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andReturn();
 	}
@@ -229,6 +229,12 @@ public class DashboardSteps {
 		String body = this.result.getResponse().getContentAsString(StandardCharsets.UTF_8);
 		assertThat(this.result.getResponse().getStatus()).as(body).isEqualTo(200);
 		return body;
+	}
+
+	/** 모르는 별칭이면 null 토큰을 만들지 않고 여기서 바로 실패한다. */
+	private UUID company(String alias) {
+		assertThat(this.companies).as("배경이 준비한 기업 " + alias).containsKey(alias);
+		return this.companies.get(alias);
 	}
 
 	private TestProduct product(String alias) {

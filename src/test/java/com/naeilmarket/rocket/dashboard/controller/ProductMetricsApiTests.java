@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -113,7 +115,7 @@ class ProductMetricsApiTests {
 		assertThat((String) JsonPath.read(body, "$.collection.basis")).isEqualTo(BASIS);
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.core")).containsExactlyInAnyOrderEntriesOf(
 				Map.of("views", 4, "purchases", 3, "uniqueViewers", 3, "uniqueBuyers", 2));
-		assertThat(body).contains("\"conversionRate\":0.667");
+		assertRawRate(body, "0.667");
 	}
 
 	@ParameterizedTest(name = "[{index}] {1}/{0} = {2}")
@@ -131,8 +133,22 @@ class ProductMetricsApiTests {
 
 		String body = okBody(metrics(owned));
 
-		assertThat(body).contains("\"conversionRate\":" + expected);
+		assertRawRate(body, expected);
 		assertThat(rate(body)).isEqualByComparingTo(expected);
+	}
+
+	@Test
+	@DisplayName("ROC-134: purchases는 구매 이벤트 행 수다. 수량 3인 구매 1건이면 3이 아니라 1이다(quantity 합이 아님)")
+	void purchasesCountRowsNotQuantity() throws Exception {
+		Owned owned = ownedProduct();
+		UUID consumer = this.data.insertConsumer();
+		this.data.view(owned.product(), consumer, IN_PERIOD);
+		this.data.purchase(owned.product(), consumer, IN_PERIOD.plusSeconds(60), 3);
+
+		String body = okBody(metrics(owned));
+
+		assertCore(body, 1, 1, 1, 1);
+		assertRawRate(body, "1");
 	}
 
 	@Test
@@ -501,6 +517,16 @@ class ProductMetricsApiTests {
 
 	private static String path(TestProduct product) {
 		return "/api/v1/company/products/" + product.id() + "/metrics";
+	}
+
+	/**
+	 * 응답 원문의 conversionRate 숫자가 정확히 그 문자열인지 본다. 뒤에 오는 {@code ,}·{@code }}까지 맞춰 0.15를 기대할 때 0.150·0.1500이
+	 * 통과하지 않게 한다.
+	 */
+	private static void assertRawRate(String body, String expected) {
+		Matcher matcher = Pattern.compile("\"conversionRate\":([^,}]*)[,}]").matcher(body);
+		assertThat(matcher.find()).as(body).isTrue();
+		assertThat(matcher.group(1)).isEqualTo(expected);
 	}
 
 	private static void assertCore(String body, int views, int purchases, int uniqueViewers, int uniqueBuyers) {

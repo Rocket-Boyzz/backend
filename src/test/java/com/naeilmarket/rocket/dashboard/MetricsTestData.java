@@ -121,20 +121,28 @@ public class MetricsTestData {
 
 	/** 가상 주문 1건(항목 1개, 수량 1)과 그 구매 이벤트 1건. 구매 이벤트 시각은 주문 시각과 같다(ADR-028). */
 	public void purchase(TestProduct product, UUID consumerId, Instant occurredAt) {
+		purchase(product, consumerId, occurredAt, 1);
+	}
+
+	/**
+	 * 가상 주문 1건(항목 1개, 그 수량)과 그 구매 이벤트 1건. 수량이 몇 개든 구매 이벤트는 주문 항목마다 1건이다(ADR-028).
+	 * @param quantity 1~99(주문 항목·이벤트의 제약)
+	 */
+	public void purchase(TestProduct product, UUID consumerId, Instant occurredAt, int quantity) {
 		UUID orderId = this.jdbc.queryForObject("""
 				insert into "virtualOrder" ("orderNo", "consumerId", "purchasePath", "totalAmount", "createdAt")
 				values (?, ?, 'direct', ?, ?) returning id
-				""", UUID.class, "T-" + UUID.randomUUID(), consumerId, PRICE, utc(occurredAt));
+				""", UUID.class, "T-" + UUID.randomUUID(), consumerId, (long) PRICE * quantity, utc(occurredAt));
 		this.jdbc.update("""
 				insert into "virtualOrderItem" ("virtualOrderId", "productId", quantity, "presentedPrice", "productName",
 				  "position")
-				values (?, ?, 1, ?, ?, 0)
-				""", orderId, product.id(), PRICE, product.name());
+				values (?, ?, ?, ?, ?, 0)
+				""", orderId, product.id(), quantity, PRICE, product.name());
 		this.jdbc.update("""
 				insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
 				  "presentedPrice", quantity, "virtualOrderId", "occurredAt")
-				values (?, 'virtual_purchase', ?, ?, ?, '20대', '여', ?, 1, ?, ?)
-				""", UUID.randomUUID(), consumerId, product.id(), product.categoryId(), PRICE, orderId,
+				values (?, 'virtual_purchase', ?, ?, ?, '20대', '여', ?, ?, ?, ?)
+				""", UUID.randomUUID(), consumerId, product.id(), product.categoryId(), PRICE, quantity, orderId,
 				utc(occurredAt));
 	}
 
