@@ -53,7 +53,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>
  * TC 시나리오로 확인하는 동작(연결 코드 bdd/EventSteps)은 다음과 같다.
  * <ul>
- * <li>TC-EVT-001 "클라이언트가 보낸 연령대·성별은 무시하고 프로필 값을 저장한다"(features/event.feature)</li>
+ * <li>TC-EVT-001 "소비자 행동 하나는 공통 속성과 함께 이벤트 1건으로 저장된다"(상세 조회·장바구니 담기·가상 구매)와 "클라이언트가
+ * 보낸 연령대·성별은 무시하고 프로필 값을 저장한다"(features/event.feature)</li>
  * <li>TC-EVT-003 같은 이벤트 id 재전송·묶음 안 같은 id·재전송이 처음 값을 바꾸지 않음(features/event.feature)</li>
  * <li>TC-REG-007 "승인 전 상품에 대한 행동 이벤트는 저장하지 않는다"(features/product-register.feature)</li>
  * </ul>
