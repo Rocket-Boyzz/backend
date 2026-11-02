@@ -1,0 +1,160 @@
+package com.naeilmarket.rocket.dashboard;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/**
+ * 대시보드 지표 테스트(API 테스트·TC-DASH 연결 코드)가 함께 쓰는 데이터 준비 도우미.
+ *
+ * <p>
+ * 지표의 원천은 {@code behaviorEvent}뿐이라 이벤트 행을 직접 넣는다. 발생 시각({@code occurredAt})을 테스트가 정해야 KST 날짜 경계와 운영
+ * 기간을 확인할 수 있는데, 행동 이벤트 API는 브라우저가 보낸 시각을, 가상 주문 API는 서버 시각을 쓰기 때문이다. 구매 이벤트는 가상 주문
+ * API가 남기는 것과 같은 모양(주문·주문 항목 1개·{@code virtual_purchase} 1건, 수량 1)으로 넣어 {@code virtualOrderId} 제약을 지킨다.
+ * 테스트끼리 같은 DB를 쓰므로 기업·상품·소비자는 매번 새로 만들고, 확인은 그 상품 ID로 좁힌다.
+ */
+public class MetricsTestData {
+
+	public static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+	private static final int PRICE = 3000;
+
+	private final JdbcTemplate jdbc;
+
+	public MetricsTestData(JdbcTemplate jdbc) {
+		this.jdbc = jdbc;
+	}
+
+	/** 그 KST 날짜의 그 KST 시각. */
+	public static Instant kst(LocalDate date, LocalTime time) {
+		return date.atTime(time).atZone(SEOUL).toInstant();
+	}
+
+	public UUID insertCompany() {
+		String loginId = "co_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+		String bizRegNo = String.valueOf(ThreadLocalRandom.current().nextLong(1_000_000_000L, 10_000_000_000L));
+		return this.jdbc.queryForObject("""
+				insert into company (name, "bizRegNo", "loginId", "passwordHash") values (?, ?, ?, 'unused')
+				returning id
+				""", UUID.class, "지표기업-" + UUID.randomUUID().toString().substring(0, 8), bizRegNo, loginId);
+	}
+
+	/** 승인돼 진열된 그 기업의 테스트 상품(upcoming): 등록 건(approved)·수정본·진열 상품을 서로 잇는다. */
+	public TestProduct insertListedProduct(UUID companyId, Instant listedAt) {
+		int categoryId = insertCategory();
+		UUID imageId = this.jdbc.queryForObject("""
+				insert into "productImage" ("companyId", "imageType", "storageKey", "mimeType", "byteSize")
+				values (?, 'upload', ?, 'image/png', 1024) returning id
+				""", UUID.class, companyId, "product-images/" + UUID.randomUUID() + ".png");
+		UUID draftId = this.jdbc.queryForObject("""
+				insert into "productDraft" ("companyId", "entryPath") values (?, 'direct') returning id
+				""", UUID.class, companyId);
+		String name = "지표 상품 " + UUID.randomUUID().toString().substring(0, 8);
+		UUID revisionId = this.jdbc.queryForObject("""
+				insert into "productRevision"
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "companyDescription",
+				   keywords, "mainProductImageId")
+				values (?, 1, ?, ?, ?, '120g', '기업이 쓴 상품 설명', array['지표'], ?) returning id
+				""", UUID.class, draftId, name, categoryId, PRICE, imageId);
+		UUID productId = this.jdbc.queryForObject("""
+				insert into product ("productType", "categoryId", "companyId", name, price, "unitLabel", description,
+				  keywords, "mainProductImageId", "publishedProductRevisionId", "listedAt", "createdAt", "updatedAt")
+				values ('upcoming', ?, ?, ?, ?, '120g', '기업이 쓴 상품 설명', array['지표'], ?, ?, ?, ?, ?)
+				returning id
+				""", UUID.class, categoryId, companyId, name, PRICE, imageId, revisionId, utc(listedAt), utc(listedAt),
+				utc(listedAt));
+		this.jdbc.update("""
+				update "productDraft" set status = 'approved', "latestProductRevisionId" = ?, "productId" = ?
+				where id = ?
+				""", revisionId, productId, draftId);
+		return new TestProduct(productId, categoryId, name);
+	}
+
+	/** 기업과 연결되지 않은 기존 상품(existing, companyId NULL). */
+	public TestProduct insertExistingProduct() {
+		int categoryId = insertCategory();
+		UUID imageId = this.jdbc.queryForObject("""
+				insert into "productImage" ("imageType", "storageKey", "mimeType", "byteSize")
+				values ('internal', ?, 'image/png', 1) returning id
+				""", UUID.class, "product-images/" + UUID.randomUUID() + ".png");
+		String name = "기존 상품 " + UUID.randomUUID().toString().substring(0, 8);
+		UUID productId = this.jdbc.queryForObject("""
+				insert into product ("productType", "categoryId", name, price, "unitLabel", description, "mainProductImageId")
+				values ('existing', ?, ?, ?, '1개', '설명', ?) returning id
+				""", UUID.class, categoryId, name, PRICE, imageId);
+		return new TestProduct(productId, categoryId, name);
+	}
+
+	public void hide(TestProduct product) {
+		this.jdbc.update("update product set status = 'hidden' where id = ?", product.id());
+	}
+
+	public UUID insertConsumer() {
+		return insertConsumer("active");
+	}
+
+	public UUID insertWithdrawnConsumer() {
+		return insertConsumer("withdrawn");
+	}
+
+	/** 상품 상세 조회(product_view) 1건. */
+	public void view(TestProduct product, UUID consumerId, Instant occurredAt) {
+		event(product, consumerId, "product_view", occurredAt);
+	}
+
+	/** {@code virtual_purchase}가 아닌 이벤트(impression·product_view·cart_add) 1건. */
+	public void event(TestProduct product, UUID consumerId, String eventType, Instant occurredAt) {
+		this.jdbc.update("""
+				insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
+				  "presentedPrice", "occurredAt")
+				values (?, ?, ?, ?, ?, '20대', '여', ?, ?)
+				""", UUID.randomUUID(), eventType, consumerId, product.id(), product.categoryId(), PRICE,
+				utc(occurredAt));
+	}
+
+	/** 가상 주문 1건(항목 1개, 수량 1)과 그 구매 이벤트 1건. 구매 이벤트 시각은 주문 시각과 같다(ADR-028). */
+	public void purchase(TestProduct product, UUID consumerId, Instant occurredAt) {
+		UUID orderId = this.jdbc.queryForObject("""
+				insert into "virtualOrder" ("orderNo", "consumerId", "purchasePath", "totalAmount", "createdAt")
+				values (?, ?, 'direct', ?, ?) returning id
+				""", UUID.class, "T-" + UUID.randomUUID(), consumerId, PRICE, utc(occurredAt));
+		this.jdbc.update("""
+				insert into "virtualOrderItem" ("virtualOrderId", "productId", quantity, "presentedPrice", "productName",
+				  "position")
+				values (?, ?, 1, ?, ?, 0)
+				""", orderId, product.id(), PRICE, product.name());
+		this.jdbc.update("""
+				insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
+				  "presentedPrice", quantity, "virtualOrderId", "occurredAt")
+				values (?, 'virtual_purchase', ?, ?, ?, '20대', '여', ?, 1, ?, ?)
+				""", UUID.randomUUID(), consumerId, product.id(), product.categoryId(), PRICE, orderId,
+				utc(occurredAt));
+	}
+
+	private UUID insertConsumer(String status) {
+		return this.jdbc.queryForObject("""
+				insert into consumer (nickname, "ageGroup", gender, status) values (?, '20대', '여', ?) returning id
+				""", UUID.class, "지표소비자-" + UUID.randomUUID(), status);
+	}
+
+	private int insertCategory() {
+		return this.jdbc.queryForObject("insert into category (depth, name) values (1, ?) returning id", Integer.class,
+				"지표카테고리-" + UUID.randomUUID());
+	}
+
+	private static OffsetDateTime utc(Instant instant) {
+		return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
+	}
+
+	/** 준비한 상품. 이벤트 행의 {@code categoryId}·주문 항목의 상품명을 채울 때 쓴다. */
+	public record TestProduct(UUID id, int categoryId, String name) {
+	}
+
+}
