@@ -8,4 +8,11 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record NewConsumerLoginResponse(String signupToken, @JsonProperty("isNew") boolean isNew,
 		boolean profileComplete) implements OAuthLoginResponse {
 
+	// 응답 객체가 로그에 찍혀도(Spring Web DEBUG·TRACE의 응답 본문) 토큰 원문이 남지 않게 한다(ROC-106).
+	@Override
+	public String toString() {
+		return "NewConsumerLoginResponse[signupToken=***, isNew=" + this.isNew + ", profileComplete="
+				+ this.profileComplete + "]";
+	}
+
 }

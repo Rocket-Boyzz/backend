@@ -5,4 +5,11 @@ package com.naeilmarket.rocket.operator.dto;
  */
 public record OperatorLoginResponse(String accessToken, String tokenType, OperatorSummary operator) {
 
+	// 응답 객체가 로그에 찍혀도(Spring Web DEBUG·TRACE의 응답 본문) 토큰 원문이 남지 않게 한다(ROC-106).
+	@Override
+	public String toString() {
+		return "OperatorLoginResponse[accessToken=***, tokenType=" + this.tokenType + ", operator=" + this.operator
+				+ "]";
+	}
+
 }

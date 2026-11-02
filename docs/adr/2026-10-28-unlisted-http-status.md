@@ -21,6 +21,7 @@
 - `ErrorCode`에 대응하는 값이 없는 4xx(예: 413)는 400 `INVALID_INPUT`으로 응답한다. 5xx는 500 `INTERNAL_ERROR`로 응답하고 ERROR 로그를 남긴다.
 - 오류 응답의 `Content-Type`은 `Accept`와 관계없이 `application/json`으로 고정한다.
 - 구현: `GlobalExceptionHandler.handleUnexpected`, `ErrorCode.fromStatus`.
+- 오류 로그 형식(4xx WARN·5xx ERROR, 접근 로그의 code)은 [`2026-11-02-request-error-logging.md`](2026-11-02-request-error-logging.md)를 따른다.
 
 ## 고려한 대안
 - 표에 있는 상태만 쓰고 405·406·415도 400 `INVALID_INPUT`으로 통일: HTTP 의미(메서드·형식 협상 오류)가 흐려지고, 기존 405 동작도 바꿔야 해서 고르지 않았다.

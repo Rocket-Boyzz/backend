@@ -294,6 +294,48 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 - 업무 규칙 오류는 서비스 코드에서 `throw new BusinessException(ErrorCode.XXX)`로 던집니다.
 - 기능별 오류 코드(`REQUIRED_FIELD_MISSING`, `FORBIDDEN_COMPANY`, `REVIEW_ALREADY_PENDING` 등)는 API 명세서의 각 API 오류 표를 보고 `ErrorCode`에 추가합니다.
 
+## 로그
+
+결정 기록: `docs/adr/2026-11-02-request-error-logging.md`. 근거는 공통 ADR-018·ADR-019, API 명세서 §13.
+
+요청을 처리하는 동안 남긴 줄 앞에는 그 요청의 `requestId`가 붙습니다(`logging.pattern.level=%5p [%X{requestId:-}]`). 기동·종료 로그처럼 요청 밖에서 남긴 줄과, 필터 밖으로 나간 예외를 컨테이너(Tomcat)가 남기는 오류 로그는 `[]`처럼 requestId가 비어 있을 수 있습니다. 그런 예외는 `AccessLogFilter`가 requestId를 붙여 ERROR로 한 번 더 남깁니다. 형식은 텍스트 그대로이고, JSON 전환과 보관 기간은 아직 정하지 않았습니다.
+
+| 언제 | 레벨·로거 | 형식 |
+|---|---|---|
+| 모든 요청이 끝날 때(접근 로그) | INFO `access` (`/actuator/**`는 DEBUG) | `GET /api/v1/products 200 12ms`, 오류 응답이면 끝에 ` code=PRODUCT_NOT_FOUND` |
+| 4xx 오류 응답(Security 단계 401·403 포함) | WARN `GlobalExceptionHandler` | `code=PRODUCT_NOT_FOUND reason=상품을 찾을 수 없습니다.`, 검증 오류는 `code=INVALID_INPUT reason=MethodArgumentNotValidException fields=[name]` |
+| 5xx 오류 응답 | ERROR `GlobalExceptionHandler` + 스택 | `code=INTERNAL_ERROR Unhandled exception`, 업무 오류는 `code=UPLOAD_FAILED reason=…` |
+| 예외 처리기에 닿기 전 필터에서 난 예외 | ERROR `AccessLogFilter` + 스택 | `Request failed outside the exception handler`, 접근 로그는 500 |
+
+```
+2026-11-02T11:40:12.345+09:00  WARN [req_25772636bf21] … c.n.r.c.error.GlobalExceptionHandler : code=PRODUCT_NOT_FOUND reason=상품을 찾을 수 없습니다.
+2026-11-02T11:40:12.346+09:00  INFO [req_25772636bf21] … access                               : GET /api/v1/products/e0260c90-… 404 9ms code=PRODUCT_NOT_FOUND
+```
+
+**남기지 않는 것** (기본 로그 레벨 기준)
+- 접근 로그에는 요청·응답 본문, 헤더(`Authorization` 포함), 쿼리스트링, 쿠키(`refreshToken` 포함)를 남기지 않습니다. 접근 로그의 경로는 쿼리스트링을 뺀 값이고, 경로의 UUID는 남습니다. 라이브러리 로거를 DEBUG·TRACE로 켜면 요청 URL(쿼리스트링 포함) 등이 따로 찍힐 수 있습니다(아래 「운영에서 켜지 않는 로그 레벨」).
+- 비밀번호, 사업자등록번호 원문(하이픈 유무 모두), accessToken·refreshToken·signupToken, 소셜 로그인 인가 code·제공자 토큰·client secret, API 키
+- 오류 `details`, 검증 오류의 입력 값과 거부 문구(필드 이름만 남김), Spring·Jackson 예외 메시지(요청 값이 섞여 예외 클래스 이름만 남김)
+- 토큰 검증 실패 이유는 DEBUG에서도 예외 클래스 이름과 OAuth2 오류 코드(`InvalidBearerTokenException invalid_token`, `BadJwtException`)만 남깁니다.
+- 비밀번호·사업자등록번호·토큰은 이 저장소(`com.naeilmarket.rocket`)·Spring Security DEBUG와 Spring Web TRACE를 켠 상태에서도 남지 않는 것을 테스트로 확인합니다(`RequestLoggingApiTests`). 그래서 토큰·비밀번호·사업자등록번호가 든 요청·응답 DTO는 `toString`에서 그 값을 가립니다. 새 DTO를 만들 때도 같게 합니다.
+
+새 로그를 추가할 때도 위 값을 넣지 않습니다. 예외 메시지를 그대로 남기기 전에 메시지에 요청 값이나 외부 응답 원문이 섞이는지 확인합니다.
+
+**운영에서 켜지 않는 로그 레벨**
+- `org.springframework.security` DEBUG 이하: 라이브러리 예외 메시지를 그대로 찍습니다.
+- `org.springframework.web` DEBUG 이하: 요청 URL(쿼리스트링 포함), 본문 객체, 컨트롤러 인자를 찍습니다.
+- `org.hibernate.orm.jdbc.bind` TRACE: SQL 바인딩 값(사업자등록번호 원문 등)을 그대로 찍습니다. 테스트 확인 대상에서도 뺐습니다.
+
+**requestId로 찾는 법**
+1. 프론트가 받은 오류 본문의 `error.requestId`나 응답 헤더 `X-Request-Id` 값을 받습니다.
+2. 로그에서 `[req_…]`로 검색하면 그 요청의 접근 로그(메서드·경로·상태·시간·code)와 WARN·ERROR(원인·스택)가 함께 나옵니다.
+
+```bash
+grep "\[req_25772636bf21\]" app.log
+```
+
+- 들어온 `X-Request-Id`는 쓰지 않고 요청마다 새로 만듭니다.
+
 ## 구조
 
 ```
@@ -376,7 +418,8 @@ src/main/java/com/naeilmarket/rocket/
     ├── security/JwtTokenService.java        JWT 발급·검증(access·refresh·signup)
     ├── security/AuthTokenIssuer.java        로그인·가입 응답의 accessToken과 refreshToken 쿠키
     ├── security/AuthenticatedAccount.java   인증된 계정(id, role). AccountRole: consumer·company·operator
-    └── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
+    ├── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
+    └── web/AccessLogFilter.java             요청마다 접근 로그 한 줄(메서드·경로·상태·ms·오류 code)
 
 src/test/java/com/naeilmarket/rocket/        main과 같은 패키지에 둡니다. API(HTTP) 테스트는 기능의 controller/,
                                              단위 테스트는 대상 클래스의 패키지, 여러 곳이 쓰는 도우미는 support/·기능 폴더 바로 아래

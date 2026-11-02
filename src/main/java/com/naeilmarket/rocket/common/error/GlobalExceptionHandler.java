@@ -23,10 +23,16 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import com.naeilmarket.rocket.common.web.AccessLogFilter;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
 
 /**
  * 모든 오류를 API 명세서의 공통 오류 형식으로 돌려준다.
+ *
+ * <p>로그(ROC-106): 4xx는 WARN으로 {@code code}와 원인만, 5xx는 ERROR로 {@code code}와 스택을 남긴다. 줄 앞의
+ * requestId(MDC)로 접근 로그와 이어 찾는다. 원인은 ErrorCode 메시지(서버가 정한 문구)나 예외 클래스 이름이다.
+ * Spring·Jackson 예외 메시지에는 요청 값(본문·쿼리 값)이 들어갈 수 있어 남기지 않고, {@code details}와 검증 오류의
+ * 입력 값도 남기지 않는다(필드 이름만). 응답 code는 {@link AccessLogFilter}가 접근 로그에 붙이도록 요청 속성에 둔다.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -35,7 +41,14 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(BusinessException.class)
 	ResponseEntity<ErrorResponse> handleBusiness(BusinessException ex, HttpServletRequest request) {
-		return respond(ex.getErrorCode(), ex.getMessage(), ex.getDetails(), request);
+		ErrorCode code = ex.getErrorCode();
+		if (code.status().is5xxServerError()) {
+			logger.error("code={} reason={}", code.name(), ex.getMessage(), ex);
+		}
+		else {
+			logger.warn("code={} reason={}", code.name(), ex.getMessage());
+		}
+		return respond(code, ex.getMessage(), ex.getDetails(), request);
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
@@ -46,6 +59,7 @@ public class GlobalExceptionHandler {
 			.stream()
 			.map((error) -> field(error.getField(), error.getDefaultMessage()))
 			.toList();
+		warnInvalidInput(ex, fields);
 		return respond(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(), Map.of("fields", fields), request);
 	}
 
@@ -58,6 +72,7 @@ public class GlobalExceptionHandler {
 				.stream()
 				.map((error) -> field(result.getMethodParameter().getParameterName(), message(error))))
 			.toList();
+		warnInvalidInput(ex, fields);
 		return respond(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(), Map.of("fields", fields), request);
 	}
 
@@ -65,17 +80,20 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler({ MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class,
 			HttpMessageNotReadableException.class, InvalidParameterException.class })
 	ResponseEntity<ErrorResponse> handleBadRequest(Exception ex, HttpServletRequest request) {
+		warnByType(ErrorCode.INVALID_INPUT, ex);
 		return respond(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(), Map.of(), request);
 	}
 
 	@ExceptionHandler(NoResourceFoundException.class)
 	ResponseEntity<ErrorResponse> handleNotFound(NoResourceFoundException ex, HttpServletRequest request) {
+		warnByType(ErrorCode.NOT_FOUND, ex);
 		return respond(ErrorCode.NOT_FOUND, ErrorCode.NOT_FOUND.message(), Map.of(), request);
 	}
 
 	@ExceptionHandler(HttpRequestMethodNotSupportedException.class)
 	ResponseEntity<ErrorResponse> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex,
 			HttpServletRequest request) {
+		warnByType(ErrorCode.METHOD_NOT_ALLOWED, ex);
 		return respond(ErrorCode.METHOD_NOT_ALLOWED, ErrorCode.METHOD_NOT_ALLOWED.message(), Map.of(), request);
 	}
 
@@ -83,28 +101,48 @@ public class GlobalExceptionHandler {
 	ResponseEntity<ErrorResponse> handleUnexpected(Exception ex, HttpServletRequest request) {
 		// Spring MVC 예외(415·406, 바인딩 오류, ResponseStatusException 등)는 스스로 상태를 갖고 있다.
 		// 공통 상태 표에 없는 상태도 그대로 두고 본문만 공통 형식으로 맞춘다.
-		// ErrorCode에 없는 4xx(예: 413)는 입력 형식 위반(400)으로 돌려준다.
+		// ErrorCode에 없는 4xx(예: 413)는 입력 형식 위반(400)으로 돌려준다. 5xx는 상태와 관계없이 500 INTERNAL_ERROR다.
 		if (ex instanceof org.springframework.web.ErrorResponse errorResponse) {
 			HttpStatusCode status = errorResponse.getStatusCode();
 			ErrorCode code = ErrorCode.fromStatus(status.value());
 			if (code == null && status.is4xxClientError()) {
 				code = ErrorCode.INVALID_INPUT;
 			}
-			if (code != null && code != ErrorCode.INTERNAL_ERROR) {
+			// 5xx 상태는 아래에서 500 INTERNAL_ERROR와 ERROR 로그로 처리한다(ADR 2026-10-28-unlisted-http-status).
+			if (code != null && status.is4xxClientError()) {
+				warnByType(code, ex);
 				return respond(code, code.message(), Map.of(), request);
 			}
 		}
-		logger.error("Unhandled exception", ex);
+		logger.error("code={} Unhandled exception", ErrorCode.INTERNAL_ERROR.name(), ex);
 		return respond(ErrorCode.INTERNAL_ERROR, ErrorCode.INTERNAL_ERROR.message(), Map.of(), request);
 	}
 
 	private ResponseEntity<ErrorResponse> respond(ErrorCode code, String message, Map<String, Object> details,
 			HttpServletRequest request) {
+		AccessLogFilter.recordErrorCode(request, code.name());
 		ErrorResponse body = ErrorResponse.of(code.name(), message, RequestIdFilter.currentRequestId(request),
 				details);
 		// Accept가 JSON을 허용하지 않아도 오류는 JSON으로 쓴다. 지정하지 않으면 형식 협상에 실패해
 		// 빈 본문이나 Whitelabel 페이지가 나간다.
 		return ResponseEntity.status(code.status()).contentType(MediaType.APPLICATION_JSON).body(body);
+	}
+
+	/**
+	 * 원인은 예외 클래스 이름만 남긴다. 메시지에 요청 값이 들어가는 예외가 있다(예: 타입 변환 실패의 입력 값, JSON 파싱
+	 * 오류의 본문 일부, ResponseStatusException의 사유 문구).
+	 */
+	private static void warnByType(ErrorCode code, Exception ex) {
+		logger.warn("code={} reason={}", code.name(), ex.getClass().getSimpleName());
+	}
+
+	/**
+	 * 검증 오류는 오류가 난 필드 이름만 남긴다. 거부 사유 문구(Bean Validation 메시지)에 입력 값이 들어갈 수 있다.
+	 */
+	private static void warnInvalidInput(Exception ex, List<Map<String, String>> fields) {
+		List<String> names = fields.stream().map((field) -> field.get("field")).distinct().toList();
+		logger.warn("code={} reason={} fields={}", ErrorCode.INVALID_INPUT.name(), ex.getClass().getSimpleName(),
+				names);
 	}
 
 	private static Map<String, String> field(String name, String reason) {
