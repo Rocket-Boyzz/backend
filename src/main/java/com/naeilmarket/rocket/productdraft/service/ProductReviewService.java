@@ -52,11 +52,12 @@ import com.naeilmarket.rocket.productimage.persistence.ProductImageRepository;
  * <li>테스트 상품은 운영자 승인 때만 진열 상품(product)이 생긴다(BR-002, AC-07). 승인 전 등록 건에는 product 행이 없다.</li>
  * <li>진열 상품에는 회사명·사업자등록번호를 옮기지 않는다(BR-003). 소유 기업 ID만 남는다.</li>
  * <li>진열 요청 확인 순서: 등록 건 없음(404) → 다른 기업(403) → Idempotency-Key 헤더(400) → 같은 키 재생 → 상태 조건(409: 승인된
- * 등록 건 {@code PRODUCT_LISTED}, 심사 대기 {@code REVIEW_ALREADY_PENDING}, 반려 뒤 새 수정본 없음 {@code CONFLICT}) →
+ * 등록 건 {@code PRODUCT_LISTED}, 심사 대기 {@code REVIEW_ALREADY_PENDING}, 반려된 심사의 대상 수정본이 아직 최신 {@code CONFLICT}) →
  * 수정본 없음(400 {@code NO_REVISION}) → 필수 정보·대표 이미지(400 {@code REQUIRED_FIELD_MISSING}) → 최신 수정본의 최신 문구 검사가
  * pass가 아님(400 {@code CONTENT_CHECK_FAILED}, ADR-017·AC-06, ADR 2026-10-29-content-check).</li>
- * <li>반려는 사유(앞뒤 공백 제거, 1~500자)와 함께 기록한다. 반려된 등록 건은 반려 뒤 새 수정본을 저장해야 다시 진열 요청할 수 있고,
- * 그 수정본도 위 조건을 모두 거친다(ROC-130). 재요청에는 새 Idempotency-Key가 필요하다(반려 전 키는 처음 응답을 재생한다).</li>
+ * <li>반려는 사유(앞뒤 공백 제거, 1~500자)와 함께 기록한다. 반려된 등록 건은 반려된 심사의 대상 수정본 이후에 저장한 수정본이
+ * 최신이면(심사 대기 중에 저장한 것 포함) 다시 진열 요청할 수 있고, 그 수정본도 위 조건을 모두 거친다(ROC-130).
+ * 재요청에는 새 Idempotency-Key가 필요하다(반려 전 키는 처음 응답을 재생한다).</li>
  * </ul>
  */
 @Service
@@ -119,7 +120,7 @@ public class ProductReviewService {
 	 * 처음 만든 심사를 돌려준다.
 	 * @param idempotencyKeyHeader {@link IdempotencyService#header}. 소유 확인 뒤에 읽는다
 	 * @throws BusinessException 404 {@code DRAFT_NOT_FOUND}, 403 {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_INPUT}(헤더),
-	 * 409 {@code CONFLICT}(같은 키로 다른 등록 건, 반려 뒤 새 수정본이 없는 등록 건), 409 {@code PRODUCT_LISTED}(승인된 등록 건), 409
+	 * 409 {@code CONFLICT}(같은 키로 다른 등록 건, 반려된 심사의 대상 수정본이 아직 최신인 등록 건), 409 {@code PRODUCT_LISTED}(승인된 등록 건), 409
 	 * {@code REVIEW_ALREADY_PENDING}, 400
 	 * {@code NO_REVISION}, 400 {@code REQUIRED_FIELD_MISSING}, 400 {@code CONTENT_CHECK_FAILED}
 	 */
@@ -396,8 +397,9 @@ public class ProductReviewService {
 	}
 
 	/**
-	 * 반려된 등록 건은 반려 뒤 새 수정본을 저장했을 때만 다시 진열 요청할 수 있다(ROC-130). 가장 최근 심사(반려된 심사)의 대상 수정본이
-	 * 지금도 최신 수정본이면 같은 내용으로 다시 심사받는 것이라 409 {@code CONFLICT}다. 심사 기록이 없는 반려 등록 건(어긋난 데이터)도
+	 * 반려된 등록 건은 반려된 심사의 대상 수정본 이후에 저장한 수정본이 최신일 때만 다시 진열 요청할 수 있다(ROC-130). 심사 대기 중에
+	 * 저장한 수정본도 반려된 내용과 다르므로 받는다. 가장 최근 심사(반려된 심사)의 대상 수정본이 지금도 최신 수정본이면 같은 내용으로
+	 * 다시 심사받는 것이라 409 {@code CONFLICT}다. 심사 기록이 없는 반려 등록 건(어긋난 데이터)도
 	 * 고친 내용인지 알 수 없어 같은 409로 막는다. 등록 건 행을 잠근 상태에서 부른다.
 	 */
 	private void requireRevisedSinceLastReview(ProductDraft draft) {

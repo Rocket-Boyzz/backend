@@ -88,7 +88,10 @@ public class ProductDraft {
 		this.updatedAt = approvedAt;
 	}
 
-	/** 운영자가 반려했다. 반려 뒤 새 수정본을 저장하면 다시 진열 요청할 수 있다(ROC-130). */
+	/**
+	 * 운영자가 반려했다. 반려된 심사의 대상 수정본 이후에 저장한 수정본이 최신이면(심사 대기 중 저장 포함) 다시 진열 요청할 수
+	 * 있다(ROC-130).
+	 */
 	public void rejected(Instant rejectedAt) {
 		this.status = STATUS_REJECTED;
 		this.updatedAt = rejectedAt;
