@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -29,6 +29,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | virtualOrder.totalAmount | integer, `>= 0` | bigint(V3), `>= 0` 유지. 단가(`product.price` 등)는 integer 그대로 | 2026-10-30-virtual-order-limits.md · #72 |
 | virtualOrderItem 컬럼 | `virtualOrderId`·`productId`·`quantity`·`presentedPrice`·`productName`(순서 컬럼 없음) | `"position" integer not null`(0부터, 요청 items 순서) 추가(V5), `check (>= 0)`, `unique ("virtualOrderId", "position")`. 기존 행은 주문마다 `productName, productId` 순서로 채움 → 컬럼 130개. 데이터 스키마 문서 반영 필요 | 2026-11-02-virtual-order-lookup.md · ROC-128 |
 | consumer·behaviorEvent `ageGroup` 허용 값 | 6구간 `'10대','20대','30대','40대','50대','60세 이상'` | 5구간 `'10대','20대','30대','40대','50대+'`(V4). 이미 저장된 `50대`·`60세 이상`은 두 표 모두 `50대+`로 옮김(behaviorEvent는 이 마이그레이션만 예외로 고침) | 공통 ADR-027 · ROC-165 |
+| product 컬럼 | `status`(listed·hidden), `listedAt`·`createdAt`·`updatedAt`(내린 시각 컬럼 없음) | `"hiddenAt" timestamptz` NULL 허용 추가(V6). 내릴 때 `updatedAt`과 같은 시각으로 채우고 진열 중이면 NULL, CHECK `(status = 'hidden') = ("hiddenAt" is not null)`. V6 전에 내린 행은 `updatedAt`으로 채움. 상품 지표의 운영 기간 끝 = 내린 상품이면 `hiddenAt`의 Asia/Seoul 날짜(지표 정의 ROC-157 3.1절) → 컬럼 131개 | 2026-11-02-product-hidden-at.md · ROC-178 |
 
 ### 백엔드 API 명세서 (3440715, 초안)
 

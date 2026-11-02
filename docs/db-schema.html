@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V5</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V6</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간)와 V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>)를 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -244,6 +244,7 @@ erDiagram
     timestamptz listedAt
     timestamptz createdAt
     timestamptz updatedAt
+    timestamptz hiddenAt
   }
   categoryPriceStat {
     uuid id PK
@@ -391,7 +392,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -464,7 +465,8 @@ const DOMAINS = [
       { n: "listedAt", t: "timestamptz", nn: 1, df: "now()", d: "처음 진열된 시각 = 반응 수집 시작일" },
       CREATED("생성 시각"),
       { n: "updatedAt", t: "timestamptz", nn: 1, df: "now()", d: "수정 시각" },
-    ], checks: ["테스트 상품(upcoming)만 companyId가 있다", "테스트 상품은 publishedProductRevisionId가 있어야 한다"],
+      { n: "hiddenAt", t: "timestamptz", d: "내린 시각. 진열 중이면 NULL. 지표 운영 기간의 끝(Asia/Seoul 날짜)이다. V6 전에 내린 상품은 updatedAt으로 채웠다" },
+    ], checks: ["테스트 상품(upcoming)만 companyId가 있다", "테스트 상품은 publishedProductRevisionId가 있어야 한다", "(status = hidden) = (hiddenAt is not null) — 내린 상품만 내린 시각이 있다"],
        indexes: ["(categoryId, status)", "companyId", "keywords (GIN)", "mainProductImageId", "publishedProductRevisionId"] },
     { n: "categoryPriceStat", ko: "세부 카테고리 가격 통계", d: "서버가 계산한 낱개 가격 기준 평균가·참고 범위 스냅샷. 1차 분석 화면에서 카테고리로 찾아 보여 준다. 표본 상품 목록을 함께 저장해 같은 표본으로 재계산·대조한다.", cols: [
       ID("통계 ID"),

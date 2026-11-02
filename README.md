@@ -133,6 +133,7 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
   - 상품 확인이 id 중복 판정보다 먼저라, 내리기 전에 이미 저장된 이벤트를 내린 뒤 같은 id로 다시 보내도 202 `duplicates`가 아니라 400 `INVALID_EVENT`입니다. 저장된 행은 그대로 남습니다.
   - 내리기 전에 저장된 행동 이벤트·가상 주문은 그대로 남아 대시보드 집계에 쓰입니다.
   - 다시 진열(hidden → listed)하지 않습니다. 등록 건은 `approved`로 남아 수정본 저장·진열 요청도 계속 409 `PRODUCT_LISTED`입니다.
+  - 내릴 때 `status`·`updatedAt`과 같은 시각으로 내린 시각 `hiddenAt`을 기록합니다(V6, ROC-178). 이미 내린 상품을 다시 내려도 처음 시각 그대로입니다. 진열 중이면 NULL이고, DB CHECK가 `hidden`이면 값이 있고 `listed`면 NULL이도록 막습니다. 상품 지표의 운영 기간 끝은 진열 중이면 오늘, 내린 상품이면 `hiddenAt`의 Asia/Seoul 날짜입니다. 결정 기록: `docs/adr/2026-11-02-product-hidden-at.md`.
 
 ## 중복 요청 방지 (Idempotency-Key)
 
@@ -181,12 +182,13 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 ## DB 스키마
 
-**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (표 16개, 컬럼 130개, 외래 키 25개. ERD, 영역별 표 카드, 표·컬럼 검색)
+**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (표 16개, 컬럼 131개, 외래 키 25개. ERD, 영역별 표 카드, 표·컬럼 검색)
 
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
-- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128)입니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178)입니다.
+- V6은 `hidden`이면 `hiddenAt`이 있어야 한다는 CHECK를 더합니다. 옛 인스턴스가 V6 뒤에 상품을 내리면 CHECK 위반으로 실패하므로, 배포할 때 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-02-product-hidden-at.md`).
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -348,7 +350,8 @@ src/main/resources/db/migration/
 ├── V2__idempotency_record.sql               멱등 요청 기록 "idempotencyRecord"(진열 요청·가상 주문 공용)
 ├── V3__virtual_order_total_amount_bigint.sql 가상 주문 합계 "virtualOrder"."totalAmount" integer → bigint
 ├── V4__age_group_five_groups.sql            연령대 6구간 → 5구간(10대~40대, 50대+). 기존 50대·60세 이상 행은 50대+로 옮김
-└── V5__virtual_order_item_position.sql      가상 주문 항목 순서 "virtualOrderItem"."position"(요청 items 순서). 기존 행은 productName, productId 순으로 채움
+├── V5__virtual_order_item_position.sql      가상 주문 항목 순서 "virtualOrderItem"."position"(요청 items 순서). 기존 행은 productName, productId 순으로 채움
+└── V6__product_hidden_at.sql                상품 내린 시각 product."hiddenAt"(지표 운영 기간 끝). 기존 hidden 행은 updatedAt으로 채움, status와 함께 CHECK
 
 src/main/resources/content-check/
 └── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)

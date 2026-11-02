@@ -1,6 +1,6 @@
 # 상품 내리기: PATCH /company/products/{productId}, 내린 상품의 공개 조회·행동 이벤트·주문 차단
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내릴 때 `hiddenAt`도 기록, V6 마이그레이션·CHECK 추가)
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: Jh A
