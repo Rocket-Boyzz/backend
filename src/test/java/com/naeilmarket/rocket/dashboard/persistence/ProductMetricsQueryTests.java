@@ -19,6 +19,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -59,7 +60,7 @@ class ProductMetricsQueryTests {
 			this.jdbc.execute("set local enable_seqscan = off");
 			return new NamedParameterJdbcTemplate(this.jdbc).queryForList("explain " + ProductMetricsQuery.trendSql(),
 					ProductMetricsQuery.trendParameters(UUID.randomUUID(), Instant.parse("2026-10-25T15:00:00Z"),
-							Instant.parse("2026-11-08T15:00:00Z"), "week", Duration.ofDays(7)),
+							Instant.parse("2026-11-08T15:00:00Z"), MetricsUnit.WEEK, Duration.ofDays(7)),
 					String.class);
 		});
 

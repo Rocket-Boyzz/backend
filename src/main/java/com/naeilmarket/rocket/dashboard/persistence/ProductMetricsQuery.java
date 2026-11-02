@@ -8,12 +8,13 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+
+import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 
 /**
  * 대시보드 지표 집계 SQL(지표 정의 초안 ROC-157 1·2절). 원천은 {@code behaviorEvent}뿐이고 {@code product_view}·
@@ -109,9 +110,6 @@ public class ProductMetricsQuery {
 			order by 1
 			""";
 
-	/** {@code date_trunc}에 넘길 수 있는 단위. */
-	private static final Set<String> TREND_UNITS = Set.of("day", "week");
-
 	private final JdbcTemplate jdbc;
 
 	private final NamedParameterJdbcTemplate namedJdbc;
@@ -138,14 +136,11 @@ public class ProductMetricsQuery {
 	 * 상품 하나의 추이 칸별 원값(초안 3.4절). 조회도 구매도 없는 칸은 돌려주지 않는다. {@code period} 오름차순.
 	 * @param fromInclusive 조회 범위 R 시작(KST 날짜 00:00). 이 시각 이상
 	 * @param toExclusive R 끝 다음 날 00:00 KST. 이 시각 미만
-	 * @param unit {@code day}·{@code week}
+	 * @param unit 칸 단위. {@link MetricsUnit#value()}({@code day}·{@code week})가 {@code date_trunc} 단위 이름과 같아 그대로 넘긴다
 	 * @param conversionWindow 전환 기간. 첫 조회 시각 이상, 첫 조회 + 이 기간 미만의 구매를 전환으로 본다
 	 */
-	public List<TrendCounts> countTrend(UUID productId, Instant fromInclusive, Instant toExclusive, String unit,
+	public List<TrendCounts> countTrend(UUID productId, Instant fromInclusive, Instant toExclusive, MetricsUnit unit,
 			Duration conversionWindow) {
-		if (!TREND_UNITS.contains(unit)) {
-			throw new IllegalArgumentException("추이 단위는 day·week만: " + unit);
-		}
 		return this.namedJdbc.query(TREND_SQL,
 				trendParameters(productId, fromInclusive, toExclusive, unit, conversionWindow),
 				(rs, rowNum) -> new TrendCounts(rs.getObject("period", LocalDate.class), rs.getLong("views"),
@@ -161,9 +156,9 @@ public class ProductMetricsQuery {
 	}
 
 	/** {@link #trendSql()}의 이름 있는 매개변수. 전환 기간은 ISO 8601 기간 문자열(PT168H)로 넘겨 {@code interval}로 바꾼다. */
-	static Map<String, Object> trendParameters(UUID productId, Instant fromInclusive, Instant toExclusive, String unit,
-			Duration conversionWindow) {
-		return Map.of("productId", productId, "unit", unit, "from", utc(fromInclusive), "to", utc(toExclusive),
+	static Map<String, Object> trendParameters(UUID productId, Instant fromInclusive, Instant toExclusive,
+			MetricsUnit unit, Duration conversionWindow) {
+		return Map.of("productId", productId, "unit", unit.value(), "from", utc(fromInclusive), "to", utc(toExclusive),
 				"purchaseSearchTo", utc(toExclusive.plus(conversionWindow)), "conversionWindow",
 				conversionWindow.toString());
 	}

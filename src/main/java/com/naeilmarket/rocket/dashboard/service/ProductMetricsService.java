@@ -67,7 +67,8 @@ public class ProductMetricsService {
 	public ProductMetricsService(ProductRepository products, ProductMetricsQuery query, Clock clock,
 			@Value("${rocket.dashboard.trend-conversion-window}") Duration trendConversionWindow) {
 		if (trendConversionWindow == null || trendConversionWindow.isNegative() || trendConversionWindow.isZero()) {
-			throw new IllegalArgumentException("rocket.dashboard.trend-conversion-window must be a positive duration");
+			throw new IllegalArgumentException(
+					"rocket.dashboard.trend-conversion-window는 0보다 큰 기간이어야 한다: " + trendConversionWindow);
 		}
 		this.products = products;
 		this.query = query;
@@ -116,7 +117,7 @@ public class ProductMetricsService {
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {
 		return TrendCells.fill(range, unit, this.query.countTrend(product.getId(), range.startInclusive(),
-				range.endExclusive(), unit.value(), this.trendConversionWindow));
+				range.endExclusive(), unit, this.trendConversionWindow));
 	}
 
 	/**
