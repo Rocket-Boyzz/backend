@@ -16,6 +16,7 @@ ROC-113·ROC-114는 이 차단을 ROC-132로 미뤄, 지금까지는 승인된 �
 ### 진열된 등록 건의 판단
 - 등록 건 `status`가 `approved`이거나 `productId`가 있으면 진열된 등록 건이다(`ProductDraft.isListed`). `approved`는 DB CHECK로 `productId`가 있어야 하므로, `productId`가 있는데 `draft`·`pending`·`rejected`인 어긋난 데이터(직접 수정 등)도 진열된 것으로 본다(수정본 저장·진열 요청 모두 409).
 - **상품을 내려도(`product.status = hidden`) 등록 건은 `approved`로 남으므로 계속 막는다.** 내린 상품의 재진열·재심사는 하지 않는다(확인 필요).
+  - ROC-131에서 상품 내리기를 구현: `docs/adr/2026-11-02-product-hide.md`(내린 뒤에도 이 차단은 그대로)
 
 ### 수정본 저장 `POST /api/v1/product-drafts/{productDraftId}/revisions`
 - 진열된 등록 건이면 409 `PRODUCT_LISTED`. 수정본·문구 검사 행을 만들지 않고 등록 건(`latestProductRevisionId`·`updatedAt`)과 진열 상품도 바꾸지 않는다.

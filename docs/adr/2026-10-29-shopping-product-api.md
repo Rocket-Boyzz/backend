@@ -20,6 +20,7 @@ API 명세서 §8 [초안]은 장보기 상품 목록(`GET /products`, 쿼리 `c
 - 노출 범위는 `product.status = 'listed'` 하나만 본다.
   - `category.isOpen`과 기업 정지(`company.status = 'suspended'`)는 보지 않는다.
   - 운영자도 소비자와 같은 결과를 받는다(hidden 상품은 운영자에게도 404).
+  - 기업이 상품을 내리는 API와 내린 상품의 이벤트·주문 차단은 ROC-131: `docs/adr/2026-11-02-product-hide.md`
   - 소비자 응답에 `companyId`·회사명을 넣지 않는다. ROC-114 ADR(PR #49, 미병합)의 규칙을 따른다: "공개 상품 API(ROC-111)는 product.status = 'listed'인 상품만 돌려주고, 소비자 응답에 companyId·회사명을 넣지 않는다."
 - 상세: 없는 상품과 hidden 상품을 구분하지 않고 404 `PRODUCT_NOT_FOUND`로 응답한다(`ErrorCode`에 추가). 형식이 틀린 `productId`(UUID가 아님)는 404가 아니라 지금처럼 400 `INVALID_INPUT`(`details` 없음)이다.
 - 페이지네이션은 ROC-113의 임시 규칙(`2026-10-29-product-draft-api.md`)을 그대로 쓴다.
