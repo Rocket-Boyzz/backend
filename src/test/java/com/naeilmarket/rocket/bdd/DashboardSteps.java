@@ -8,6 +8,7 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,7 +21,6 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
-import org.assertj.core.api.InstanceOfAssertFactories;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -89,6 +89,9 @@ public class DashboardSteps {
 	/** "주별 추이는 다음과 같다" 표 머리글. 응답 칸의 period·uniqueViewers·uniqueBuyers·conversionRate·purchases와 짝이다. */
 	private static final List<String> WEEKLY_TREND_COLUMNS = List.of("주 시작일", "고유 조회자", "전환한 조회자", "전환율",
 			"가상 구매 수");
+
+	/** 응답 {@code segments} 객체의 세 축(연령대·성별·연령대×성별, 지표 정의 초안 4절). */
+	private static final List<String> SEGMENT_AXES = List.of("ageGroup", "gender", "ageGroupGender");
 
 	/**
 	 * 소수를 {@link BigDecimal}로 읽어 응답 원문의 자릿수(끝의 0까지)를 남긴다. JsonPath 기본 파서는 double로 읽어 0.750과 0.75를 구분하지
@@ -398,7 +401,8 @@ public class DashboardSteps {
 
 	/**
 	 * 대시보드 응답의 {@code trend}는 요청한 단위 하나뿐이라, 앞 문장과 같은 기업·상품으로 일·주 단위를 각각 다시 요청해 빈 배열인지 본다. 고객군
-	 * 목록은 {@code segments}(ROC-136)다. 키가 없으면 빈 목록으로 치지 않고 실패한다.
+	 * 목록은 {@code segments} 객체(ROC-136)이고, 데이터 없음이면 객체 모양은 그대로 두고 세 배열({@code ageGroup}·{@code gender}·
+	 * {@code ageGroupGender})만 빈다. 키가 없거나, 객체가 아니거나, 세 키 중 하나라도 없거나 배열이 아니면 빈 목록으로 치지 않고 실패한다.
 	 */
 	@Then("일별·주별 추이와 고객군 목록은 비어 있다")
 	public void trendsAndSegmentsEmpty() throws Exception {
@@ -408,11 +412,9 @@ public class DashboardSteps {
 			List<Object> trend = JsonPath.read(body, "$.trend");
 			assertThat(trend).as(unit.value() + " trend: " + body).isEmpty();
 		}
-		// 지금은 segments를 평평한 목록으로 가정한다. 지표 정의 초안(ROC-157) 7절은
-		// segments: {ageGroup: [...], gender: [...], ageGroupGender: [...]} 객체 모양이다. ROC-136에서 응답 모양을 정할 때 이 단언을 맞춘다.
-		Map<String, Object> body = JsonPath.read(okBody(), "$");
-		assertThat(body).as("고객군 목록 segments(ROC-136)").containsKey("segments");
-		assertThat(body.get("segments")).as("segments").asInstanceOf(InstanceOfAssertFactories.LIST).isEmpty();
+		for (Map.Entry<String, List<Object>> axis : segmentAxes(okBody()).entrySet()) {
+			assertThat(axis.getValue()).as("segments." + axis.getKey()).isEmpty();
+		}
 	}
 
 	@Then("그 조회는 {date} 일별 값과 {date} 주별 값에 포함된다")
@@ -597,6 +599,25 @@ public class DashboardSteps {
 
 	private MetricsTestData data() {
 		return new MetricsTestData(this.jdbc);
+	}
+
+	/**
+	 * 응답 {@code segments} 객체의 세 축 배열을 {@link #SEGMENT_AXES} 순서로 꺼낸다. 소수는 {@link #decimalJson}으로 읽어 원문 자릿수를 남긴다.
+	 * {@code segments} 키가 없거나 객체가 아니거나, 축 키가 없거나 배열이 아니면 실패한다.
+	 */
+	@SuppressWarnings("unchecked")
+	private static Map<String, List<Object>> segmentAxes(String body) {
+		Map<String, Object> root = decimalJson(body);
+		assertThat(root).as("응답 키: " + body).containsKey("segments");
+		assertThat(root.get("segments")).as("segments: " + body).isInstanceOf(Map.class);
+		Map<String, Object> segments = (Map<String, Object>) root.get("segments");
+		assertThat(segments).as("segments 키").containsKeys(SEGMENT_AXES.toArray(String[]::new));
+		Map<String, List<Object>> axes = new LinkedHashMap<>();
+		for (String axis : SEGMENT_AXES) {
+			assertThat(segments.get(axis)).as("segments." + axis + ": " + body).isInstanceOf(List.class);
+			axes.put(axis, (List<Object>) segments.get(axis));
+		}
+		return axes;
 	}
 
 	private static void collectKeys(Object node, List<String> keys) {
