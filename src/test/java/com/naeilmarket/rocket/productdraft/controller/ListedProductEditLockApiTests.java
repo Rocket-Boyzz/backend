@@ -115,7 +115,7 @@ class ListedProductEditLockApiTests {
 	void hiddenProductStaysLocked() throws Exception {
 		Fixture f = fixture();
 		Listed listed = listedDraft(f);
-		this.jdbc.update("update product set status = 'hidden' where id = ?", listed.productId());
+		this.jdbc.update("update product set status = 'hidden', \"hiddenAt\" = now() where id = ?", listed.productId());
 
 		assertError(saveRevision(f.companyId(), listed.draftId(), validBody(f, "내린 뒤 바꾼 이름")).andReturn(), 409,
 				ErrorCode.PRODUCT_LISTED);

@@ -86,7 +86,8 @@ public class CompanyProductService {
 	}
 
 	/**
-	 * DB 시계(clock_timestamp). 상품 행의 다른 시각(승인 때의 listedAt·updatedAt)과 같은 시계로 매긴다.
+	 * DB 시계(clock_timestamp). 내린 시각(updatedAt·hiddenAt, ROC-178)을 상품 행의 다른 시각(승인 때의 listedAt·updatedAt)과 같은
+	 * 시계로 매긴다.
 	 */
 	private Instant databaseNow() {
 		Timestamp now = this.jdbc.queryForObject("select clock_timestamp()", Timestamp.class);

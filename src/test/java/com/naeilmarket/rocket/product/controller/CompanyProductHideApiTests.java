@@ -111,6 +111,35 @@ class CompanyProductHideApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-178: 내리면 내린 시각 hiddenAt이 기록되고 updatedAt과 같은 시각이다. 진열 중에는 NULL이다")
+	void recordsHiddenAt() throws Exception {
+		Fixture f = fixture();
+		Listed listed = listedProduct(f);
+		assertThat(productRow(listed.productId()).get("hiddenAt")).isNull();
+
+		hide(f.companyId(), listed.productId()).andExpect(status().isOk());
+
+		Map<String, Object> after = productRow(listed.productId());
+		assertThat(after.get("hiddenAt")).isNotNull();
+		assertThat(instant(after.get("hiddenAt"))).isEqualTo(instant(after.get("updatedAt")))
+			.isAfterOrEqualTo(instant(after.get("listedAt")));
+	}
+
+	@Test
+	@DisplayName("ROC-178: 이미 내린 상품을 다시 내려도 hiddenAt은 처음 내린 시각 그대로다")
+	void hideKeepsFirstHiddenAt() throws Exception {
+		Fixture f = fixture();
+		Listed listed = listedProduct(f);
+		hide(f.companyId(), listed.productId()).andExpect(status().isOk());
+		Object firstHiddenAt = productRow(listed.productId()).get("hiddenAt");
+
+		hide(f.companyId(), listed.productId()).andExpect(status().isOk());
+
+		assertThat(firstHiddenAt).isNotNull();
+		assertThat(productRow(listed.productId()).get("hiddenAt")).isEqualTo(firstHiddenAt);
+	}
+
+	@Test
 	@DisplayName("ROC-131: 이미 내린 상품을 다시 내려도 200이고 같은 응답이며 행은 바뀌지 않는다(멱등)")
 	void hideIsIdempotent() throws Exception {
 		Fixture f = fixture();
@@ -566,7 +595,7 @@ class CompanyProductHideApiTests {
 		return this.jdbc.queryForMap("""
 				select "productType", "categoryId", "companyId", name, price, "unitLabel", description,
 				       keywords::text as keywords, "mainProductImageId", "publishedProductRevisionId", status,
-				       "listedAt", "createdAt", "updatedAt"
+				       "listedAt", "createdAt", "updatedAt", "hiddenAt"
 				from product where id = ?
 				""", productId);
 	}

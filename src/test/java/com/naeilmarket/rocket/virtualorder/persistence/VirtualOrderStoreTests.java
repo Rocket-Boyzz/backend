@@ -75,9 +75,9 @@ class VirtualOrderStoreTests {
 				"test/" + UUID.randomUUID() + ".png");
 		return this.jdbc.queryForObject("""
 				insert into product ("productType", "categoryId", name, price, "unitLabel", description,
-				  "mainProductImageId", status)
-				values ('existing', ?, ?, ?, '1개', '상품 설명', ?, ?) returning id""", UUID.class, categoryId, name,
-				price, imageId, status);
+				  "mainProductImageId", status, "hiddenAt")
+				values ('existing', ?, ?, ?, '1개', '상품 설명', ?, ?, case when cast(? as text) = 'hidden' then now() end)
+				returning id""", UUID.class, categoryId, name, price, imageId, status, status);
 	}
 
 }

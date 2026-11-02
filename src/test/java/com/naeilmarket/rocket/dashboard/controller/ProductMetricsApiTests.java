@@ -239,7 +239,7 @@ class ProductMetricsApiTests {
 		UUID consumer = this.data.insertConsumer();
 		this.data.view(owned.product(), consumer, IN_PERIOD);
 		this.data.purchase(owned.product(), consumer, IN_PERIOD);
-		this.data.hide(owned.product());
+		this.data.hide(owned.product(), NOW);
 
 		String body = okBody(metrics(owned));
 

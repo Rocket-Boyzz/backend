@@ -917,7 +917,8 @@ class VirtualOrderApiTests {
 		String body = directOrder(productId, 2);
 		MvcResult first = order(consumerId, key, body).andExpect(status().isCreated()).andReturn();
 
-		this.jdbc.update("update product set status = 'hidden', name = '보리차 리뉴얼', price = 9900 where id = ?",
+		this.jdbc.update(
+				"update product set status = 'hidden', \"hiddenAt\" = now(), name = '보리차 리뉴얼', price = 9900 where id = ?",
 				productId);
 		MvcResult second = order(consumerId, key, body).andExpect(status().isCreated()).andReturn();
 
@@ -936,7 +937,7 @@ class VirtualOrderApiTests {
 		UUID listed = insertProduct(categoryId, "보리차", 1_200, "listed");
 		UUID otherListed = insertProduct(categoryId, "현미차", 1_300, "listed");
 		UUID hidden = insertProduct(categoryId, "옥수수차", 1_500, "listed");
-		this.jdbc.update("update product set status = 'hidden' where id = ?", hidden);
+		this.jdbc.update("update product set status = 'hidden', \"hiddenAt\" = now() where id = ?", hidden);
 		UUID unknown = UUID.randomUUID();
 		String body = """
 				{"purchasePath":"cart","items":[{"productId":"%s","quantity":1},{"productId":"%s","quantity":1},
@@ -1113,9 +1114,9 @@ class VirtualOrderApiTests {
 				"test/" + UUID.randomUUID() + ".png");
 		return this.jdbc.queryForObject("""
 				insert into product ("productType", "categoryId", name, price, "unitLabel", description,
-				  "mainProductImageId", status)
-				values ('existing', ?, ?, ?, '1개', '상품 설명', ?, ?) returning id""", UUID.class, categoryId, name,
-				price, imageId, status);
+				  "mainProductImageId", status, "hiddenAt")
+				values ('existing', ?, ?, ?, '1개', '상품 설명', ?, ?, case when cast(? as text) = 'hidden' then now() end)
+				returning id""", UUID.class, categoryId, name, price, imageId, status, status);
 	}
 
 }

@@ -650,7 +650,7 @@ class BehaviorEventApiTests {
 	void rejectsHiddenProduct() throws Exception {
 		int hiddenCategoryId = insertCategory();
 		UUID hiddenProductId = insertProduct(hiddenCategoryId);
-		this.jdbc.update("update product set status = 'hidden' where id = ?", hiddenProductId);
+		this.jdbc.update("update product set status = 'hidden', \"hiddenAt\" = now() where id = ?", hiddenProductId);
 		Map<String, Object> valid = view();
 		Map<String, Object> hiddenView = view();
 		hiddenView.put("productId", hiddenProductId.toString());
