@@ -1,8 +1,11 @@
 package com.naeilmarket.rocket.dashboard.persistence;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -11,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -19,8 +23,8 @@ import com.naeilmarket.rocket.TestcontainersConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ROC-134 핵심 지표 집계 SQL이 V1 인덱스 {@code behaviorEvent ("productId", "eventType", "occurredAt")}를 쓸 수 있는 모양인지 본다
- * (대시보드 3초, NFR-010). 테스트 DB는 행이 적어 플래너가 순차 탐색을 고를 수 있으므로, 이 트랜잭션에서만 순차 탐색을 끄고 계획을 본다.
+ * ROC-134 핵심 지표·ROC-135 추이 집계 SQL이 V1 인덱스 {@code behaviorEvent ("productId", "eventType", "occurredAt")}를 쓸 수 있는 모양인지
+ * 본다(대시보드 3초, NFR-010). 테스트 DB는 행이 적어 플래너가 순차 탐색을 고를 수 있으므로, 이 트랜잭션에서만 순차 탐색을 끄고 계획을 본다.
  * 조건 컬럼에 함수·형 변환을 씌우면 인덱스를 쓸 수 없어 이 테스트가 실패한다.
  */
 @SpringBootTest
@@ -46,6 +50,22 @@ class ProductMetricsQueryTests {
 
 		String text = String.join("\n", plan);
 		assertThat(text).as(text).contains(INDEX).doesNotContain("Seq Scan");
+	}
+
+	@Test
+	@DisplayName("ROC-135: 추이 SQL은 조회·구매를 읽는 두 곳 모두 상품·이벤트 종류·발생 시각 인덱스로 찾고 표 전체를 읽지 않는다")
+	void trendSqlUsesProductEventTypeOccurredAtIndex() {
+		List<String> plan = new TransactionTemplate(this.transactionManager).execute((status) -> {
+			this.jdbc.execute("set local enable_seqscan = off");
+			return new NamedParameterJdbcTemplate(this.jdbc).queryForList("explain " + ProductMetricsQuery.trendSql(),
+					ProductMetricsQuery.trendParameters(UUID.randomUUID(), Instant.parse("2026-10-25T15:00:00Z"),
+							Instant.parse("2026-11-08T15:00:00Z"), "week", Duration.ofDays(7)),
+					String.class);
+		});
+
+		String text = String.join("\n", plan);
+		assertThat(text).as(text).doesNotContain("Seq Scan");
+		assertThat(Pattern.compile(Pattern.quote(INDEX)).matcher(text).results().count()).as(text).isEqualTo(2);
 	}
 
 }
