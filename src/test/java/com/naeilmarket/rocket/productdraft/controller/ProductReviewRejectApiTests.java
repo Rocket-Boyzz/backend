@@ -413,7 +413,7 @@ class ProductReviewRejectApiTests {
 
 		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
 		assertThat(JsonPath.<List<String>>read(body(result), "$.error.details.fields[*].field"))
-			.containsExactly("companyDescription");
+			.containsExactly("keyFeatures");
 		assertThat(reviewsOf(s.draftId())).isEqualTo(1);
 		assertThat(draftRow(s.draftId())).containsEntry("status", "rejected");
 	}
@@ -585,13 +585,13 @@ class ProductReviewRejectApiTests {
 	}
 
 	/** 검증을 거치지 않은 수정본 행을 넣고 최신 수정본으로 둔다(API 밖 경로로 들어온 수정본). 검사 행은 만들지 않는다. */
-	private void insertRevisionRow(Fixture f, UUID draftId, int revisionNo, String name, String companyDescription) {
+	private void insertRevisionRow(Fixture f, UUID draftId, int revisionNo, String name, String keyFeatures) {
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "companyDescription",
-				   keywords, "mainProductImageId")
-				values (?, ?, ?, ?, 3000, '120g', ?, array['그래놀라'], ?) returning id
-				""", UUID.class, draftId, revisionNo, name, f.leafCategoryId(), companyDescription, f.imageId());
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
+				   keywords, description, "mainProductImageId")
+				values (?, ?, ?, ?, 3000, '120g', ?, array['그래놀라'], '기업이 쓴 상품 상세 설명', ?) returning id
+				""", UUID.class, draftId, revisionNo, name, f.leafCategoryId(), keyFeatures, f.imageId());
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
 	}
@@ -606,24 +606,25 @@ class ProductReviewRejectApiTests {
 		return new Submitted(draftId, revisionId, UUID.fromString(JsonPath.read(body(result), "$.productReviewId")));
 	}
 
-	/** 수정본 저장 API(문구 검사 포함)로 저장한다. */
-	private ResultActions saveRevisionApi(Fixture f, UUID draftId, String name, String companyDescription)
+	/** 수정본 저장 API(문구 검사 포함)로 저장한다. 상품 상세 설명은 금지어 없는 고정 값이다. */
+	private ResultActions saveRevisionApi(Fixture f, UUID draftId, String name, String keyFeatures)
 			throws Exception {
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("name", name);
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
 		body.put("unitLabel", "120g");
-		body.put("companyDescription", companyDescription);
+		body.put("keyFeatures", keyFeatures);
 		body.put("keywords", List.of("그래놀라"));
+		body.put("description", "기업이 쓴 상품 상세 설명");
 		body.put("mainProductImageId", f.imageId().toString());
 		return this.mvc.perform(as(post(DRAFTS + "/" + draftId + "/revisions"), f.companyId(), AccountRole.COMPANY)
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(JSON.writeValueAsString(body)));
 	}
 
-	private UUID savedRevisionId(Fixture f, UUID draftId, String name, String companyDescription) throws Exception {
-		MvcResult result = saveRevisionApi(f, draftId, name, companyDescription).andExpect(status().isCreated())
+	private UUID savedRevisionId(Fixture f, UUID draftId, String name, String keyFeatures) throws Exception {
+		MvcResult result = saveRevisionApi(f, draftId, name, keyFeatures).andExpect(status().isCreated())
 			.andExpect(jsonPath("$.productCheck.result").value("pass"))
 			.andReturn();
 		return UUID.fromString(JsonPath.read(body(result), "$.id"));

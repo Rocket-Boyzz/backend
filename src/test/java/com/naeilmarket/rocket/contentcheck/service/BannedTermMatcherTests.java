@@ -76,11 +76,10 @@ class BannedTermMatcherTests {
 	@Test
 	@DisplayName("여러 금지어·여러 번 나오면 모두 start 순으로 걸린다")
 	void findsMultipleHitsInOrder() {
-		List<ContentHit> hits = matcher("농심", "신라면").find("companyDescription", "신라면과 농심 그리고 또 신라면");
+		List<ContentHit> hits = matcher("농심", "신라면").find("keyFeatures", "신라면과 농심 그리고 또 신라면");
 
-		assertThat(hits).containsExactly(new ContentHit("신라면", "companyDescription", 0, 3),
-				new ContentHit("농심", "companyDescription", 5, 7),
-				new ContentHit("신라면", "companyDescription", 14, 17));
+		assertThat(hits).containsExactly(new ContentHit("신라면", "keyFeatures", 0, 3),
+				new ContentHit("농심", "keyFeatures", 5, 7), new ContentHit("신라면", "keyFeatures", 14, 17));
 	}
 
 	@Test

@@ -961,8 +961,8 @@ class ShoppingProductApiTests {
 				UUID.class, companyId, status);
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision" ("productDraftId", "revisionNo", name, "categoryId", price,
-				  "unitLabel", "companyDescription", keywords, description, "mainProductImageId")
-				values (?, 1, ?, ?, 3500, '500g', '설명', cast(? as text[]), '설명', ?) returning id""", UUID.class,
+				  "unitLabel", "keyFeatures", keywords, description, "mainProductImageId")
+				values (?, 1, ?, ?, 3500, '500g', '특징', cast(? as text[]), '설명', ?) returning id""", UUID.class,
 				draftId, name, categoryId, new String[] { keyword }, insertImage(companyId));
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
@@ -1051,7 +1051,7 @@ class ShoppingProductApiTests {
 						UUID.class, this.companyId);
 				revisionId = jdbc.queryForObject("""
 						insert into "productRevision" ("productDraftId", "revisionNo", name, "categoryId", price,
-						  "unitLabel", "companyDescription", keywords, description, "mainProductImageId")
+						  "unitLabel", "keyFeatures", keywords, description, "mainProductImageId")
 						values (?, 1, ?, ?, ?, ?, ?, cast(? as text[]), ?, ?) returning id""", UUID.class, draftId,
 						this.name, this.categoryId, this.price, this.unitLabel, this.description, this.keywords,
 						this.description, imageId);
