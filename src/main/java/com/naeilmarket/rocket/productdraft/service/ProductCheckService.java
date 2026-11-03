@@ -22,8 +22,8 @@ import com.naeilmarket.rocket.productdraft.persistence.ProductCheckRepository;
  * 수정본 문구 검사(AIR-004, ADR-017, ADR 2026-10-29-content-check). 실제 브랜드명·상표를 금지어 목록으로 찾는다.
  *
  * <p>
- * 검사 대상 필드와 hit 정렬 순서: {@code name} → {@code companyDescription} → {@code description}(있으면) →
- * {@code keywords[0]}, {@code keywords[1]}, … → {@code unitLabel}. 같은 필드 안에서는 start·end 순.
+ * 검사 대상 필드와 hit 정렬 순서: {@code name} → {@code keyFeatures} → {@code description} →
+ * {@code keywords[0]}, {@code keywords[1]}, … → {@code unitLabel}(공통 ADR-033). 같은 필드 안에서는 start·end 순.
  */
 @Service
 public class ProductCheckService {
@@ -53,7 +53,7 @@ public class ProductCheckService {
 	List<ContentHit> findHits(ProductRevision revision) {
 		List<ContentHit> hits = new ArrayList<>();
 		hits.addAll(this.matcher.find("name", revision.getName()));
-		hits.addAll(this.matcher.find("companyDescription", revision.getCompanyDescription()));
+		hits.addAll(this.matcher.find("keyFeatures", revision.getKeyFeatures()));
 		hits.addAll(this.matcher.find("description", revision.getDescription()));
 		List<String> keywords = revision.getKeywords();
 		for (int i = 0; i < keywords.size(); i++) {

@@ -283,12 +283,11 @@ public class ProductReviewService {
 		ProductRevision revision = this.revisions.findById(review.getProductRevisionId()).orElseThrow();
 
 		Instant now = databaseNow();
-		// 심사 대상 수정본의 값을 그대로 옮긴다. 소개문이 비어 있으면 기업이 쓴 상품 설명을 쓴다(08).
-		String description = isBlank(revision.getDescription()) ? revision.getCompanyDescription()
-				: revision.getDescription();
+		// 심사 대상 수정본의 값을 그대로 옮긴다. 상품 상세 설명은 필수라 대체 규칙이 없고, 핵심 특징은 옮기지 않는다(ROC-172).
 		Product product = this.products.saveAndFlush(Product.listUpcoming(draft.getCompanyId(),
 				revision.getCategoryId(), revision.getName(), revision.getPrice(), revision.getUnitLabel(),
-				description, revision.getKeywords(), revision.getMainProductImageId(), revision.getId(), now));
+				revision.getDescription(), revision.getKeywords(), revision.getMainProductImageId(), revision.getId(),
+				now));
 		review.approve(operatorId, now);
 		draft.approved(product.getId(), now);
 		return new Approved(review, draft, product);
@@ -423,8 +422,11 @@ public class ProductReviewService {
 		if (isBlank(revision.getUnitLabel())) {
 			missing.add(field("unitLabel", "용량/구성을 입력해 주세요."));
 		}
-		if (isBlank(revision.getCompanyDescription())) {
-			missing.add(field("companyDescription", "상품 설명을 입력해 주세요."));
+		if (isBlank(revision.getKeyFeatures())) {
+			missing.add(field("keyFeatures", "핵심 특징을 입력해 주세요."));
+		}
+		if (isBlank(revision.getDescription())) {
+			missing.add(field("description", "상품 상세 설명을 입력해 주세요."));
 		}
 		// 이미지 행이 없거나 이 등록 건 기업이 올린 이미지가 아니면(운영 제작 이미지 포함) 유효한 대표 이미지가 없는 것으로 본다.
 		boolean hasOwnImage = this.images.findById(revision.getMainProductImageId())
