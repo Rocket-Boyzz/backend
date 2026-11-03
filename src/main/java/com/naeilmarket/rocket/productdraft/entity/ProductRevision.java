@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.productdraft.entity;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -43,6 +44,13 @@ public class ProductRevision {
 	@Column(nullable = false)
 	private int price;
 
+	// 상품 전체 중량(묶음은 합계)과 단위. 저장 API는 늘 채우지만 V8 전 수정본은 둘 다 NULL이다(ROC-180).
+	@Column(precision = 10, scale = 2)
+	private BigDecimal totalAmount;
+
+	// 기업이 고르지 않고 저장할 때 고른 세부 카테고리의 단위(g·ml)를 복사한다.
+	private String amountUnit;
+
 	@Column(nullable = false)
 	private String unitLabel;
 
@@ -74,6 +82,8 @@ public class ProductRevision {
 		this.name = content.name();
 		this.categoryId = content.categoryId();
 		this.price = content.price();
+		this.totalAmount = content.totalAmount();
+		this.amountUnit = content.amountUnit();
 		this.unitLabel = content.unitLabel();
 		this.keyFeatures = content.keyFeatures();
 		this.keywords = List.copyOf(content.keywords());
@@ -106,6 +116,16 @@ public class ProductRevision {
 		return this.price;
 	}
 
+	/** 전체 중량. V8 전 수정본은 {@code null}. */
+	public BigDecimal getTotalAmount() {
+		return this.totalAmount;
+	}
+
+	/** 전체 중량의 단위(g·ml). V8 전 수정본은 {@code null}. */
+	public String getAmountUnit() {
+		return this.amountUnit;
+	}
+
 	public String getUnitLabel() {
 		return this.unitLabel;
 	}
@@ -133,8 +153,9 @@ public class ProductRevision {
 	/**
 	 * 검증을 마친 수정본 내용.
 	 */
-	public record RevisionContent(String name, Integer categoryId, int price, String unitLabel, String keyFeatures,
-			List<String> keywords, String description, UUID mainProductImageId) {
+	public record RevisionContent(String name, Integer categoryId, int price, BigDecimal totalAmount,
+			String amountUnit, String unitLabel, String keyFeatures, List<String> keywords, String description,
+			UUID mainProductImageId) {
 	}
 
 }

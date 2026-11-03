@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.product.entity;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -59,6 +60,12 @@ public class Product {
 	@Column(nullable = false)
 	private String unitLabel;
 
+	// 상품 전체 중량과 단위(g·ml). 테스트 상품은 승인 때 수정본 값을 옮긴다(ROC-180). 기존 상품은 적재 때 채우고, 없으면 NULL
+	@Column(precision = 10, scale = 2)
+	private BigDecimal totalAmount;
+
+	private String amountUnit;
+
 	@Column(nullable = false)
 	private String description;
 
@@ -93,13 +100,15 @@ public class Product {
 	}
 
 	private Product(String productType, Integer categoryId, UUID companyId, String name, int price,
-			String unitLabel, String description, List<String> keywords, UUID mainProductImageId,
-			UUID publishedProductRevisionId, Instant now) {
+			BigDecimal totalAmount, String amountUnit, String unitLabel, String description, List<String> keywords,
+			UUID mainProductImageId, UUID publishedProductRevisionId, Instant now) {
 		this.productType = productType;
 		this.categoryId = categoryId;
 		this.companyId = companyId;
 		this.name = name;
 		this.price = price;
+		this.totalAmount = totalAmount;
+		this.amountUnit = amountUnit;
 		this.unitLabel = unitLabel;
 		this.description = description;
 		this.keywords = List.copyOf(keywords);
@@ -114,14 +123,15 @@ public class Product {
 	/**
 	 * 승인된 수정본으로 테스트 상품을 바로 진열 상태로 만든다. 값은 승인 대상 수정본의 것을 그대로 옮긴다.
 	 * @param companyId 등록 건의 소유 기업. 회사명·사업자등록번호는 옮기지 않는다(BR-003)
+	 * @param totalAmount 전체 중량. {@code amountUnit}과 함께 있거나 함께 {@code null}이다(V8 CHECK)
 	 * @param description 소개문. 수정본 소개문이 비어 있으면 호출한 쪽이 기업 상품 설명을 넘긴다(08)
 	 * @param now 진열 시각(listedAt·createdAt·updatedAt)
 	 */
-	public static Product listUpcoming(UUID companyId, Integer categoryId, String name, int price, String unitLabel,
-			String description, List<String> keywords, UUID mainProductImageId, UUID publishedProductRevisionId,
-			Instant now) {
-		return new Product(TYPE_UPCOMING, categoryId, companyId, name, price, unitLabel, description, keywords,
-				mainProductImageId, publishedProductRevisionId, now);
+	public static Product listUpcoming(UUID companyId, Integer categoryId, String name, int price,
+			BigDecimal totalAmount, String amountUnit, String unitLabel, String description, List<String> keywords,
+			UUID mainProductImageId, UUID publishedProductRevisionId, Instant now) {
+		return new Product(TYPE_UPCOMING, categoryId, companyId, name, price, totalAmount, amountUnit, unitLabel,
+				description, keywords, mainProductImageId, publishedProductRevisionId, now);
 	}
 
 	/**
@@ -160,6 +170,16 @@ public class Product {
 
 	public int getPrice() {
 		return this.price;
+	}
+
+	/** 전체 중량. 없으면 {@code null}. */
+	public BigDecimal getTotalAmount() {
+		return this.totalAmount;
+	}
+
+	/** 전체 중량의 단위(g·ml). 없으면 {@code null}. */
+	public String getAmountUnit() {
+		return this.amountUnit;
 	}
 
 	public String getUnitLabel() {
