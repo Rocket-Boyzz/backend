@@ -36,7 +36,8 @@ public class ResponseSteps {
 		return last().getResponse().getContentAsString(StandardCharsets.UTF_8);
 	}
 
-	@Then("응답 상태 코드는 {int}이다")
+	/** "응답 상태 코드는 200이다"와 "응답 상태 코드는 404다"를 함께 받는다. 숫자 끝소리에 따라 조사만 다르다. */
+	@Then("^응답 상태 코드는 (\\d+)(?:이)?다$")
 	public void statusCodeIs(int expected) throws Exception {
 		assertThat(last().getResponse().getStatus()).as(lastBody()).isEqualTo(expected);
 	}

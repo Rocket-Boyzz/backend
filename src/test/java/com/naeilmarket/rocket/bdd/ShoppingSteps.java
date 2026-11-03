@@ -69,9 +69,11 @@ public class ShoppingSteps {
 	@Autowired
 	private ProductRegisterSteps productRegister;
 
-	private List<Map<String, Object>> listedItems;
+	/** "응답 상태 코드는 ~다"는 {@link ResponseSteps}가 정의한다. 상세 주소 응답을 거기에 맡긴다. */
+	@Autowired
+	private ResponseSteps response;
 
-	private MvcResult result;
+	private List<Map<String, Object>> listedItems;
 
 	private final Map<String, UUID> products = new HashMap<>();
 
@@ -144,12 +146,7 @@ public class ShoppingSteps {
 	public void consumerOpensD1Detail() throws Exception {
 		UUID productId = this.productRegister.d1ProductId();
 		UUID id = (productId != null) ? productId : this.productRegister.d1DraftId();
-		this.result = this.mvc.perform(asConsumer(get(PRODUCTS + "/" + id))).andReturn();
-	}
-
-	@Then("응답 상태 코드는 {int}다")
-	public void statusCodeIs(int expected) {
-		assertThat(this.result.getResponse().getStatus()).isEqualTo(expected);
+		this.response.remember(this.mvc.perform(asConsumer(get(PRODUCTS + "/" + id))).andReturn());
 	}
 
 	@Given("진열 중인 상품 {word}의 가격은 {amount}원이다")
