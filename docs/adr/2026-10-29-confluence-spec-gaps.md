@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132·172·173·175·176·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·108·109·110·113·114·119·121·125·126·129·130·131·132·172·173·175·176·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -48,6 +48,8 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §4 `GET /consumers/me` | `PUT /consumers/me/profile` 성공 응답과 같음 | 200 `{ id, nickname, ageGroup, gender, profileComplete: true }`(토큰 없음). 401 `UNAUTHORIZED`(토큰 없음·계정 없음, signupToken도 401), 403 `FORBIDDEN`(기업·운영자), 403 `ACCOUNT_WITHDRAWN` | oauth-social-login · #54 |
 | §4 JWT | 만료·갱신 미정 | access 30분, refresh 14일 HttpOnly 쿠키(`Path=/api/v1/auth`), **새 경로** `POST /auth/refresh`, `POST /auth/logout` 204 + 쿠키 삭제 | jwt-auth · #43 |
 | §4 가입·로그인 오류 | 일부 경우 코드 없음 | 재가입 409 `CONFLICT`, 닉네임 공백 `INVALID_INPUT`, 해시 대기 초과 429 `TOO_MANY_REQUESTS` | signup-validation-rules · jwt-auth |
+| §4 기업 가입 사업자등록번호 | 숫자 10자리, 400 `INVALID_BIZ_REG_NO` | 하이픈을 뺀 숫자 10자리 + 마지막 자리 검증 숫자(가중치 1,3,7,1,3,7,1,3,5). 틀려도 같은 400 `INVALID_BIZ_REG_NO`, 메시지 "올바른 사업자등록번호(숫자 10자리)를 입력해 주세요." | signup-validation-rules · ROC-108 |
+| §4 기업 가입 1단계 `POST /companies/bizno-check` | 없음(새 API) | 비회원 공개 경로. 요청 `{ name, bizRegNo }`, 200 `{ available: true, maskedBizRegNo }`(계정 만들지 않음). 가입과 같은 순서·코드로 회사명 → 형식·검증 숫자 → 중복 409 `BIZ_REG_NO_TAKEN`. 가입할 수 없으면 오류로 알리므로 `available`은 항상 true | signup-validation-rules · ROC-108 |
 | §5 `GET /categories` | 응답 `{ items: [{ id, parentCategoryId, depth, name, isOpen, sortOrder, naverCategoryCode }] }`, depth 1 대분류·2 중분류·3 소분류, sortOrder 순서, "isOpen이 false면 메뉴에 '준비 중'". 같은 sortOrder·depth가 다른 행 사이의 순서, isOpen=false 행 포함 여부, 페이지네이션, naverCategoryCode NULL 처리 없음 | 3단계 전체를 평평한 목록으로, `depth` → `sortOrder` → `id` 오름차순(부모가 자식보다 먼저, 같은 부모의 자식끼리는 sortOrder → id). `isOpen = false`도 포함(표시는 화면). 페이지네이션·`nextCursor` 없음(목록 공통 규칙의 예외). 대분류 `parentCategoryId`·코드 없는 `naverCategoryCode`는 키를 빼지 않고 `null`. `name`은 저장값 그대로(표시용 이름은 ADR-032 미정). 빈 표 200 `{ items: [] }`. 비회원·가입용 토큰 401 `UNAUTHORIZED`, 소비자·기업·운영자 200(#9) | 2026-11-03-category-list-api.md · ROC-173 |
 | §6 수정본 저장 | 명세 밖 입력 오류 코드 없음 | 없는·세부 아닌 카테고리, 없는·다른 기업 이미지 → 400 `INVALID_INPUT` + fields | product-draft-api · #47 |
 | §6 수정본 저장·상세 — keyFeatures | 요청 `companyDescription`(필수)·`description`(선택), `latestRevision.companyDescription` | 공통 ADR-033대로 요청 `{ name, categoryId, price, unitLabel, keyFeatures, keywords, description, mainProductImageId }`, 400 `REQUIRED_FIELD_MISSING` 대상 name·categoryId·price·unitLabel·keyFeatures·description·mainProductImageId(빠진 것 모두). keyFeatures·description은 앞뒤 공백 제거, 공백뿐이면 누락, 길이 상한 없음. 보낸 `companyDescription`은 무시(400 아님). 상세 `latestRevision`·운영자 심사 상세 `revision`은 `companyDescription` 대신 `keyFeatures`. 문구 검사 순서 name → keyFeatures → description → keywords[i] → unitLabel. 진열 요청 필수 재확인도 keyFeatures·description | 2026-11-03-revision-key-features.md · ROC-172 |
