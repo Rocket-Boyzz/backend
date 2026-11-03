@@ -69,7 +69,7 @@ class ProductSegmentsApiTests {
 
 	private static final List<String> AXES = List.of("ageGroup", "gender", "ageGroupGender");
 
-	private static final List<String> CELL_KEYS = List.of("group", "uniqueViewers", "uniqueBuyers", "rate");
+	private static final List<String> CELL_KEYS = List.of("group", "uniqueViewers", "uniqueBuyers", "rate", "smallSample");
 
 	private static final List<String> AGE_GROUPS = List.of("10대", "20대", "30대", "40대", "50대+");
 
@@ -107,7 +107,7 @@ class ProductSegmentsApiTests {
 	// ===== 응답 모양·칸·순서(초안 4·7절) =====
 
 	@Test
-	@DisplayName("ROC-136: segments는 ageGroup·gender·ageGroupGender 세 배열을 가진 객체이고, 칸 키는 group·uniqueViewers·uniqueBuyers·rate뿐이다(smallSample·개인 값 없음)")
+	@DisplayName("ROC-136: segments는 ageGroup·gender·ageGroupGender 세 배열을 가진 객체이고, 칸 키는 group·uniqueViewers·uniqueBuyers·rate·smallSample(ROC-137)뿐이다(개인 값 없음)")
 	void segmentsShape() throws Exception {
 		Owned owned = ownedProduct();
 		List<UUID> consumers = insertHandCalculatedExample(owned.product());
@@ -122,7 +122,7 @@ class ProductSegmentsApiTests {
 				assertThat(cell.keySet()).as(axis + ": " + cell).containsExactlyInAnyOrderElementsOf(CELL_KEYS);
 			}
 		}
-		assertThat(body).doesNotContain("smallSample").doesNotContain("consumerId").doesNotContain("nickname")
+		assertThat(body).doesNotContain("consumerId").doesNotContain("nickname")
 			.doesNotContain("지표소비자-");
 		for (UUID consumer : consumers) {
 			assertThat(body).doesNotContain(consumer.toString());
@@ -399,13 +399,17 @@ class ProductSegmentsApiTests {
 		return MetricsTestData.kst(date, LocalTime.of(hour, 0));
 	}
 
-	/** 기대하는 칸. rate는 응답 숫자를 문자열로 바꾼 값(0.667, 0.5, 1, 0)과 비교한다. 0.50·1.0처럼 다른 모양이면 실패한다. */
+	/**
+	 * 기대하는 칸. rate는 응답 숫자를 문자열로 바꾼 값(0.667, 0.5, 1, 0)과 비교한다. 0.50·1.0처럼 다른 모양이면 실패한다. smallSample은 기본
+	 * 기준(30명) 미만이면 true다(ROC-137).
+	 */
 	private static Map<String, Object> cell(String group, int uniqueViewers, int uniqueBuyers, String rate) {
 		Map<String, Object> cell = new LinkedHashMap<>();
 		cell.put("group", group);
 		cell.put("uniqueViewers", uniqueViewers);
 		cell.put("uniqueBuyers", uniqueBuyers);
 		cell.put("rate", rate);
+		cell.put("smallSample", uniqueViewers < 30);
 		return cell;
 	}
 

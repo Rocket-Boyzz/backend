@@ -33,10 +33,11 @@ final class SegmentCells {
 
 	/**
 	 * @param counts SQL이 센 고객군. 한 칸이 두 번 오면 안 된다
+	 * @param smallSample 칸마다 그 칸의 고유 조회자로 소표본 여부를 판단하는 규칙(ROC-137)
 	 * @throws IllegalStateException 같은 칸이 두 번 오거나 연령대·성별이 모두 없는 집계가 있으면(SQL 묶음과 이 클래스의 축이 어긋났다는 뜻이라
 	 * 숨기지 않는다)
 	 */
-	static Segments fill(List<SegmentCounts> counts) {
+	static Segments fill(List<SegmentCounts> counts, SmallSampleRule smallSample) {
 		Map<AgeGroup, SegmentCounts> byAgeGroup = new EnumMap<>(AgeGroup.class);
 		Map<Gender, SegmentCounts> byGender = new EnumMap<>(Gender.class);
 		Map<String, SegmentCounts> byAgeGroupGender = new HashMap<>();
@@ -59,14 +60,14 @@ final class SegmentCells {
 		List<SegmentPoint> genders = new ArrayList<>();
 		List<SegmentPoint> ageGroupGenders = new ArrayList<>();
 		for (AgeGroup ageGroup : AgeGroup.values()) {
-			ageGroups.add(point(ageGroup.label(), byAgeGroup.get(ageGroup)));
+			ageGroups.add(point(ageGroup.label(), byAgeGroup.get(ageGroup), smallSample));
 			for (Gender gender : Gender.values()) {
 				String name = crossName(ageGroup, gender);
-				ageGroupGenders.add(point(name, byAgeGroupGender.get(name)));
+				ageGroupGenders.add(point(name, byAgeGroupGender.get(name), smallSample));
 			}
 		}
 		for (Gender gender : Gender.values()) {
-			genders.add(point(gender.label(), byGender.get(gender)));
+			genders.add(point(gender.label(), byGender.get(gender), smallSample));
 		}
 		return new Segments(List.copyOf(ageGroups), List.copyOf(genders), List.copyOf(ageGroupGenders));
 	}
@@ -81,12 +82,13 @@ final class SegmentCells {
 		}
 	}
 
-	private static SegmentPoint point(String group, SegmentCounts count) {
+	private static SegmentPoint point(String group, SegmentCounts count, SmallSampleRule smallSample) {
 		if (count == null) {
-			return new SegmentPoint(group, 0, 0, null);
+			return new SegmentPoint(group, 0, 0, null, smallSample.isSmallSample(0));
 		}
 		return new SegmentPoint(group, count.uniqueViewers(), count.uniqueBuyers(),
-				ConversionRate.of(count.uniqueBuyers(), count.uniqueViewers()));
+				ConversionRate.of(count.uniqueBuyers(), count.uniqueViewers()),
+				smallSample.isSmallSample(count.uniqueViewers()));
 	}
 
 }

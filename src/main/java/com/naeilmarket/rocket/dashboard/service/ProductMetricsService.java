@@ -137,7 +137,8 @@ public class ProductMetricsService {
 
 	private Segments segments(Product product, KstDateRange range) {
 		return SegmentCells
-			.fill(this.query.countSegments(product.getId(), range.startInclusive(), range.endExclusive()));
+			.fill(this.query.countSegments(product.getId(), range.startInclusive(), range.endExclusive()),
+					this.smallSample);
 	}
 
 	/**

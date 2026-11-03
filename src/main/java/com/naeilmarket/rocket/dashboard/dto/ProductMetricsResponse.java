@@ -88,8 +88,10 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * @param group 고객군 이름. 연령대·성별은 저장값 그대로(예: 30대, 여), 교차는 {@code 30대·여}
 	 * @param rate {@code uniqueBuyers ÷ uniqueViewers}(0~1, 소수 셋째 자리 HALF_UP). 고유 조회자가 0이면 {@code null}(구매자만 있는 칸도
 	 * {@code null})
+	 * @param smallSample 이 칸의 고유 조회자가 기준값(기본 30명) 미만이면 {@code true}(초안 5.1절, ROC-137). 조회자 0명 칸도 {@code true}
 	 */
-	public record SegmentPoint(String group, long uniqueViewers, long uniqueBuyers, BigDecimal rate) {
+	public record SegmentPoint(String group, long uniqueViewers, long uniqueBuyers, BigDecimal rate,
+			boolean smallSample) {
 	}
 
 }

@@ -23,10 +23,12 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
  */
 class SegmentCellsTests {
 
+	private static final SmallSampleRule RULE = new SmallSampleRule(30);
+
 	@Test
 	@DisplayName("ROC-136: 집계가 없으면 5·2·10칸이 모두 0 값·rate null이고, 순서는 enum 선언 순서(교차는 연령대 우선)다")
 	void fillsAllCellsInEnumOrder() {
-		Segments segments = SegmentCells.fill(List.of());
+		Segments segments = SegmentCells.fill(List.of(), RULE);
 
 		assertThat(segments.ageGroup()).extracting(SegmentPoint::group)
 			.containsExactly("10대", "20대", "30대", "40대", "50대+");
@@ -45,23 +47,23 @@ class SegmentCellsTests {
 	void placesCountsByAxis() {
 		Segments segments = SegmentCells.fill(List.of(new SegmentCounts(THIRTIES, null, 3, 2),
 				new SegmentCounts(null, MALE, 16, 1), new SegmentCounts(FIFTIES_AND_OVER, FEMALE, 0, 1),
-				new SegmentCounts(THIRTIES, MALE, 2, 2)));
+				new SegmentCounts(THIRTIES, MALE, 2, 2)), RULE);
 
-		assertThat(segments.ageGroup().get(2)).isEqualTo(new SegmentPoint("30대", 3, 2, new BigDecimal("0.667")));
-		assertThat(segments.gender().get(1)).isEqualTo(new SegmentPoint("남", 16, 1, new BigDecimal("0.063")));
-		assertThat(segments.gender().get(0)).isEqualTo(new SegmentPoint("여", 0, 0, null));
-		assertThat(segments.ageGroupGender().get(5)).isEqualTo(new SegmentPoint("30대·남", 2, 2, BigDecimal.ONE));
-		assertThat(segments.ageGroupGender().get(8)).isEqualTo(new SegmentPoint("50대+·여", 0, 1, null));
-		assertThat(segments.ageGroupGender().get(4)).isEqualTo(new SegmentPoint("30대·여", 0, 0, null));
+		assertThat(segments.ageGroup().get(2)).isEqualTo(new SegmentPoint("30대", 3, 2, new BigDecimal("0.667"), true));
+		assertThat(segments.gender().get(1)).isEqualTo(new SegmentPoint("남", 16, 1, new BigDecimal("0.063"), true));
+		assertThat(segments.gender().get(0)).isEqualTo(new SegmentPoint("여", 0, 0, null, true));
+		assertThat(segments.ageGroupGender().get(5)).isEqualTo(new SegmentPoint("30대·남", 2, 2, BigDecimal.ONE, true));
+		assertThat(segments.ageGroupGender().get(8)).isEqualTo(new SegmentPoint("50대+·여", 0, 1, null, true));
+		assertThat(segments.ageGroupGender().get(4)).isEqualTo(new SegmentPoint("30대·여", 0, 0, null, true));
 	}
 
 	@Test
 	@DisplayName("ROC-136: 같은 칸이 두 번 오거나 축이 없는 집계면 숨기지 않고 오류다")
 	void rejectsDuplicateOrAxislessCounts() {
 		assertThatIllegalStateException().isThrownBy(() -> SegmentCells
-			.fill(List.of(new SegmentCounts(THIRTIES, null, 1, 0), new SegmentCounts(THIRTIES, null, 2, 0))));
+			.fill(List.of(new SegmentCounts(THIRTIES, null, 1, 0), new SegmentCounts(THIRTIES, null, 2, 0)), RULE));
 		assertThatIllegalStateException()
-			.isThrownBy(() -> SegmentCells.fill(List.of(new SegmentCounts(null, null, 1, 0))));
+			.isThrownBy(() -> SegmentCells.fill(List.of(new SegmentCounts(null, null, 1, 0)), RULE));
 	}
 
 	@Test
