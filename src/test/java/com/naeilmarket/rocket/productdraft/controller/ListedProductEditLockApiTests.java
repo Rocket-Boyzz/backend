@@ -220,7 +220,7 @@ class ListedProductEditLockApiTests {
 		AuthenticatedAccount company = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
 		AuthenticatedAccount operator = new AuthenticatedAccount(insertOperator(), AccountRole.OPERATOR);
 		RevisionInput input = new RevisionInput("동시에 저장한 이름", IntNode.valueOf(f.leafCategoryId()),
-				IntNode.valueOf(3000), "120g", "간편 조리", List.of("그래놀라"), "기업이 쓴 상품 설명", f.imageId().toString());
+				IntNode.valueOf(3000), IntNode.valueOf(600), "120g", "간편 조리", List.of("그래놀라"), "기업이 쓴 상품 설명", f.imageId().toString());
 
 		for (int round = 0; round < 10; round++) {
 			UUID draftId = insertDraft(f.companyId());
@@ -260,7 +260,7 @@ class ListedProductEditLockApiTests {
 		AuthenticatedAccount company = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
 		AuthenticatedAccount operator = new AuthenticatedAccount(insertOperator(), AccountRole.OPERATOR);
 		RevisionInput input = new RevisionInput("동시에 저장한 이름", IntNode.valueOf(f.leafCategoryId()),
-				IntNode.valueOf(3000), "120g", "간편 조리", List.of("그래놀라"), "기업이 쓴 상품 설명", f.imageId().toString());
+				IntNode.valueOf(3000), IntNode.valueOf(600), "120g", "간편 조리", List.of("그래놀라"), "기업이 쓴 상품 설명", f.imageId().toString());
 
 		// 승인이 먼저 커밋: 승인 트랜잭션이 심사 행 → 등록 건 행을 잡은 채 멈춘 동안 저장은 등록 건 행에서 기다린다.
 		UUID approveFirstDraft = insertDraft(f.companyId());
@@ -400,9 +400,9 @@ class ListedProductEditLockApiTests {
 	private UUID addRevision(UUID draftId, Fixture f, int revisionNo, String name) {
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "totalAmount", "amountUnit", "keyFeatures",
 				   keywords, description, "mainProductImageId")
-				values (?, ?, ?, ?, 3000, '120g', '간편 조리', array['그래놀라'], '기업이 쓴 상품 설명', ?) returning id
+				values (?, ?, ?, ?, 3000, '120g', 600, 'g', '간편 조리', array['그래놀라'], '기업이 쓴 상품 설명', ?) returning id
 				""", UUID.class, draftId, revisionNo, name, f.leafCategoryId(), f.imageId());
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
@@ -423,6 +423,7 @@ class ListedProductEditLockApiTests {
 		body.put("name", name);
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
+		body.put("totalAmount", 600);
 		body.put("unitLabel", "120g");
 		body.put("keyFeatures", "간편 조리");
 		body.put("keywords", List.of("그래놀라"));

@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.productdraft.service;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,6 +23,7 @@ import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
+import com.naeilmarket.rocket.common.web.ExactDecimalNodeDeserializer;
 import com.naeilmarket.rocket.productdraft.dto.ProductDraftListItem;
 import com.naeilmarket.rocket.productdraft.entity.ProductCheck;
 import com.naeilmarket.rocket.productdraft.entity.ProductDraft;
@@ -62,6 +65,12 @@ public class ProductDraftService {
 	static final int MIN_TEST_PRICE = 100;
 
 	static final int MAX_KEYWORDS = 10;
+
+	/** 전체 중량의 소수 자릿수 상한. DB numeric(10,2)와 같다(ROC-180). */
+	static final int TOTAL_AMOUNT_SCALE = 2;
+
+	/** 전체 중량 상한. DB numeric(10,2)에 들어가는 가장 큰 값이다(ROC-180). */
+	static final BigDecimal MAX_TOTAL_AMOUNT = new BigDecimal("99999999.99");
 
 	private final ProductDraftRepository drafts;
 
@@ -114,9 +123,9 @@ public class ProductDraftService {
 	 *
 	 * <p>
 	 * 검증 순서(앞에서 걸린 하나만 응답): 등록 건 없음(404) → 다른 기업(403) → 진열된 등록 건(409 {@code PRODUCT_LISTED}) →
-	 * 필수값 누락(name·categoryId·price·unitLabel·keyFeatures·description·mainProductImageId 중 빠진 항목 모두) → 가격·카테고리가
-	 * 정수가 아님(400 {@code INVALID_INPUT}) → 테스트 가격 → 키워드 개수 → 카테고리·대표 이미지(400 {@code INVALID_INPUT},
-	 * 둘 다 틀리면 둘 다 fields에).
+	 * 필수값 누락(name·categoryId·price·totalAmount·unitLabel·keyFeatures·description·mainProductImageId 중 빠진 항목 모두) →
+	 * 가격·카테고리가 정수가 아니거나 전체 중량 형식이 틀림(400 {@code INVALID_INPUT}, 틀린 항목 모두) → 테스트 가격 → 키워드 개수 →
+	 * 카테고리·대표 이미지(400 {@code INVALID_INPUT}, 둘 다 틀리면 둘 다 fields에).
 	 */
 	@Transactional
 	public SavedRevision saveRevision(AuthenticatedAccount account, UUID productDraftId, RevisionInput input) {
@@ -215,6 +224,9 @@ public class ProductDraftService {
 		if (isAbsent(input.price())) {
 			missing.add(field("price", "테스트 가격을 입력해 주세요."));
 		}
+		if (isAbsent(input.totalAmount())) {
+			missing.add(field("totalAmount", "전체 중량을 입력해 주세요."));
+		}
 		if (isBlank(input.unitLabel())) {
 			missing.add(field("unitLabel", "용량/구성을 입력해 주세요."));
 		}
@@ -233,15 +245,21 @@ public class ProductDraftService {
 		}
 
 		// 소수(100.9, 1e2)·문자열("100")을 정수로 바꾸지 않는다. 잘라서 저장하면 기업이 입력한 가격과 달라진다.
-		List<Map<String, String>> notIntegers = new ArrayList<>();
+		List<Map<String, String>> invalidNumbers = new ArrayList<>();
 		if (!input.categoryId().isInt()) {
-			notIntegers.add(field("categoryId", "카테고리 ID는 정수로 입력해 주세요."));
+			invalidNumbers.add(field("categoryId", "카테고리 ID는 정수로 입력해 주세요."));
 		}
 		if (!input.price().isInt()) {
-			notIntegers.add(field("price", "테스트 가격은 원 단위 정수로 입력해 주세요."));
+			invalidNumbers.add(field("price", "테스트 가격은 원 단위 정수로 입력해 주세요."));
 		}
-		if (!notIntegers.isEmpty()) {
-			throw invalidInput(notIntegers);
+		// 전체 중량은 가격과 같은 단계에서 형식만 본다. 0 이하도 여기서 거른다(가격의 INVALID_TEST_PRICE 같은 별도 코드는 없다).
+		Optional<BigDecimal> totalAmount = parseTotalAmount(input.totalAmount());
+		if (totalAmount.isEmpty()) {
+			invalidNumbers.add(field("totalAmount", "전체 중량은 0보다 크고 " + MAX_TOTAL_AMOUNT.toPlainString()
+					+ " 이하인 숫자(소수 둘째 자리까지)로 입력해 주세요.")); // "둘째"는 TOTAL_AMOUNT_SCALE과 맞춘다
+		}
+		if (!invalidNumbers.isEmpty()) {
+			throw invalidInput(invalidNumbers);
 		}
 		int categoryId = input.categoryId().intValue();
 		int price = input.price().intValue();
@@ -272,8 +290,26 @@ public class ProductDraftService {
 		}
 
 		// 핵심 특징·상품 상세 설명도 앞뒤 공백만 뺀다. 길이 상한은 두지 않는다(ROC-172, 공통 ADR-033).
-		return new RevisionContent(input.name().strip(), categoryId, price, input.unitLabel().strip(),
-				input.keyFeatures().strip(), keywords, input.description().strip(), imageId.get());
+		// 중량 단위는 받지 않고 고른 세부 카테고리의 단위를 복사한다(ROC-180).
+		return new RevisionContent(input.name().strip(), categoryId, price, totalAmount.get(),
+				category.get().getAmountUnit(), input.unitLabel().strip(), input.keyFeatures().strip(), keywords,
+				input.description().strip(), imageId.get());
+	}
+
+	/**
+	 * 전체 중량이 0보다 크고 {@value #TOTAL_AMOUNT_SCALE}자리 이하 소수이며 {@link #MAX_TOTAL_AMOUNT} 이하인 JSON 숫자면 그 값(scale 2),
+	 * 아니면 비어 있다. 문자열("600")·불리언·배열·객체는 숫자로 바꾸지 않는다. 뒤쪽 0(600.50)과 지수 표기(6e2)는 같은 값으로 받는다.
+	 */
+	private static Optional<BigDecimal> parseTotalAmount(JsonNode value) {
+		if (!value.isNumber()) {
+			return Optional.empty();
+		}
+		BigDecimal amount = value.decimalValue();
+		if (amount.signum() <= 0 || amount.compareTo(MAX_TOTAL_AMOUNT) > 0
+				|| amount.stripTrailingZeros().scale() > TOTAL_AMOUNT_SCALE) {
+			return Optional.empty();
+		}
+		return Optional.of(amount.setScale(TOTAL_AMOUNT_SCALE));
 	}
 
 	/**
@@ -347,14 +383,18 @@ public class ProductDraftService {
 	 * <ul>
 	 * <li>{@code categoryId}·{@code price}는 JSON 값 그대로({@link JsonNode}) 받는다. 숫자 필드로 받으면 Jackson이 소수를 잘라
 	 * 정수로 바꾸거나(100.9 → 100) 형식 오류를 소유 확인보다 먼저 응답하기 때문이다.</li>
+	 * <li>{@code totalAmount}도 JSON 값 그대로 받되, 숫자는 double을 거치지 않고 입력한 글자 그대로의 소수로 읽는다
+	 * ({@link ExactDecimalNodeDeserializer}). double로 읽으면 소수 셋째 자리 이상이 사라지거나 큰 값이 무한대가 된다.</li>
 	 * <li>대표 이미지 ID는 형식이 틀려도 "없는 이미지"로 안내하려고 문자열로 받는다.</li>
 	 * <li>예전 필드 {@code companyDescription}은 없앴다(ROC-172). 보내도 다른 알 수 없는 필드처럼 무시한다.</li>
+	 * <li>중량 단위 {@code amountUnit}은 받지 않는다(카테고리 단위를 복사, ROC-180). 보내도 다른 알 수 없는 필드처럼 무시한다.</li>
 	 * </ul>
 	 */
-	public record RevisionInput(String name, JsonNode categoryId, JsonNode price, String unitLabel,
+	public record RevisionInput(String name, JsonNode categoryId, JsonNode price,
+			@JsonDeserialize(using = ExactDecimalNodeDeserializer.class) JsonNode totalAmount, String unitLabel,
 			String keyFeatures, List<String> keywords, String description, String mainProductImageId) {
 
-		static final RevisionInput EMPTY = new RevisionInput(null, null, null, null, null, null, null, null);
+		static final RevisionInput EMPTY = new RevisionInput(null, null, null, null, null, null, null, null, null);
 
 	}
 

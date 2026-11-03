@@ -39,6 +39,12 @@ public class Category {
 	/** 네이버 쇼핑인사이트 분야 코드. 아직 NULL을 허용한다(ADR-032 NOT NULL·UNIQUE는 제안). */
 	private String naverCategoryCode;
 
+	/**
+	 * 세부 카테고리의 중량 단위 {@code g}·{@code ml}(V8, ROC-180). 수정본을 저장할 때 이 값을 수정본 {@code amountUnit}으로 복사한다.
+	 */
+	@Column(nullable = false)
+	private String amountUnit;
+
 	protected Category() {
 	}
 
@@ -68,6 +74,10 @@ public class Category {
 
 	public String getNaverCategoryCode() {
 		return this.naverCategoryCode;
+	}
+
+	public String getAmountUnit() {
+		return this.amountUnit;
 	}
 
 	public boolean isLeaf() {

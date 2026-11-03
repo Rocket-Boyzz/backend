@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.productdraft.controller;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -531,6 +532,38 @@ class ProductReviewApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-180: 최신 수정본에 전체 중량(totalAmount)이 없으면(V8 전에 저장한 수정본) 진열 요청은 400 REQUIRED_FIELD_MISSING(totalAmount)이다")
+	void totalAmountMissingOnSubmit() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		UUID revisionId = insertRevisionRow(draftId, 1, "그래놀라바", "120g", "간편 조리", "상품 상세 설명", f.imageId());
+		this.jdbc.update("update \"productRevision\" set \"totalAmount\" = null, \"amountUnit\" = null where id = ?",
+				revisionId);
+
+		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
+
+		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+		assertThat(fieldNames(result)).containsExactly("totalAmount");
+		assertThat(reviewsOf(draftId)).isZero();
+	}
+
+	@Test
+	@DisplayName("ROC-180: 진열 요청 필수 정보 재확인의 fields 순서는 name·totalAmount·unitLabel·keyFeatures·description이다")
+	void submitMissingFieldOrderIncludesTotalAmount() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		UUID revisionId = insertRevisionRow(draftId, 1, " ", "", " ", "", f.imageId());
+		this.jdbc.update("update \"productRevision\" set \"totalAmount\" = null, \"amountUnit\" = null where id = ?",
+				revisionId);
+
+		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
+
+		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+		assertThat(fieldNames(result)).containsExactly("name", "totalAmount", "unitLabel", "keyFeatures",
+				"description");
+	}
+
+	@Test
 	@DisplayName("최신 수정본의 대표 이미지가 다른 기업 이미지면 400 REQUIRED_FIELD_MISSING(mainProductImageId)이다")
 	void otherCompanyImageOnSubmit() throws Exception {
 		Fixture f = fixture();
@@ -713,6 +746,46 @@ class ProductReviewApiTests {
 		assertThat(product).containsEntry("description", "수정본에 쓴 상품 상세 설명")
 			.doesNotContainKey("keyFeatures");
 		assertThat(product.values()).noneMatch((v) -> String.valueOf(v).contains("간편 조리"));
+	}
+
+	@Test
+	@DisplayName("ROC-180: 승인하면 product.totalAmount·amountUnit은 심사 대상 수정본 값 그대로다")
+	void approveCopiesTotalAmountAndUnit() throws Exception {
+		Fixture f = fixture();
+		Draft draft = draftWithRevision(f, "그래놀라바", null);
+		this.jdbc.update("update \"productRevision\" set \"totalAmount\" = 750.5, \"amountUnit\" = 'ml' where id = ?",
+				draft.revisionId());
+
+		MvcResult result = approve(insertOperator(), submittedReviewId(f, draft)).andExpect(status().isOk())
+			.andReturn();
+
+		UUID productId = UUID.fromString(JsonPath.read(body(result), "$.productId"));
+		Map<String, Object> product = this.jdbc.queryForMap(
+				"select \"totalAmount\", \"amountUnit\" from product where id = ?", productId);
+		assertThat((BigDecimal) product.get("totalAmount")).isEqualByComparingTo("750.5");
+		assertThat(product).containsEntry("amountUnit", "ml");
+	}
+
+	@Test
+	@DisplayName("V8 전 수정본(전체 중량 없음)이 심사 대기 중이면 상세는 null로 주고, 승인은 막지 않고 진열 상품의 두 칸을 비운다")
+	void approvesRevisionWithoutTotalAmount() throws Exception {
+		Fixture f = fixture();
+		Draft draft = draftWithRevision(f, "그래놀라바", null);
+		UUID reviewId = submittedReviewId(f, draft);
+		// 진열 요청은 totalAmount를 재확인하므로, V8 전에 대기 중이던 심사를 흉내 내려고 요청 뒤에 비운다.
+		this.jdbc.update("update \"productRevision\" set \"totalAmount\" = null, \"amountUnit\" = null where id = ?",
+				draft.revisionId());
+
+		detail(reviewId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.revision.totalAmount").value(org.hamcrest.Matchers.nullValue()))
+			.andExpect(jsonPath("$.revision.amountUnit").value(org.hamcrest.Matchers.nullValue()));
+		MvcResult result = approve(insertOperator(), reviewId).andExpect(status().isOk()).andReturn();
+
+		UUID productId = UUID.fromString(JsonPath.read(body(result), "$.productId"));
+		Map<String, Object> product = this.jdbc.queryForMap(
+				"select \"totalAmount\", \"amountUnit\" from product where id = ?", productId);
+		assertThat(product.get("totalAmount")).isNull();
+		assertThat(product.get("amountUnit")).isNull();
 	}
 
 	@Test
@@ -1049,12 +1122,14 @@ class ProductReviewApiTests {
 			.andExpect(jsonPath("$.company.id").value(f.companyId().toString()))
 			.andExpect(jsonPath("$.company.name").value(f.companyName()))
 			.andExpect(jsonPath("$.productDraftId").value(draft.id().toString()))
-			.andExpect(jsonPath("$.revision.length()").value(11))
+			.andExpect(jsonPath("$.revision.length()").value(13))
 			.andExpect(jsonPath("$.revision.id").value(draft.revisionId().toString()))
 			.andExpect(jsonPath("$.revision.revisionNo").value(1))
 			.andExpect(jsonPath("$.revision.name").value("그래놀라바"))
 			.andExpect(jsonPath("$.revision.categoryId").value(f.leafCategoryId()))
 			.andExpect(jsonPath("$.revision.price").value(3000))
+			.andExpect(jsonPath("$.revision.totalAmount").value(600))
+			.andExpect(jsonPath("$.revision.amountUnit").value("g"))
 			.andExpect(jsonPath("$.revision.unitLabel").value("120g"))
 			.andExpect(jsonPath("$.revision.keyFeatures").value("간편 조리 / 닭가슴살 사용"))
 			.andExpect(jsonPath("$.revision.companyDescription").doesNotExist())
@@ -1190,9 +1265,9 @@ class ProductReviewApiTests {
 	private UUID addRevision(UUID draftId, Fixture f, int revisionNo, String name, String description) {
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "totalAmount", "amountUnit", "keyFeatures",
 				   keywords, description, "mainProductImageId")
-				values (?, ?, ?, ?, 3000, '120g', '간편 조리 / 닭가슴살 사용', array['그래놀라','간식'],
+				values (?, ?, ?, ?, 3000, '120g', 600, 'g', '간편 조리 / 닭가슴살 사용', array['그래놀라','간식'],
 				  coalesce(?, '기업이 쓴 상품 상세 설명'), ?) returning id
 				""", UUID.class, draftId, revisionNo, name, f.leafCategoryId(), description, f.imageId());
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
@@ -1209,9 +1284,9 @@ class ProductReviewApiTests {
 		int leaf = insertCategory(3, insertCategory(2, top));
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "totalAmount", "amountUnit", "keyFeatures",
 				   keywords, description, "mainProductImageId")
-				values (?, ?, ?, ?, 3000, ?, ?, array['그래놀라'], ?, ?) returning id
+				values (?, ?, ?, ?, 3000, ?, 600, 'g', ?, array['그래놀라'], ?, ?) returning id
 				""", UUID.class, draftId, revisionNo, name, leaf, unitLabel, keyFeatures, description, imageId);
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
@@ -1225,6 +1300,7 @@ class ProductReviewApiTests {
 		body.put("name", name);
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
+		body.put("totalAmount", 600);
 		body.put("unitLabel", "120g");
 		body.put("keyFeatures", keyFeatures);
 		body.put("keywords", List.of("그래놀라"));

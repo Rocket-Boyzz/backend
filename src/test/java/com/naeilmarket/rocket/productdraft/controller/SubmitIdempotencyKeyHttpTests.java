@@ -181,9 +181,9 @@ class SubmitIdempotencyKeyHttpTests {
 				""", UUID.class, companyId);
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures", description,
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "totalAmount", "amountUnit", "keyFeatures", description,
 				   "mainProductImageId")
-				values (?, 1, '그래놀라바', ?, 3000, '120g', '간편 조리', '설명', ?) returning id
+				values (?, 1, '그래놀라바', ?, 3000, '120g', 600, 'g', '간편 조리', '설명', ?) returning id
 				""", UUID.class, draftId, leaf, imageId);
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);

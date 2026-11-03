@@ -301,10 +301,11 @@ public class ProductReviewService {
 
 		Instant now = databaseNow();
 		// 심사 대상 수정본의 값을 그대로 옮긴다. 상품 상세 설명은 필수라 대체 규칙이 없고, 핵심 특징은 옮기지 않는다(ROC-172).
+		// 전체 중량·단위도 그대로 옮긴다(ROC-180). V8 전 수정본으로 이미 심사 대기 중이던 건은 둘 다 NULL로 진열된다.
 		Product product = this.products.saveAndFlush(Product.listUpcoming(draft.getCompanyId(),
-				revision.getCategoryId(), revision.getName(), revision.getPrice(), revision.getUnitLabel(),
-				revision.getDescription(), revision.getKeywords(), revision.getMainProductImageId(), revision.getId(),
-				now));
+				revision.getCategoryId(), revision.getName(), revision.getPrice(), revision.getTotalAmount(),
+				revision.getAmountUnit(), revision.getUnitLabel(), revision.getDescription(), revision.getKeywords(),
+				revision.getMainProductImageId(), revision.getId(), now));
 		review.approve(operatorId, now);
 		draft.approved(product.getId(), now);
 		return new Approved(review, draft, product);
@@ -435,6 +436,10 @@ public class ProductReviewService {
 		List<Map<String, String>> missing = new ArrayList<>();
 		if (isBlank(revision.getName())) {
 			missing.add(field("name", "상품명을 입력해 주세요."));
+		}
+		// V8 전에 저장한 수정본은 전체 중량이 없다. 다시 저장해야 진열 요청할 수 있다(ROC-180). 단위는 DB 짝 CHECK로 함께 있다.
+		if (revision.getTotalAmount() == null) {
+			missing.add(field("totalAmount", "전체 중량을 입력해 주세요."));
 		}
 		if (isBlank(revision.getUnitLabel())) {
 			missing.add(field("unitLabel", "용량/구성을 입력해 주세요."));

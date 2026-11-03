@@ -1,6 +1,6 @@
 # 카테고리 목록: 3단계 전체를 평평한 목록으로, depth → sortOrder → id 순서, isOpen=false 포함
 
-- 상태: 확정
+- 상태: 확정. 일부 대체됨(→ 2026-11-03-product-total-amount.md: 항목 필드 7개 → 8개, amountUnit 추가)
 - 날짜: 2026-11-03
 - 범위: backend
 - 결정한 사람: Jh A
@@ -47,4 +47,4 @@ ROC-173은 `GET /api/v1/categories`로 카테고리 트리를 평평한 목록 `
 - 화면 표시 이름: 네이버 원명과 표시용 이름 중 무엇을 `name`으로 줄지(ADR-032 미정). 지금은 `name` 그대로 준다. 표시용 이름 컬럼이 생기면 필드를 더할지 정한다.
 - `naverCategoryCode` NOT NULL·UNIQUE(ADR-032 제안): 확정되면 마이그레이션과 함께 응답의 `null` 가능성을 없앤다.
 - 대분류가 둘 이상이 되면 depth 2 전체 목록에서 다른 대분류의 중분류가 sortOrder 기준으로 섞인다. 지금 트리(대분류 식품 하나)에서는 문제가 없고, 대분류별로 나눠 보여야 하면 프론트가 `parentCategoryId`로 거른다.
-- `amountUnit`(g·ml) 요청(Jira ROC-159 댓글, 2026-11-02, 이름은 제안): 등록 화면이 단위를 보여 주도록 응답에 `amountUnit`을 더하고 `category.amountUnit` 컬럼(기본 g)을 만들자는 요청이다. 상품 `totalAmount`·`amountUnit`과 함께 별도 Task에서 마이그레이션과 같이 정하고, 그 전까지 응답은 7개 필드 그대로다.
+- ~~`amountUnit`(g·ml) 요청(Jira ROC-159 댓글, 2026-11-02, 이름은 제안)~~ → 해소(ROC-180): V8에서 `category."amountUnit"`(기본 g, 아이스크림만 ml)을 만들고 항목 맨 뒤에 `amountUnit`을 더했다(`2026-11-03-product-total-amount.md`).
