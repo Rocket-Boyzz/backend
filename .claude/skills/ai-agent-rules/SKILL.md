@@ -76,4 +76,4 @@ description: 내일의 장 AI 서버 규칙(LangGraph 그래프·에이전트·�
 - 월 예산 상한에 도달하면 생성을 멈추고 `AI_BUDGET_EXCEEDED`(503)를 돌려준다.
 
 ## 미정 (임의로 정하지 말고 확인)
-서비스 간 인증 방식, 도구의 데이터 접근 방식(백엔드 API vs DB 직접), 네이버 API 호출 주체, 사용할 모델, 응답 필드 최종 이름, 금지어 목록 관리 위치, 작업 시간 상한·Redis 보관 기간, 월 예산 금액, LangSmith vs Langfuse.
+서비스 간 인증 방식, 도구의 데이터 접근 방식(백엔드 API vs DB 직접), 네이버 API 호출 주체, 사용할 모델, 응답 필드 최종 이름, 금지어 목록 관리 위치, 작업 시간 상한·작업 보관 기간(TTL, backend는 서버 메모리 보관 ADR-043·AI 서버 쪽 보관 방식 미정), 월 예산 금액, LangSmith vs Langfuse.

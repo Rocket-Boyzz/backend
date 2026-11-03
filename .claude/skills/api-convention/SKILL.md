@@ -31,7 +31,8 @@ description: 내일의 장 API 공통 규칙(Base URL, JWT 인증, 시간·ID·�
 - AI 요청(1차 분석, 소개문 초안, 인사이트)은 `202 Accepted`와 `jobId`를 바로 돌려주고, 결과는 작업 조회 API로 받는다.
   - 백엔드: `GET /api/v1/ai-jobs/{jobId}` / AI 서버: `GET /ai/v1/jobs/{jobId}`
 - 작업 상태: `CREATED` · `RUNNING` · `COMPLETED` · `FAILED`. 화면은 폴링(2초, 제안값)으로 확인한다.
-- 작업 상태·결과는 Redis에 임시 보관하고 DB에 저장하지 않는다.
+- 작업 상태·결과는 backend 서버 메모리에 보관 기간(TTL)을 두고 임시 보관하고 DB에 저장하지 않는다. Redis는 쓰지 않는다(공통 ADR-043, 제안). 보관 기간이 지났거나 서버 재시작으로 작업이 없으면 작업 조회는 404 `JOB_NOT_FOUND`다.
+- 인사이트는 같은 기업·상품·기간의 작업이 `CREATED`·`RUNNING`이면 새로 만들지 않고 그 작업(같은 `jobId`)을 202로 돌려준다(ADR-043).
 - AI 재시도: LLM 오류·출력 형식 오류는 최대 2회 재시도(최초 포함 3번). 3번 모두 실패하면 `FAILED`, 백엔드가 운영자 알림을 남긴다.
 - 400·403·`AI_BUDGET_EXCEEDED`는 접수 응답에서 바로 돌려준다. 실행 중 오류는 작업을 `FAILED`로 바꾸고 작업 조회 응답의 `error`에 담는다.
 - AI 결과는 백엔드·AI 서버 모두 DB에 저장하지 않는다.
