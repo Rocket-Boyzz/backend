@@ -107,8 +107,11 @@ public class MetricsTestData {
 		return new TestProduct(productId, categoryId, name);
 	}
 
-	public void hide(TestProduct product) {
-		this.jdbc.update("update product set status = 'hidden' where id = ?", product.id());
+	/** 상품을 그 시각에 내린다. 내리기 API(ROC-131·178)와 같이 status·updatedAt·hiddenAt을 함께 바꾼다. */
+	public void hide(TestProduct product, Instant hiddenAt) {
+		this.jdbc.update("""
+				update product set status = 'hidden', "updatedAt" = ?, "hiddenAt" = ? where id = ?
+				""", utc(hiddenAt), utc(hiddenAt), product.id());
 	}
 
 	public UUID insertConsumer() {

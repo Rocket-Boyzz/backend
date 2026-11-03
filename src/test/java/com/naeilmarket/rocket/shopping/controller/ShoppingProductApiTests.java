@@ -1058,11 +1058,12 @@ class ShoppingProductApiTests {
 			}
 			UUID productId = jdbc.queryForObject("""
 					insert into product ("productType", "categoryId", "companyId", name, price, "unitLabel", description,
-					  keywords, "mainProductImageId", "publishedProductRevisionId", status, "listedAt")
-					values (?, ?, ?, ?, ?, ?, ?, cast(? as text[]), ?, ?, ?, ?)
+					  keywords, "mainProductImageId", "publishedProductRevisionId", status, "listedAt", "hiddenAt")
+					values (?, ?, ?, ?, ?, ?, ?, cast(? as text[]), ?, ?, ?, ?,
+					  case when cast(? as text) = 'hidden' then now() end)
 					returning id""", UUID.class, (this.companyId != null) ? "upcoming" : "existing", this.categoryId,
 					this.companyId, this.name, this.price, this.unitLabel, this.description, this.keywords, imageId,
-					revisionId, this.status, Timestamp.from(this.listedAt));
+					revisionId, this.status, Timestamp.from(this.listedAt), this.status);
 			if (draftId != null) {
 				jdbc.update("""
 						update "productDraft" set status = 'approved', "latestProductRevisionId" = ?, "productId" = ?

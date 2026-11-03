@@ -39,8 +39,8 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * 연결되지 않은 기존 상품 403 {@code FORBIDDEN_COMPANY} → 날짜 형식·순서 400 {@code INVALID_RANGE} → {@code unit} 400
  * {@code INVALID_INPUT}. 소유 확인이 입력 검증보다 먼저라 남의 상품에는 쿼리 값과 관계없이 403이다.</li>
  * <li>상품 상태로 막지 않는다. 내린(hidden) 상품도 소유 기업은 이미 수집된 지표를 본다(FR-048).</li>
- * <li>기간은 Asia/Seoul 날짜로 양 끝을 포함한다. 생략한 쪽은 운영 기간(진열일 ~ 오늘)의 시작·끝으로 채우고, 운영 기간과 겹치는 부분만 센다.
- * 겹치는 날이 없으면 데이터 없음 모양(core 0, conversionRate null)이다.</li>
+ * <li>기간은 Asia/Seoul 날짜로 양 끝을 포함한다. 생략한 쪽은 운영 기간(진열일 ~ 오늘, 내린 상품은 내린 날 = {@code hiddenAt}의 KST 날짜.
+ * ROC-178)의 시작·끝으로 채우고, 운영 기간과 겹치는 부분만 센다. 겹치는 날이 없으면 데이터 없음 모양(core 0, conversionRate null)이다.</li>
  * <li>전환율은 서버가 계산한다({@link ConversionRate}).</li>
  * <li>추이({@code trend})는 계산한 기간을 {@code unit} 칸으로 나눈다({@link TrendCells}). 데이터 없음(기간 안 조회·구매 0건)이거나 운영 기간과
  * 겹치지 않으면 빈 배열이다. 추이의 {@code uniqueBuyers}는 "전환한 조회자"라 {@code core.uniqueBuyers}(기간 안 구매자)와 뜻이 다르다.</li>
@@ -83,7 +83,7 @@ public class ProductMetricsService {
 	/**
 	 * 자사 상품의 핵심 지표, 추이, 고객군.
 	 * @param from 시작일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 시작(진열일)
-	 * @param to 종료일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 끝(오늘)
+	 * @param to 종료일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 끝(오늘, 내린 상품은 내린 날 = {@code hiddenAt}의 KST 날짜)
 	 * @param unit {@code day}(비어 있으면)·{@code week}. 추이 칸의 단위이고 응답 {@code range.unit}에 돌려준다
 	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code PRODUCT_NOT_FOUND}, 403
 	 * {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_RANGE}, 400 {@code INVALID_INPUT}
@@ -100,7 +100,8 @@ public class ProductMetricsService {
 		// 기존 상품은 companyId가 NULL이라 여기서 FORBIDDEN_COMPANY로 거부된다.
 		Ownership.requireOwnedBy(account, product.getCompanyId());
 
-		KstDateRange operating = KstDateRange.operatingPeriod(product.getListedAt(), this.clock.instant());
+		KstDateRange operating = KstDateRange.operatingPeriod(product.getListedAt(), product.getHiddenAt(),
+				this.clock.instant());
 		KstDateRange requested = requestedRange(from, to, operating);
 		MetricsUnit metricsUnit = parseUnit(unit);
 
@@ -134,7 +135,7 @@ public class ProductMetricsService {
 
 	/**
 	 * 요청 기간. 형식이 틀린 항목을 모두 모아 400 {@code INVALID_RANGE}로 알린다. 생략한 쪽을 운영 기간으로 채운 뒤 시작일이 종료일보다 늦어도
-	 * 같은 오류다(예: 오늘 뒤의 from만 보냄).
+	 * 같은 오류다(예: 오늘 뒤의 from만 보냄, 내린 상품이면 내린 날 뒤의 from만 보냄).
 	 */
 	private static KstDateRange requestedRange(String from, String to, KstDateRange operating) {
 		List<Map<String, String>> invalid = new ArrayList<>();
@@ -161,7 +162,7 @@ public class ProductMetricsService {
 			// 보낸 쪽을 알려 준다. 둘 다 보냈으면 from.
 			String name = (fromDate != null) ? "from" : "to";
 			throw invalidRange(List.of(field(name,
-					"시작일이 종료일보다 늦습니다. 생략한 쪽은 운영 기간의 시작일(진열일)·종료일(오늘)로 채웁니다.")));
+					"시작일이 종료일보다 늦습니다. 생략한 쪽은 운영 기간의 시작일(진열일)·종료일(오늘, 내린 상품은 내린 날)로 채웁니다.")));
 		}
 		return new KstDateRange(start, end);
 	}

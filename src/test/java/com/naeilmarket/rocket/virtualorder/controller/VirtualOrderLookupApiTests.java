@@ -369,7 +369,8 @@ class VirtualOrderLookupApiTests {
 				{"purchasePath":"direct","items":[{"productId":"%s","quantity":4}]}""".formatted(productId));
 		String orderId = JsonPath.read(placed, "$.id");
 
-		this.jdbc.update("update product set name = '보리차 리뉴얼', price = 9900, status = 'hidden' where id = ?",
+		this.jdbc.update(
+				"update product set name = '보리차 리뉴얼', price = 9900, status = 'hidden', \"hiddenAt\" = now() where id = ?",
 				productId);
 
 		MvcResult detail = detail(consumerId, orderId);

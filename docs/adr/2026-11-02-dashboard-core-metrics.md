@@ -1,6 +1,6 @@
 # 상품·기간별 핵심 지표: GET /company/products/{productId}/metrics의 범위·산식·기간·오류
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내린 상품의 운영 기간 끝은 `hiddenAt`의 KST 날짜)
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: 문주현

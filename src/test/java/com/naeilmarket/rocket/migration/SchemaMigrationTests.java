@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 빈 PostgreSQL 17에 Flyway 마이그레이션(V1 초기 스키마, V2 멱등 요청 기록, V3 가상 주문 합계 bigint, V4 연령대 5구간,
- * V5 가상 주문 항목 순서)을
+ * V5 가상 주문 항목 순서, V6 상품 내린 시각)을
  * 적용한 결과를 확인한다.
  * 테스트끼리 같은 컨테이너를 쓰므로 고유값(닉네임·사업자등록번호 등)은 매번 새로 만들고,
  * 제약 위반이 다음 문장에 영향을 주지 않도록 트랜잭션 없이(문장마다 자동 커밋) 실행한다.
@@ -51,10 +51,11 @@ class SchemaMigrationTests {
 	}
 
 	// Confluence 데이터 스키마 머리말의 "표 15개 · 관계 25개 · 컬럼 121개"에 idempotencyRecord(V2, ROC-114)의
-	// 컬럼 8개와 virtualOrderItem.position(V5, ROC-128) 1개를 더한 값이다. 둘 다 외래 키가 없어 관계 수는 같다.
-	// 데이터 스키마 문서 갱신 필요(ADR 2026-10-29-product-review-submit-approve, 2026-11-02-virtual-order-lookup).
+	// 컬럼 8개, virtualOrderItem.position(V5, ROC-128) 1개, product.hiddenAt(V6, ROC-178) 1개를 더한 값이다. 모두 외래 키가 없어
+	// 관계 수는 같다. 데이터 스키마 문서 갱신 필요(ADR 2026-10-29-product-review-submit-approve, 2026-11-02-virtual-order-lookup,
+	// 2026-11-02-product-hidden-at).
 	@Test
-	@DisplayName("관계 25개와 컬럼 130개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position)다")
+	@DisplayName("관계 25개와 컬럼 131개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt)다")
 	void matchesDocumentedRelationAndColumnCounts() {
 		Integer foreignKeys = this.jdbc.queryForObject("""
 				select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
@@ -66,7 +67,7 @@ class SchemaMigrationTests {
 				""", Integer.class);
 
 		assertThat(foreignKeys).isEqualTo(25);
-		assertThat(columns).isEqualTo(121 + 8 + 1);
+		assertThat(columns).isEqualTo(121 + 8 + 1 + 1);
 	}
 
 	@Test

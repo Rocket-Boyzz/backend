@@ -23,7 +23,8 @@ import org.hibernate.type.SqlTypes;
  *
  * <p>
  * 내용을 바꾸는 메서드는 없고, 상태는 {@link #hide}로 listed → hidden만 바꾼다(FR-048, ROC-131). 행을 지우지 않으므로 내리기 전에
- * 쌓인 행동 이벤트·가상 주문은 그대로 남는다(ADR-006). 다시 진열(hidden → listed)하는 경로는 없다.
+ * 쌓인 행동 이벤트·가상 주문은 그대로 남는다(ADR-006). 다시 진열(hidden → listed)하는 경로는 없다. 만들게 되면 {@code hiddenAt}을
+ * NULL로 되돌려야 한다(V6 CHECK {@code product_hiddenAt_check}, ROC-178).
  */
 @Entity
 @Table(name = "product")
@@ -85,6 +86,9 @@ public class Product {
 	@Column(nullable = false)
 	private Instant updatedAt;
 
+	// 내린 시각. 진열 중이면 NULL(ROC-178). 지표 운영 기간의 끝이다
+	private Instant hiddenAt;
+
 	protected Product() {
 	}
 
@@ -122,8 +126,8 @@ public class Product {
 
 	/**
 	 * 상품을 내린다. 이미 내린 상품이면 아무것도 바꾸지 않는다(같은 요청을 다시 보내도 같은 결과). 진열 시각({@code listedAt})은 반응
-	 * 수집 시작일이라 그대로 둔다.
-	 * @param now 내린 시각({@code updatedAt})
+	 * 수집 시작일이라 그대로 둔다. 이미 내린 상품의 {@code hiddenAt}은 처음 내린 시각 그대로다.
+	 * @param now 내린 시각({@code updatedAt}·{@code hiddenAt})
 	 */
 	public void hide(Instant now) {
 		if (STATUS_HIDDEN.equals(this.status)) {
@@ -131,6 +135,7 @@ public class Product {
 		}
 		this.status = STATUS_HIDDEN;
 		this.updatedAt = now;
+		this.hiddenAt = now;
 	}
 
 	public UUID getId() {
@@ -191,6 +196,11 @@ public class Product {
 
 	public Instant getUpdatedAt() {
 		return this.updatedAt;
+	}
+
+	/** 내린 시각. 진열 중이면 {@code null}. */
+	public Instant getHiddenAt() {
+		return this.hiddenAt;
 	}
 
 }
