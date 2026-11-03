@@ -4,7 +4,7 @@
 - 날짜: 2026-11-03
 - 범위: backend
 - 결정한 사람: 문주현
-- 관련: Jira ROC-138(선행 ROC-134~137), 공통 ADR-029(ADR 2026-10-30, 제안: 서버 판정 규칙)·ADR-040(ADR 2026-11-03, 제안: `proposed` 묶음·판정 형식)·ADR-037(판정 카드 key)·ADR-039(소표본 판정은 고른 기간 기준), 지표 정의 ROC-157(ai PR #57 초안) 2.3·3.4절, frontend `design/ROC-57` `src/pages/dashboard/dashboardTypes.ts`의 `ProposedDashboardMetrics`, [`2026-11-02-dashboard-core-metrics.md`](2026-11-02-dashboard-core-metrics.md), [`2026-11-02-dashboard-trend.md`](2026-11-02-dashboard-trend.md), [`2026-11-02-dashboard-segments.md`](2026-11-02-dashboard-segments.md), [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)
+- 관련: Jira ROC-138(선행 ROC-134~137)·ROC-123(가격 통계)·ROC-159(가격 위치 산식, 댓글 2026-11-02)·ROC-180(전체 중량), 공통 ADR-029(ADR 2026-10-30, 제안: 서버 판정 규칙)·ADR-040(ADR 2026-11-03, 제안: `proposed` 묶음·판정 형식)·ADR-037(판정 카드 key)·ADR-039(소표본 판정은 고른 기간 기준), 지표 정의 ROC-157(ai PR #57 초안) 2.3·3.4절, ai PR #60 `docs/data/category-price-stat.md` 4절, 공통 ADR-035(제안), [`2026-11-03-category-price-stats.md`](2026-11-03-category-price-stats.md), frontend `design/ROC-57` `src/pages/dashboard/dashboardTypes.ts`의 `ProposedDashboardMetrics`, [`2026-11-02-dashboard-core-metrics.md`](2026-11-02-dashboard-core-metrics.md), [`2026-11-02-dashboard-trend.md`](2026-11-02-dashboard-trend.md), [`2026-11-02-dashboard-segments.md`](2026-11-02-dashboard-segments.md), [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)
 
 ## 배경
 ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해야 했다. 판정 값은 서버가 계산한다(CLAUDE.md, AIR-009: AI에 계산을 맡기지 않는다).
@@ -22,10 +22,10 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 ## 결정
 
 ### 범위와 위치 (사용자 결정 1·2)
-- 넣는 것: 윌슨 95% 구간(상품 전체·추이 칸·고객군), 표본 충분도, 핵심 타깃 후보, 기간 추이 판정, 직전 칸 값, 노출과 노출 대비 조회율, 판정 카드 3장(sample·trend·target), 수집 점검(로그만).
-- 넣지 않는 것: 카테고리 대비 `categoryBaseline`(ROC-161), 가격 위치 `pricePosition`(ROC-123), 가격 평가, 한 줄 요약 `summary[]`. 판정 카드 key `category`·`price`도 없다.
+- 넣는 것: 윌슨 95% 구간(상품 전체·추이 칸·고객군), 표본 충분도, 핵심 타깃 후보, 기간 추이 판정, 직전 칸 값, 노출과 노출 대비 조회율, 가격 위치(아래 절, ROC-123 병합 뒤 사용자 승인으로 더함), 판정 카드 3장(sample·trend·target), 수집 점검(로그만).
+- 넣지 않는 것: 카테고리 대비 `categoryBaseline`(ROC-161), 가격 평가, 한 줄 요약 `summary[]`. 판정 카드 key `category`·`price`도 없다(price 카드 "가격 검토 방향"은 "반응 낮음" = 카테고리 대비가 필요한데 ROC-161이 정해지지 않았다).
 - 응답 `ProductMetricsResponse`의 마지막 필드 `proposed`(record `Proposed`)에 둔다. **늘 객체**이고, 계산할 수 없는 값은 `null`, 배열은 빈 배열이다. 기존 필드·순서·데이터 없음 모양은 바꾸지 않았다.
-- 필드 이름은 frontend `ProposedDashboardMetrics`를 따른다: `conversionInterval`, `previous`, `impression`, `sample`, `trendIntervals`, `segmentIntervals`, `keyTargetGroups`, `judgements`(마지막은 frontend 타입에 없고 ADR-040의 판정 카드다).
+- 필드 이름은 frontend `ProposedDashboardMetrics`를 따른다: `conversionInterval`, `previous`, `impression`, `pricePosition`, `sample`, `trendIntervals`, `segmentIntervals`, `keyTargetGroups`, `judgements`(마지막은 frontend 타입에 없고 ADR-040의 판정 카드다).
 
 ### 공통 규칙
 - 비율·구간 값은 모두 0~1이고 `conversionRate`와 같은 반올림이다: 소수 셋째 자리 HALF_UP 한 번, 끝의 0 제거, 지수 표기 없음(`ConversionRate.rounded`).
@@ -67,6 +67,26 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - 기간 경계에 일부만 걸친 주와 끝나지 않은 주도 그대로 쓴다(지표 정의 초안 3.4절).
 - 순서: 주 칸 1개 이하 → `not_comparable`/neutral/"비교 불가", 첫 주·마지막 주 중 하나라도 소표본 → `insufficient`/neutral/"판정 보류", 첫 주 상한 < 마지막 주 하한 → `rising`/positive/"상승", 첫 주 하한 > 마지막 주 상한 → `falling`/caution/"하락", 그 밖 → `flat`/neutral/"변화 판정 없음"(첫 주 상한 = 마지막 주 하한처럼 맞닿으면 겹친 것으로 본다). 데이터 없음이면 `insufficient`. 가운데 주는 보지 않는다.
 
+### 가격 위치 (`pricePosition`, `PricePositionCalculator`)
+- 근거: ROC-159 Jira 댓글(조승현, 2026-11-02) "대시보드 가격 위치 = (테스트 상품 100g당 가격 − `medianPrice`) ÷ `medianPrice`", 예시 파이/케익 중앙값 1,863원, 테스트 상품 5,000원·240g(100g당 2,083원) → +11.8%. ai PR #60 `docs/data/category-price-stat.md` 4절(테스트 상품도 같은 식, 반올림해 저장한 `medianPrice`로 나누고 테스트 상품 100g당 가격은 계산 중에 반올림하지 않음, 그림: 띠 p25~p75·세로선 median·점 = 테스트 상품), 저장소 ADR `2026-11-03-category-price-stats.md`(100g(ml)당 = `price * 100.0 / totalAmount`, 표본 조건, ok/insufficient, 원 단위 정수), 공통 ADR-035·040 2-2(제안), frontend develop `dashboardTypes.ts` `pricePosition { diffRate, medianPrice, p25Price, p75Price }`.
+- 응답: `pricePosition: { diffRate, medianPrice, p25Price, p75Price, unitPrice, amountUnit }`.
+  - `diffRate` = (테스트 상품 100g(ml)당 가격(반올림 전) − `medianPrice`) ÷ `medianPrice`. 정확한 분수 (price × 100 − median × totalAmount) ÷ (median × totalAmount)를 `conversionRate`와 같은 모양(소수 셋째 자리 HALF_UP 한 번, 끝의 0 제거)으로 반올림한다. 음수일 수 있다(HALF_UP이라 −0.0005 → −0.001). 예: 5,000원·240g, 중앙값 1,863 → 0.118.
+  - `medianPrice`·`p25Price`·`p75Price`: ROC-123 계산 값 그대로(100g(ml)당 원 정수, 응답 이름은 ROC-123 price-stats 응답과 같다).
+  - `unitPrice`: 테스트 상품 100g(ml)당 가격, 화면 표시용 원 단위 HALF_UP(2,083.33 → 2,083). diffRate 계산에는 쓰지 않는다. **이름은 제안이라 frontend와 확정이 필요하다.**
+  - `amountUnit`: `g`·`ml`(카테고리 단위 = 테스트 상품 단위).
+- 조회 기간·이벤트와 관계없다. 상품의 현재 가격·전체 중량(진열 중 수정 없음, BR-018)과 지금 표본으로 계산한다. 그래서 데이터 없음(조회·구매 0건)이어도, 운영 기간과 겹치지 않는 요청이어도 계산할 수 있으면 낸다.
+- **통계 읽기**: 대시보드의 같은 REPEATABLE READ 읽기 전용 트랜잭션 안에서 ROC-123의 저장하지 않는 계산 `CategoryPriceStatQuery.compute(categoryId, CategoryPriceStatService.MIN_SAMPLE_COUNT)`를 부른다(public 메서드·상수라 ROC-123 코드를 고치지 않았다). 저장할 수 있는 `CategoryPriceStatService.get()`은 부르지 않는다. 이유: 대시보드 트랜잭션은 읽기 전용이고, 대시보드 조회마다 `categoryPriceStat` 행이 생기면 안 되며, 같은 SQL을 대시보드에 복사하면 산식이 두 곳에 생긴다. 그래서 응답 값은 price-stats API와 같은 표본·산식이지만 `computedAt`(저장 시각)은 없다.
+- 카테고리는 `CategoryRepository.findById`로 읽는다(세부 카테고리 여부·단위). 테스트 상품에 중량이 없으면 카테고리도 읽지 않는다.
+- **`null`인 경우**(키는 둔다. 이유는 응답·로그에 넣지 않는다):
+
+| 경우 | 통계 계산 |
+|---|---|
+| 테스트 상품 `totalAmount`·`amountUnit`이 NULL(V8 전 승인 상품) | 하지 않음(카테고리도 읽지 않음) |
+| 카테고리가 없거나 세부 카테고리(depth 3)가 아님 | 하지 않음 |
+| 테스트 상품 단위 ≠ 카테고리 단위 | 하지 않음 |
+| 카테고리 통계가 `insufficient`(표본 5개 미만) | 함 |
+| 통계가 `ok`인데 `medianPrice`가 없거나 0 이하, 또는 `p25Price`·`p75Price`가 없음(정상 데이터에서는 생기지 않음) | 함 |
+
 ### 판정 카드 (`judgements`)
 - 늘 3장, 순서 `sample`("표본 충분도") → `trend`("기간 추이") → `target`("핵심 타깃"). `basis`는 서버 문장(임시).
 - sample: "고른 기간의 고유 조회자 {n}명입니다. 30명 미만은 판정 보류, 30~99명은 예비, 100명 이상은 판정 가능입니다." 판정은 `sample.judgement`와 같다.
@@ -88,28 +108,30 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 모두 ADR-029 제안값이라 코드에 상수로 두지 않는다. 기존 `SmallSampleRule`과 같이 생성자에서 검사한다.
 
 ### 쿼리와 응답 시간
-- 지표 SQL은 최대 5개다(상품 조회 제외): core(고유 노출자 포함), trend, 주 칸 trend(`unit=day`이고 데이터가 있을 때만), segments, 수집 점검(고유 구매자가 있을 때만). 추가 쿼리는 2개다. 모두 V1 인덱스를 탄다. 계산은 이미 센 값으로 앱에서 한다(행을 읽어 오지 않는다). 대시보드 3초(NFR-010).
-- 계산 로직은 Spring과 분리된 작은 클래스(`WilsonInterval`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `CollectionCheckRule`, `JudgementLabels`)에 두고, `ProposedMetricsBuilder`가 묶는다.
+- 지표 SQL은 최대 6개다(상품·카테고리 조회 제외): core(고유 노출자 포함), trend, 주 칸 trend(`unit=day`이고 데이터가 있을 때만), segments, 수집 점검(고유 구매자가 있을 때만), 가격 통계 계산(중량이 있고 세부 카테고리·같은 단위일 때만). 판정으로 늘어난 쿼리는 3개(+ 카테고리 조회 1개)다. 모두 V1 인덱스를 탄다. 계산은 이미 센 값으로 앱에서 한다(행을 읽어 오지 않는다). 대시보드 3초(NFR-010).
+- 계산 로직은 Spring과 분리된 작은 클래스(`WilsonInterval`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `CollectionCheckRule`, `JudgementLabels`, `PricePositionCalculator`)에 두고, `ProposedMetricsBuilder`가 묶는다.
 
-### 응답 시간 측정 (2026-11-03, 대시보드 3초 확인)
+### 응답 시간 측정 (2026-11-03, 대시보드 3초 확인. 가격 위치를 더한 뒤 다시 잼)
 측정용 테스트는 커밋하지 않았다(기본 빌드에서 50만 행을 넣으면 빌드가 10초 넘게 느려지고, 태그로 빼려면 `build.gradle` 테스트 설정을 바꿔야 해서). 같은 방법으로 다시 잴 수 있게 아래에 조건을 적는다.
 
-- 환경: Testcontainers PostgreSQL 17(`postgres:17`, 기본 설정), 개발 PC(Windows, Docker Desktop). 데이터를 넣은 뒤 `analyze`. 한 번 실행해 캐시가 찬 상태(모든 버퍼 `shared hit`)다.
-- 데이터: 4주(2026-10-12 ~ 11-08). 대상 상품 `impression` 50,000행(고유 20,000명)·`product_view` 5,000행(고유 4,000명)·`virtual_purchase` 1,000행(고유 1,000명, 그중 150명은 조회 없음). 다른 상품 50개에 10,000행씩 500,000행(impression 80%·product_view 15%·cart_add 5%). `behaviorEvent` 전체 561,380행(같이 실행된 Cucumber 시나리오 행 포함). 소비자 30,000명.
-- SQL별 `EXPLAIN (ANALYZE, BUFFERS)` 실행 시간(두 번째 실행, 첫 실행은 괄호). 모두 V1 인덱스 `behaviorEvent_productId_eventType_occurredAt_idx`를 쓰고(Bitmap Index Scan) `Seq Scan`이 없다.
+- 환경: Testcontainers PostgreSQL 17(`postgres:17`, 기본 설정), 개발 PC(Windows, Docker Desktop). 데이터를 넣은 뒤 `analyze`. 캐시가 찬 상태(버퍼 `shared hit`)다.
+- 데이터: 4주(2026-10-12 ~ 11-08). 대상 상품(세부 카테고리, 5,000원·240g) `impression` 50,000행(고유 20,000명)·`product_view` 5,000행(고유 4,000명)·`virtual_purchase` 1,000행(고유 1,000명, 그중 150명은 조회 없음). 다른 상품 50개에 10,000행씩 500,000행(impression 80%·product_view 15%·cart_add 5%). `behaviorEvent` 전체 561,380행(같이 실행된 Cucumber 시나리오 행 포함). 소비자 30,000명. 기존 상품은 대상 세부 카테고리에 300개, 다른 세부 카테고리 20개에 300개씩(전체 6,300개, 모두 중량 있음).
+- SQL별 `EXPLAIN (ANALYZE, BUFFERS)` 실행 시간(같은 실행의 두 번째, 괄호는 첫 번째). 모두 인덱스를 쓰고 `Seq Scan`이 없다. 행동 이벤트 SQL은 V1 `behaviorEvent_productId_eventType_occurredAt_idx`(Bitmap Index Scan), 가격 통계는 `product_categoryId_status_idx`와 `category_pkey`다.
 
 | SQL | 실행 시간 | 인덱스 사용 | 읽은 행 |
 |---|---|---|---|
-| core(고유 노출자 포함) | 22.9 ms (23.1) | 1곳 | 56,000 |
-| trend(day) | 5.5 ms (11.9) | 2곳(조회·구매) | 6,000 |
-| 주 칸 trend(week) | 5.7 ms (5.2) | 2곳 | 6,000 |
-| segments | 4.7 ms (4.6) | 1곳 | 6,000 |
-| 수집 점검 | 1.4 ms (1.2) | 2곳(구매·조회, Hash Anti Join) | 6,000 |
+| core(고유 노출자 포함) | 22.3 ms (22.0) | 1곳 | 56,000 |
+| trend(day) | 5.8 ms (5.2) | 2곳(조회·구매) | 6,000 |
+| 주 칸 trend(week) | 6.9 ms (5.7) | 2곳 | 6,000 |
+| segments | 4.5 ms (5.2) | 1곳 | 6,000 |
+| 수집 점검 | 2.6 ms (1.1) | 2곳(구매·조회, Hash Anti Join) | 6,000 |
+| 가격 통계 계산(ROC-123 `compute`) | 0.5 ms (0.4) | 2곳(product·category) | 300 |
 
-- metrics API 전체(MockMvc, 토큰 검증·상품 조회·JSON 직렬화 포함): `unit=day`(SQL 5개) 59~69 ms, `unit=week`(SQL 4개) 56~59 ms. 3초보다 훨씬 짧다.
+- metrics API 전체(MockMvc, 토큰 검증·상품·카테고리 조회·JSON 직렬화 포함, `pricePosition` 있음): `unit=day`(지표 SQL 6개) 65~93 ms, `unit=week`(5개) 58~62 ms. Docker를 막 띄운 직후의 첫 측정은 110~235 ms(SQL도 1.5~2배)로 흔들렸고, 다시 재면 위 값이다. 가격 위치를 더하기 전(56~69 ms)과 거의 같고, 3초보다 훨씬 짧다.
 - 해석과 남은 위험(고치지 않음):
-  - core가 가장 무겁다. `impression`을 더해 읽는 행이 약 6,000행에서 56,000행으로 늘었고, `count(distinct)` 정렬(메모리 quicksort 약 4MB)이 대부분이다. 노출이 상품당 수십만 행으로 늘면 이 SQL이 먼저 느려진다.
-  - 테스트 데이터는 상품별로 한꺼번에 넣어 한 상품의 행이 디스크에 모여 있다(core의 heap 블록 927개). 실제로는 여러 상품 이벤트가 시간순으로 섞여 들어오므로 같은 행 수라도 읽는 블록이 많고, 캐시가 비어 있으면(cold) 더 느리다. 이번에는 cold 측정과 운영 DB 사양 측정을 하지 않았다.
+  - core가 가장 무겁다. `impression`을 더해 읽는 행이 약 6,000에서 56,000으로 늘었고, `count(distinct)` 정렬(메모리 quicksort 약 4MB)이 대부분이다. 노출이 상품당 수십만 행으로 늘면 이 SQL이 먼저 느려진다.
+  - 가격 통계 계산은 카테고리 표본 수(수백 개)에 비례해 가볍다.
+  - 테스트 데이터는 상품별로 한꺼번에 넣어 한 상품의 행이 디스크에 모여 있다(core의 heap 블록 927개). 실제로는 여러 상품 이벤트가 시간순으로 섞여 들어오므로 같은 행 수라도 읽는 블록이 많고, 캐시가 비어 있으면(cold) 더 느리다. cold 측정과 운영 DB 사양 측정은 하지 않았다.
 
 ### 임시 규칙 (정해지면 고친다)
 1. **x > n 자르기**: 상품 전체·고객군의 고유 구매자에는 기간 안에 조회하지 않은 구매자도 들어가 x > n일 수 있다. 윌슨 구간은 x를 n으로 잘라 계산한다(비율이 1을 넘으면 식이 성립하지 않는다). 핵심 타깃의 상대 반응(b)은 자르지 않은 고유 수로 비교한다.
@@ -130,14 +152,15 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - 판정 기준값을 코드 상수로: 모두 제안값이라 설정으로 뒀다.
 
 ## 영향
-- 바뀌는 것: `ProductMetricsResponse`(`proposed`와 `Proposed`·`Interval`·`PeriodInterval`·`GroupInterval`·`Previous`·`Impression`·`Judgement`·`Sample`·`JudgementCard`), `ProductMetricsQuery`(CORE_SQL에 `impression`·`CoreCounts.uniqueImpressed`, `countBuyersWithoutView`), `ProductMetricsService`(주 칸 추이, 판정 묶음, 수집 점검 로그), 새 `dashboard/service` 클래스(`WilsonInterval`, `SampleStage`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `JudgementTone`, `JudgementLabels`, `CollectionCheckRule`, `ProposedMetricsBuilder`), `ConversionRate.rounded`, `SmallSampleRule.minViewers`, `application.properties`(설정 3개), 테스트, README.
-- 바꾸지 않은 것: 기존 응답 필드·순서·값, 데이터 없음 판단(조회·구매만), 확인 순서·오류 코드, 마이그레이션, `.feature` 파일.
+- 바뀌는 것: `ProductMetricsResponse`(`proposed`와 `Proposed`·`Interval`·`PeriodInterval`·`GroupInterval`·`Previous`·`Impression`·`Judgement`·`Sample`·`JudgementCard`·`PricePosition`), `ProductMetricsQuery`(CORE_SQL에 `impression`·`CoreCounts.uniqueImpressed`, `countBuyersWithoutView`), `ProductMetricsService`(주 칸 추이, 판정 묶음, 수집 점검 로그, 가격 위치: `CategoryRepository`·`CategoryPriceStatQuery.compute` 호출), 새 `dashboard/service` 클래스(`WilsonInterval`, `SampleStage`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `JudgementTone`, `JudgementLabels`, `CollectionCheckRule`, `ProposedMetricsBuilder`, `PricePositionCalculator`), `ConversionRate.rounded`, `SmallSampleRule.minViewers`, `application.properties`(설정 3개), 테스트, README.
+- 바꾸지 않은 것: ROC-123·ROC-180 코드(읽기·호출만), 기존 응답 필드·순서·값, 데이터 없음 판단(조회·구매만), 확인 순서·오류 코드, 마이그레이션, `.feature` 파일.
 - frontend: `proposed`의 값으로 카드 보조 줄·판정 카드·핵심 타깃 강조를 그린다. `proposed`는 늘 있지만 안의 값은 `null`·빈 배열일 수 있다.
 - AI: 판정 값은 서버가 계산한 것이다. AI 입력에 넘길지는 ROC-138의 다른 부분(AI용 집계)에서 정한다.
-- 수정해야 할 문서: 백엔드 API 명세서 §10(`proposed`), 지표 정의 문서(판정 규칙·임시 규칙), 공통 ADR-029·040(필드 이름·`code` 추가·`judgements` 위치). `2026-10-29-confluence-spec-gaps.md`에 한 줄 추가했다.
-- 후속 작업: QA가 판정 TC 시나리오를 추가하면 연결 코드를 쓴다(지금은 `.feature`에 없음). 카테고리 대비(ROC-161)·가격 위치(ROC-123)는 각 작업에서 `proposed`에 더한다.
+- 수정해야 할 문서: 백엔드 API 명세서 §10(`proposed`), 지표 정의 문서(판정 규칙·임시 규칙), 공통 ADR-029·040(필드 이름·`code` 추가·`judgements` 위치), 공통 ADR-029·035·040의 가격 위치 "테스트 가격" 문구(판매 가격이 아니라 100g(ml)당 가격으로 비교한다고 고쳐야 한다). `2026-10-29-confluence-spec-gaps.md`에 한 줄 추가했다.
+- 후속 작업: QA가 판정·가격 위치 TC 시나리오를 추가하면 연결 코드를 쓴다(지금은 `.feature`에 없음). 카테고리 대비(ROC-161)와 판정 카드 price는 ROC-161이 정해진 뒤 `proposed`에 더한다.
 
 ## 확인 필요
+- 가격 위치 `unitPrice`·`amountUnit` 이름과 화면 사용(frontend 타입에는 네 필드만 있다). 공통 ADR-029·035·040의 "테스트 가격 − 중앙값" 문구를 100g(ml)당 가격으로 고칠지.
 - 30·100명, 1.2배, 10%는 ADR-029 제안값이다. 확정되면 설정 기본값과 지표 정의 문서를 고친다.
 - 판정 문구 전부(임시, `JudgementLabels`). 특히 데이터 없음일 때의 추이 판정 근거 문장은 이번에 정한 것이다.
 - frontend 타입과 다른 점: `trendIntervals`·`segmentIntervals`의 `lower`·`upper`가 0명 칸에서 `null`(타입은 `Ratio`), `conversionInterval`은 없을 때 키를 빼지 않고 `null`, `sample.judgement`에 `code`가 더 있음, `judgements`는 타입에 없음. frontend 확인이 필요하다.
