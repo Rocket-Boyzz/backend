@@ -4,7 +4,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
@@ -29,7 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * 진열 요청·승인(features/product-register.feature)의 연결 코드. 기업 K와 등록 건 D1을 준비하고 D1의 등록 상태를 만든다.
+ * 진열 요청·승인(features/product-register.feature)의 연결 코드. 등록 건 D1을 준비하고 D1의 등록 상태를 만든다. 기업 K 로그인은
+ * {@link AuthSteps}가 한다.
  * TC-REG-006은 D1에 수정본을 더 저장해 최신 수정본의 내용 검사 결과를 만들고, 진열 요청 응답과 만들어진 심사 수를 확인한다.
  *
  * <p>
@@ -39,6 +39,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 public class ProductRegisterSteps {
 
 	private static final String DRAFTS = "/api/v1/product-drafts";
+
+	/** 이 영역 문장의 기업 별칭. 등록 건 D1은 기업 K의 것이다. */
+	private static final String COMPANY = "K";
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -54,9 +57,9 @@ public class ProductRegisterSteps {
 	@Autowired
 	private JwtTokenService tokens;
 
-	private UUID companyId;
-
-	private String companyToken;
+	/** 배경의 "기업 K 계정으로 로그인해 있고"는 {@link AuthSteps}가 정의한다. K의 계정 ID와 토큰은 거기서 읽는다. */
+	@Autowired
+	private AuthSteps auth;
 
 	private UUID draftId;
 
@@ -68,21 +71,10 @@ public class ProductRegisterSteps {
 
 	private MvcResult submitResult;
 
-	@Given("기업 K 계정으로 로그인해 있고")
-	public void companyLoggedIn() {
-		String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-		String bizRegNo = String.format("%010d", ThreadLocalRandom.current().nextLong(10_000_000_000L));
-		this.companyId = this.jdbc.queryForObject("""
-				insert into company (name, "bizRegNo", "loginId", "passwordHash")
-				values (?, ?, ?, 'not-a-real-hash') returning id""", UUID.class, "기업K-" + suffix, bizRegNo,
-				"k_" + suffix);
-		this.companyToken = this.tokens.issueAccessToken(this.companyId, AccountRole.COMPANY);
-	}
-
 	@Given("기업 K의 테스트 상품 등록 건 D1이 있다")
 	public void draftExists() throws Exception {
 		MvcResult created = this.mvc
-			.perform(post(DRAFTS).header(HttpHeaders.AUTHORIZATION, bearer(this.companyToken))
+			.perform(post(DRAFTS).header(HttpHeaders.AUTHORIZATION, bearer(companyToken()))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"entryPath\":\"direct\"}"))
 			.andReturn();
@@ -185,7 +177,7 @@ public class ProductRegisterSteps {
 		}
 		MvcResult saved = this.mvc
 			.perform(post(DRAFTS + "/" + this.draftId + "/revisions")
-				.header(HttpHeaders.AUTHORIZATION, bearer(this.companyToken))
+				.header(HttpHeaders.AUTHORIZATION, bearer(companyToken()))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(JSON.writeValueAsString(revision)))
 			.andReturn();
@@ -212,7 +204,7 @@ public class ProductRegisterSteps {
 	private MvcResult requestSubmit() throws Exception {
 		return this.mvc
 			.perform(post(DRAFTS + "/" + this.draftId + "/submit")
-				.header(HttpHeaders.AUTHORIZATION, bearer(this.companyToken))
+				.header(HttpHeaders.AUTHORIZATION, bearer(companyToken()))
 				.header(IdempotencyService.HEADER, "submit-" + UUID.randomUUID()))
 			.andReturn();
 	}
@@ -259,7 +251,7 @@ public class ProductRegisterSteps {
 	private UUID insertCompanyImage() {
 		return this.jdbc.queryForObject("""
 				insert into "productImage" ("companyId", "imageType", "storageKey", "mimeType", "byteSize")
-				values (?, 'upload', ?, 'image/png', 1) returning id""", UUID.class, this.companyId,
+				values (?, 'upload', ?, 'image/png', 1) returning id""", UUID.class, companyId(),
 				"product-images/" + UUID.randomUUID() + ".png");
 	}
 
@@ -267,6 +259,14 @@ public class ProductRegisterSteps {
 		return this.jdbc.queryForObject("""
 				insert into operator ("loginId", "passwordHash") values (?, 'not-a-real-hash') returning id""",
 				UUID.class, "op_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+	}
+
+	private UUID companyId() {
+		return this.auth.companyId(COMPANY);
+	}
+
+	private String companyToken() {
+		return this.auth.companyToken(COMPANY);
 	}
 
 	private static String bearer(String token) {
