@@ -60,17 +60,20 @@ class PricePositionCalculatorTests {
 	}
 
 	@Test
-	@DisplayName("ROC-138: 테스트 상품 중량·단위가 없거나(V8 전 승인), 세부 카테고리가 아니거나 없거나, 단위가 다르면 통계를 계산하지 않고 null이다")
+	@DisplayName("ROC-138: 테스트 상품 중량·단위가 없거나(V8 전 승인) 중량이 0 이하거나, 세부 카테고리가 아니거나 없거나, 단위가 다르면 통계를 계산하지 않고 null이다")
 	void nullWithoutComparableProduct() {
 		assertThat(PricePositionCalculator.calculate(5000, null, null, true, "g", failing())).isNull();
 		assertThat(PricePositionCalculator.calculate(5000, new BigDecimal("240"), null, true, "g", failing())).isNull();
 		assertThat(PricePositionCalculator.calculate(5000, new BigDecimal("240"), "g", false, "g", failing())).isNull();
 		assertThat(PricePositionCalculator.calculate(5000, new BigDecimal("240"), "g", false, null, failing())).isNull();
 		assertThat(PricePositionCalculator.calculate(5000, new BigDecimal("240"), "ml", true, "g", failing())).isNull();
+		// 전체 중량이 0 이하(V8 CHECK로 생기지 않지만 0으로 나누지 않게 막는다)
+		assertThat(PricePositionCalculator.calculate(5000, BigDecimal.ZERO, "g", true, "g", failing())).isNull();
+		assertThat(PricePositionCalculator.calculate(5000, new BigDecimal("-240"), "g", true, "g", failing())).isNull();
 	}
 
 	@Test
-	@DisplayName("ROC-138: 카테고리 통계가 insufficient이거나 중앙값·분위수가 없거나 중앙값이 0이면 null이다")
+	@DisplayName("ROC-138: 카테고리 통계가 insufficient이거나 중앙값·25%·75% 값이 없거나 중앙값이 0이면 null이다")
 	void nullWithoutStats() {
 		assertThat(calculate(5000, "240", "g", true, "g",
 				new CategoryPriceStatValues("insufficient", 4, null, null, null, null, List.of())))
@@ -80,6 +83,9 @@ class PricePositionCalculatorTests {
 			.isNull();
 		assertThat(calculate(5000, "240", "g", true, "g",
 				new CategoryPriceStatValues("ok", 5, 1863, null, 1888, 1700, List.of())))
+			.isNull();
+		assertThat(calculate(5000, "240", "g", true, "g",
+				new CategoryPriceStatValues("ok", 5, 1863, 1370, null, 1700, List.of())))
 			.isNull();
 		assertThat(calculate(5000, "240", "g", true, "g",
 				new CategoryPriceStatValues("ok", 5, 0, 0, 0, 0, List.of())))

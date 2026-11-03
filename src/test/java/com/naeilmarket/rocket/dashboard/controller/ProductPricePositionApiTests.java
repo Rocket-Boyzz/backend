@@ -164,6 +164,26 @@ class ProductPricePositionApiTests {
 		assertNullPosition(okBody(metrics(notLeaf)));
 	}
 
+	@Test
+	@DisplayName("ROC-138: 대시보드 pricePosition의 중앙값·25%·75% 값은 같은 카테고리의 가격 통계 API(ROC-123) 값과 같다")
+	void matchesPriceStatsApi() throws Exception {
+		// 다른 테스트와 섞이지 않게 이 테스트만의 카테고리를 쓴다. 대시보드를 먼저 부르고, 행을 저장할 수 있는 가격 통계 API를 뒤에 부른다
+		int categoryId = pieCake("g");
+		Owned owned = ownedProduct(categoryId, 5000, "240", "g");
+
+		Map<String, Object> position = JsonPath.read(okBody(metrics(owned)), "$.proposed.pricePosition");
+		MvcResult statsResult = this.mvc.perform(get("/api/v1/categories/" + categoryId + "/price-stats").header(
+				HttpHeaders.AUTHORIZATION,
+				"Bearer " + this.tokens.issueAccessToken(owned.companyId(), AccountRole.COMPANY)))
+			.andReturn();
+		Map<String, Object> stats = JsonPath.read(okBody(statsResult), "$");
+
+		assertThat(stats).containsEntry("status", "ok").containsEntry("amountUnit", position.get("amountUnit"));
+		for (String price : new String[] { "medianPrice", "p25Price", "p75Price" }) {
+			assertThat(position.get(price)).as(price).isEqualTo(stats.get(price));
+		}
+	}
+
 	// ===== 도우미 =====
 
 	/** 파이/케익 표본 13개가 있는 세부 카테고리. 단위가 ml이면 표본도 ml이다. */
