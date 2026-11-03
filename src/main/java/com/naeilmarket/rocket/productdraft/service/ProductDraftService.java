@@ -114,7 +114,7 @@ public class ProductDraftService {
 	 *
 	 * <p>
 	 * 검증 순서(앞에서 걸린 하나만 응답): 등록 건 없음(404) → 다른 기업(403) → 진열된 등록 건(409 {@code PRODUCT_LISTED}) →
-	 * 필수값 누락(빠진 항목 모두) → 가격·카테고리가
+	 * 필수값 누락(name·categoryId·price·unitLabel·keyFeatures·description·mainProductImageId 중 빠진 항목 모두) → 가격·카테고리가
 	 * 정수가 아님(400 {@code INVALID_INPUT}) → 테스트 가격 → 키워드 개수 → 카테고리·대표 이미지(400 {@code INVALID_INPUT},
 	 * 둘 다 틀리면 둘 다 fields에).
 	 */
@@ -218,8 +218,11 @@ public class ProductDraftService {
 		if (isBlank(input.unitLabel())) {
 			missing.add(field("unitLabel", "용량/구성을 입력해 주세요."));
 		}
-		if (isBlank(input.companyDescription())) {
-			missing.add(field("companyDescription", "상품 설명을 입력해 주세요."));
+		if (isBlank(input.keyFeatures())) {
+			missing.add(field("keyFeatures", "핵심 특징을 입력해 주세요."));
+		}
+		if (isBlank(input.description())) {
+			missing.add(field("description", "상품 상세 설명을 입력해 주세요."));
 		}
 		if (isBlank(input.mainProductImageId())) {
 			missing.add(field("mainProductImageId", "대표 이미지를 선택해 주세요."));
@@ -268,9 +271,9 @@ public class ProductDraftService {
 			throw invalidInput(invalid);
 		}
 
+		// 핵심 특징·상품 상세 설명도 앞뒤 공백만 뺀다. 길이 상한은 두지 않는다(ROC-172, 공통 ADR-033).
 		return new RevisionContent(input.name().strip(), categoryId, price, input.unitLabel().strip(),
-				input.companyDescription(), keywords, isBlank(input.description()) ? null : input.description(),
-				imageId.get());
+				input.keyFeatures().strip(), keywords, input.description().strip(), imageId.get());
 	}
 
 	/**
@@ -345,10 +348,11 @@ public class ProductDraftService {
 	 * <li>{@code categoryId}·{@code price}는 JSON 값 그대로({@link JsonNode}) 받는다. 숫자 필드로 받으면 Jackson이 소수를 잘라
 	 * 정수로 바꾸거나(100.9 → 100) 형식 오류를 소유 확인보다 먼저 응답하기 때문이다.</li>
 	 * <li>대표 이미지 ID는 형식이 틀려도 "없는 이미지"로 안내하려고 문자열로 받는다.</li>
+	 * <li>예전 필드 {@code companyDescription}은 없앴다(ROC-172). 보내도 다른 알 수 없는 필드처럼 무시한다.</li>
 	 * </ul>
 	 */
 	public record RevisionInput(String name, JsonNode categoryId, JsonNode price, String unitLabel,
-			String companyDescription, List<String> keywords, String description, String mainProductImageId) {
+			String keyFeatures, List<String> keywords, String description, String mainProductImageId) {
 
 		static final RevisionInput EMPTY = new RevisionInput(null, null, null, null, null, null, null, null);
 

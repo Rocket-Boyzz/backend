@@ -9,7 +9,7 @@ import com.naeilmarket.rocket.productdraft.service.ProductReviewService.ReviewDe
 
 /**
  * 심사 상세. 명세(§7)에 응답 예시가 없어 정한 모양이다(ADR 2026-10-29-product-review-submit-approve).
- * {@code mainProductImage}의 URL은 이미지 저장소 URL 규칙(ROC-121)이 생긴 뒤에 붙인다.
+ * {@code mainProductImage.url}은 업로드 응답 url과 같은 규칙으로 만든다(ROC-175).
  */
 public record ReviewDetailResponse(UUID id, String status, Instant submittedAt, Instant reviewedAt,
 		String reason, CompanySummary company, UUID productDraftId, RevisionResponse revision,

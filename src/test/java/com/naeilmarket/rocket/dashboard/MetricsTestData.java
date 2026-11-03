@@ -74,9 +74,9 @@ public class MetricsTestData {
 		String name = "지표 상품 " + UUID.randomUUID().toString().substring(0, 8);
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "companyDescription",
-				   keywords, "mainProductImageId")
-				values (?, 1, ?, ?, ?, '120g', '기업이 쓴 상품 설명', array['지표'], ?) returning id
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
+				   keywords, description, "mainProductImageId")
+				values (?, 1, ?, ?, ?, '120g', '간편 조리', array['지표'], '기업이 쓴 상품 설명', ?) returning id
 				""", UUID.class, draftId, name, categoryId, PRICE, imageId);
 		UUID productId = this.jdbc.queryForObject("""
 				insert into product ("productType", "categoryId", "companyId", name, price, "unitLabel", description,

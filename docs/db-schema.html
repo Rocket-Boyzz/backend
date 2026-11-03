@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V6</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V7</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>)을 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -285,7 +285,7 @@ erDiagram
     integer categoryId FK
     integer price
     text unitLabel
-    text companyDescription
+    text keyFeatures
     text[] keywords
     text description
     uuid mainProductImageId FK
@@ -392,7 +392,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -501,7 +501,7 @@ const DOMAINS = [
       CREATED("생성 시각"),
       { n: "updatedAt", t: "timestamptz", nn: 1, df: "now()", d: "상태 변경 시각" },
     ], checks: ["approved면 productId가 있어야 한다"], indexes: ["(companyId, status)", "latestProductRevisionId"] },
-    { n: "productRevision", ko: "상품 페이지 수정본", d: "저장할 때마다 새 행을 추가하는 불변 기록. 승인되면 price·description·keywords가 product의 같은 이름 컬럼이 된다. 승인된 등록 건에는 수정본을 더 저장하지 않는다(409 PRODUCT_LISTED).", cols: [
+    { n: "productRevision", ko: "상품 페이지 수정본", d: "저장할 때마다 새 행을 추가하는 불변 기록. 승인되면 price·description·keywords가 product의 같은 이름 컬럼이 된다(keyFeatures는 옮기지 않는다, V7·ROC-172). 승인된 등록 건에는 수정본을 더 저장하지 않는다(409 PRODUCT_LISTED).", cols: [
       ID("수정본 ID"),
       { n: "productDraftId", t: "uuid", nn: 1, fk: "productDraft", del: "cascade", d: "등록 건" },
       { n: "revisionNo", t: "integer", nn: 1, ck: ">= 1", d: "수정 순번" },
@@ -509,9 +509,9 @@ const DOMAINS = [
       { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "세부 카테고리. 1차 분석 결과를 채워 넣거나 직접 선택" },
       { n: "price", t: "integer", nn: 1, ck: ">= 100", d: "기업이 확정한 테스트 가격(원). 승인되면 product.price가 된다" },
       { n: "unitLabel", t: "text", nn: 1, d: "용량/구성 표기. 예: 120g" },
-      { n: "companyDescription", t: "text", nn: 1, d: "기업이 직접 쓴 상품 설명. description이 비어 있으면 승인 때 이 값을 product.description에 넣는다" },
+      { n: "keyFeatures", t: "text", nn: 1, d: "핵심 특징(화면 \"핵심 특징\", 필수, 자유 텍스트. 예: 간편 조리 / 닭가슴살 사용 / 매콤한 맛). 앞뒤 공백을 빼고 저장한다. 진열 상품에는 옮기지 않는다. V7 전 수정본은 companyDescription으로 채웠다(V7에서 companyDescription 컬럼 삭제)" },
       { n: "keywords", t: "text[]", nn: 1, df: "'{}'", ck: "10개 이하", d: "상품 키워드. 1차 분석 결과를 채워 넣고 기업이 고칠 수 있다. 승인되면 product.keywords로 옮긴다" },
-      { n: "description", t: "text", d: "소비자용 소개문(AI 초안을 기업이 고친 최종본). 비어 있으면 companyDescription을 쓴다" },
+      { n: "description", t: "text", nn: 1, d: "상품 상세 설명(화면 \"상품 상세 설명\", 필수). 앞뒤 공백을 빼고 저장한다. 승인되면 그대로 product.description이 된다. V7 전에 비어 있던 수정본은 companyDescription으로 채웠다" },
       { n: "mainProductImageId", t: "uuid", nn: 1, fk: "productImage", d: "대표 이미지" },
       CREATED("저장 시각"),
     ], uniques: ["(productDraftId, revisionNo)"], indexes: ["categoryId", "mainProductImageId"] },

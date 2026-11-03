@@ -45,6 +45,9 @@ public class ProductRegisterSteps {
 	/** 테스트 전용 금지어 목록(content-check/test-banned-terms.txt)의 "신라면"이 들어간 소개문. 내용 검사에 걸린다. */
 	private static final String BANNED_DESCRIPTION = "신라면보다 맛있는 라면";
 
+	/** 금지어 없는 상품 상세 설명. 수정본 저장에 필수다(ROC-172). */
+	private static final String DEFAULT_DESCRIPTION = "산지에서 바로 보내는 사과";
+
 	@Autowired
 	private MockMvc mvc;
 
@@ -170,19 +173,20 @@ public class ProductRegisterSteps {
 		return this.productName;
 	}
 
-	/** D1에 수정본을 하나 더 저장한다. {@code description}(소비자용 소개문)이 {@code null}이면 보내지 않는다. */
+	/**
+	 * D1에 수정본을 하나 더 저장한다. 핵심 특징(keyFeatures)·상품 상세 설명(description)은 필수라(ROC-172) 늘 보낸다.
+	 * {@code description}이 {@code null}이면 금지어 없는 기본 설명을 쓴다.
+	 */
 	private void saveRevision(String description) throws Exception {
 		Map<String, Object> revision = new LinkedHashMap<>();
 		revision.put("name", this.productName);
 		revision.put("categoryId", this.categoryId);
 		revision.put("price", 2_900);
 		revision.put("unitLabel", "500g");
-		revision.put("companyDescription", "산지에서 바로 보내는 사과");
+		revision.put("keyFeatures", "산지 직송 / 아삭한 식감");
 		revision.put("keywords", List.of("사과"));
+		revision.put("description", (description != null) ? description : DEFAULT_DESCRIPTION);
 		revision.put("mainProductImageId", this.imageId.toString());
-		if (description != null) {
-			revision.put("description", description);
-		}
 		MvcResult saved = this.mvc
 			.perform(post(DRAFTS + "/" + this.draftId + "/revisions")
 				.header(HttpHeaders.AUTHORIZATION, bearer(this.companyToken))

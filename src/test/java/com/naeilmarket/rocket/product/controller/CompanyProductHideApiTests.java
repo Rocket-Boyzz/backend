@@ -476,9 +476,9 @@ class CompanyProductHideApiTests {
 				""", UUID.class, f.companyId());
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "companyDescription",
-				   keywords, "mainProductImageId")
-				values (?, 1, ?, ?, 3000, '120g', '기업이 쓴 상품 설명', array[?], ?) returning id
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
+				   keywords, description, "mainProductImageId")
+				values (?, 1, ?, ?, 3000, '120g', '간편 조리', array[?], '기업이 쓴 상품 설명', ?) returning id
 				""", UUID.class, draftId, f.name(), f.leafCategoryId(), f.keyword(), f.imageId());
 		UUID productId = this.jdbc.queryForObject("""
 				insert into product ("productType", "categoryId", "companyId", name, price, "unitLabel", description,
@@ -516,8 +516,9 @@ class CompanyProductHideApiTests {
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
 		body.put("unitLabel", "120g");
-		body.put("companyDescription", "기업이 쓴 상품 설명");
+		body.put("keyFeatures", "간편 조리");
 		body.put("keywords", List.of("그래놀라"));
+		body.put("description", "기업이 쓴 상품 설명");
 		body.put("mainProductImageId", f.imageId().toString());
 		return body;
 	}

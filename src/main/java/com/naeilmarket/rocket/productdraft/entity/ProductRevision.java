@@ -46,15 +46,17 @@ public class ProductRevision {
 	@Column(nullable = false)
 	private String unitLabel;
 
+	// 핵심 특징(필수, 자유 텍스트). 진열 상품에는 옮기지 않는다(ROC-172, 공통 ADR-033).
 	@Column(nullable = false)
-	private String companyDescription;
+	private String keyFeatures;
 
 	// PostgreSQL text[]
 	@JdbcTypeCode(SqlTypes.ARRAY)
 	@Column(nullable = false)
 	private List<String> keywords;
 
-	// 비어 있으면 승인 때 companyDescription을 소개문으로 쓴다(08).
+	// 상품 상세 설명(필수). 승인되면 그대로 product.description이 된다.
+	@Column(nullable = false)
 	private String description;
 
 	@Column(nullable = false)
@@ -73,7 +75,7 @@ public class ProductRevision {
 		this.categoryId = content.categoryId();
 		this.price = content.price();
 		this.unitLabel = content.unitLabel();
-		this.companyDescription = content.companyDescription();
+		this.keyFeatures = content.keyFeatures();
 		this.keywords = List.copyOf(content.keywords());
 		this.description = content.description();
 		this.mainProductImageId = content.mainProductImageId();
@@ -108,8 +110,8 @@ public class ProductRevision {
 		return this.unitLabel;
 	}
 
-	public String getCompanyDescription() {
-		return this.companyDescription;
+	public String getKeyFeatures() {
+		return this.keyFeatures;
 	}
 
 	public List<String> getKeywords() {
@@ -131,7 +133,7 @@ public class ProductRevision {
 	/**
 	 * 검증을 마친 수정본 내용.
 	 */
-	public record RevisionContent(String name, Integer categoryId, int price, String unitLabel, String companyDescription,
+	public record RevisionContent(String name, Integer categoryId, int price, String unitLabel, String keyFeatures,
 			List<String> keywords, String description, UUID mainProductImageId) {
 	}
 
