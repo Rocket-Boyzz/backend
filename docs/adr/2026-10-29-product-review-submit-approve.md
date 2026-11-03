@@ -1,6 +1,6 @@
 # 진열 요청·운영자 승인 최소 API와 멱등 요청 기록(idempotencyRecord)
 
-- 상태: 확정(일부 대체됨 → 2026-10-29-content-check.md: 진열 요청 확인 순서·조건 / 2026-10-29-listed-product-edit-lock.md: 승인된 등록 건 재요청 409 PRODUCT_LISTED / 2026-11-03-revision-key-features.md: 승인 소개문 규칙·심사 상세 revision 필드)
+- 상태: 확정(일부 대체됨 → 2026-10-29-content-check.md: 진열 요청 확인 순서·조건 / 2026-10-29-listed-product-edit-lock.md: 승인된 등록 건 재요청 409 PRODUCT_LISTED / 2026-11-03-revision-key-features.md: 승인 소개문 규칙·심사 상세 revision 필드 / 2026-11-02-product-review-reject-resubmit.md: 반려된 등록 건 재요청)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
