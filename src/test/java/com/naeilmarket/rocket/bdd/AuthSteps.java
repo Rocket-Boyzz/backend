@@ -1,7 +1,9 @@
 package com.naeilmarket.rocket.bdd;
 
+import java.lang.reflect.RecordComponent;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,10 +19,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.jayway.jsonpath.JsonPath;
+import com.naeilmarket.rocket.common.error.ErrorResponse;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.dashboard.MetricsTestData;
 import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
 import com.naeilmarket.rocket.support.MutableClock;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,8 +47,14 @@ public class AuthSteps {
 
 	private static final Duration LISTED_BEFORE_NOW = Duration.ofDays(1);
 
-	/** 지표 응답의 최상위 키(ROC-134~137). 거부 응답에는 하나도 없어야 한다. */
-	private static final List<String> METRICS_KEYS = List.of("core", "trend", "segments", "collection", "listedAt");
+	/** 공통 오류 형식의 최상위 키({@link ErrorResponse}의 필드, 지금은 {@code error} 하나). 거부 응답의 최상위 키는 정확히 이것뿐이어야 한다. */
+	private static final List<String> ERROR_KEYS = componentNames(ErrorResponse.class);
+
+	/**
+	 * 지표 응답의 최상위 키({@link ProductMetricsResponse}의 필드: productId·range·collection·core·conversionRate·trend·segments).
+	 * 거부 응답에는 어느 깊이에도 하나도 없어야 한다.
+	 */
+	private static final List<String> METRICS_KEYS = componentNames(ProductMetricsResponse.class);
 
 	@Autowired
 	private MockMvc mvc;
@@ -99,15 +109,20 @@ public class AuthSteps {
 	}
 
 	/**
-	 * 응답 JSON의 모든 키에 지표 키({@link #METRICS_KEYS})가 없고, 본문 어디에도 그 상품의 ID와 상품명이 없는지 본다. 상품 ID는 uuid라 다른
-	 * 값(requestId 등)에 우연히 들어갈 일이 없어 본문 글자로 찾는다.
+	 * 세 가지를 본다. 응답의 최상위 키가 정확히 공통 오류 형식의 키({@link #ERROR_KEYS})인지, 응답 JSON의 모든 깊이의 키에 지표 응답의 키
+	 * ({@link #METRICS_KEYS})가 하나도 없는지, 본문 어디에도 그 상품의 ID와 상품명이 없는지. 상품 ID는 uuid라 다른 값(requestId 등)에 우연히
+	 * 들어갈 일이 없어 본문 글자로 찾는다.
 	 */
 	@Then("응답에 상품 {word}의 지표가 없다")
 	public void noMetricsOf(String product) throws Exception {
 		TestProduct target = product(product);
 		String body = this.response.lastBody();
+		Object json = JsonPath.parse(body).json();
+		assertThat(json).as("응답 본문: " + body).isInstanceOf(Map.class);
+		List<String> topLevelKeys = ((Map<?, ?>) json).keySet().stream().map(String::valueOf).toList();
+		assertThat(topLevelKeys).as("응답 최상위 키: " + body).containsExactlyInAnyOrderElementsOf(ERROR_KEYS);
 		List<String> keys = new ArrayList<>();
-		collectKeys(JsonPath.parse(body).json(), keys);
+		collectKeys(json, keys);
 		assertThat(keys).as("응답 키: " + body).doesNotContainAnyElementsOf(METRICS_KEYS);
 		assertThat(body).doesNotContain(target.id().toString()).doesNotContain(target.name());
 	}
@@ -136,6 +151,10 @@ public class AuthSteps {
 
 	private MetricsTestData data() {
 		return new MetricsTestData(this.jdbc);
+	}
+
+	private static List<String> componentNames(Class<? extends Record> type) {
+		return Arrays.stream(type.getRecordComponents()).map(RecordComponent::getName).toList();
 	}
 
 	private static void collectKeys(Object node, List<String> keys) {
