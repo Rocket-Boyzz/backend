@@ -1,0 +1,22 @@
+package com.naeilmarket.rocket.category.dto;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+import com.naeilmarket.rocket.category.entity.Category;
+
+/**
+ * 카테고리 목록 항목(API 명세서 §5, ROC-173). 필드 이름은 DB 컬럼 그대로이고 프론트(ROC-43) 목데이터와 같다.
+ *
+ * <p>
+ * 대분류의 {@code parentCategoryId}와 아직 코드가 없는 행의 {@code naverCategoryCode}는 {@code null}로 준다(키를 빼지 않는다).
+ * {@code name}은 저장된 값 그대로다. 표시용 이름은 ADR-032에서 정해지지 않았다.
+ */
+public record CategoryItem(int id, Integer parentCategoryId, int depth, String name,
+		@JsonProperty("isOpen") boolean isOpen, int sortOrder, String naverCategoryCode) {
+
+	public static CategoryItem from(Category category) {
+		return new CategoryItem(category.getId(), category.getParentCategoryId(), category.getDepth(),
+				category.getName(), category.isOpen(), category.getSortOrder(), category.getNaverCategoryCode());
+	}
+
+}
