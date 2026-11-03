@@ -13,6 +13,7 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Interval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Judgement;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Previous;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Sample;
@@ -72,8 +73,10 @@ public class ProposedMetricsBuilder {
 	 * @param trend 응답 {@code trend}(요청 {@code unit}). 데이터 없음이면 빈 배열
 	 * @param weekTrend 같은 기간의 주 칸 추이(요청이 주 단위면 {@code trend}와 같다). 데이터 없음이면 빈 배열
 	 * @param segments 응답 {@code segments}. 데이터 없음이면 {@link Segments#EMPTY}
+	 * @param pricePosition 가격 위치({@link PricePositionCalculator}). 조회 기간과 관계없이 그대로 싣는다. 낼 수 없으면 {@code null}
 	 */
-	public Proposed build(CoreCounts counts, List<TrendPoint> trend, List<TrendPoint> weekTrend, Segments segments) {
+	public Proposed build(CoreCounts counts, List<TrendPoint> trend, List<TrendPoint> weekTrend, Segments segments,
+			PricePosition pricePosition) {
 		Interval conversionInterval = interval(WilsonInterval.of(counts.uniqueBuyers(), counts.uniqueViewers()));
 		SampleStage stage = this.sampleStage.stage(counts.uniqueViewers());
 		Judgement sampleJudgement = judgement(stage.code(), stage.tone(), JudgementLabels.sampleLabel(stage));
@@ -86,7 +89,8 @@ public class ProposedMetricsBuilder {
 						JudgementLabels.sampleBasis(counts.uniqueViewers(), this.sampleStage)),
 				trendCard(counts, weekTrend), targetCard(counts, keyTargetGroups));
 
-		return new Proposed(conversionInterval, previous(trend), impression(counts), sample, trendIntervals(trend),
+		return new Proposed(conversionInterval, previous(trend), impression(counts), pricePosition, sample,
+				trendIntervals(trend),
 				segmentIntervals(segments), keyTargetGroups, judgements);
 	}
 

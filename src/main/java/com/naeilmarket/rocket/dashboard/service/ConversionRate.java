@@ -40,6 +40,14 @@ public final class ConversionRate {
 		return plain(BigDecimal.valueOf(ratio).setScale(SCALE, RoundingMode.HALF_UP));
 	}
 
+	/**
+	 * 정확한 분수 numerator ÷ denominator를 전환율과 같은 모양으로 반올림한다(소수 셋째 자리 HALF_UP 한 번). 가격 위치 diffRate(ROC-138)처럼
+	 * 음수일 수 있는 값에 쓴다. HALF_UP은 0에서 먼 쪽으로 올린다(−0.0005 → −0.001).
+	 */
+	static BigDecimal rounded(BigDecimal numerator, BigDecimal denominator) {
+		return plain(numerator.divide(denominator, SCALE, RoundingMode.HALF_UP));
+	}
+
 	private static BigDecimal plain(BigDecimal rounded) {
 		BigDecimal rate = rounded.stripTrailingZeros();
 		// 10.000을 지우면 1E+1이 되어 JSON에 지수 표기로 나간다. 정수 자리는 남긴다.

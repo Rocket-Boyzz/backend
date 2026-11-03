@@ -18,11 +18,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.naeilmarket.rocket.category.entity.Category;
+import com.naeilmarket.rocket.category.persistence.CategoryPriceStatQuery;
+import com.naeilmarket.rocket.category.persistence.CategoryRepository;
+import com.naeilmarket.rocket.category.service.CategoryPriceStatService;
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
@@ -55,8 +60,11 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * {@code unit=day}이고 데이터가 있으면 주 칸 추이 SQL을 한 번 더 부른다.</li>
  * <li>수집 점검(ROC-138): 데이터가 있고 고유 구매자가 있으면 조회 없는 구매자를 세서 비율이 기준({@link CollectionCheckRule})을 넘을 때 WARN
  * 로그만 남긴다. 응답에 넣지 않고, 로그에는 상품 ID·기간·비율·건수만 쓴다(소비자 ID 등 개인 단위 값 없음).</li>
- * <li>지표 SQL은 최대 5개다(상품 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), segments, 수집 점검(고유 구매자가
- * 있을 때)). 대시보드 지표 API 3초(NFR-010).</li>
+ * <li>가격 위치({@code proposed.pricePosition}, ROC-138)는 조회 기간·이벤트와 관계없이 상품의 현재 가격·중량과 카테고리 가격 통계로
+ * 계산한다({@link PricePositionCalculator}). 통계는 ROC-123의 저장하지 않는 계산 쿼리({@link CategoryPriceStatQuery#compute})를 같은
+ * 트랜잭션에서 부른다. 저장할 수 있는 {@link CategoryPriceStatService#get}은 부르지 않는다(이 트랜잭션은 읽기 전용).</li>
+ * <li>지표 SQL은 최대 6개다(상품·카테고리 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), segments, 수집 점검(고유
+ * 구매자가 있을 때), 가격 통계 계산(테스트 상품에 중량이 있고 세부 카테고리·같은 단위일 때)). 대시보드 지표 API 3초(NFR-010).</li>
  * </ul>
  */
 @Service
@@ -83,16 +91,23 @@ public class ProductMetricsService {
 
 	private final CollectionCheckRule collectionCheck;
 
+	private final CategoryRepository categories;
+
+	private final CategoryPriceStatQuery priceStats;
+
 	/**
 	 * @param trendConversionWindow 추이의 전환 기간(초안 3.4절, 기본 7일). 칸 안 첫 조회 시각 이상, 첫 조회 + 이 기간 미만의 구매를 전환으로
 	 * 본다
 	 * @param smallSample 소표본 판정(ROC-137). 기준값은 설정 {@code rocket.dashboard.small-sample-viewers}
 	 * @param proposed 서버 판정 묶음(ROC-138)
 	 * @param collectionCheck 수집 점검 기준(ROC-138)
+	 * @param categories 테스트 상품 카테고리(가격 위치, ROC-138). 읽기만 한다
+	 * @param priceStats 카테고리 가격 통계 계산(ROC-123). 저장하지 않는 {@code compute}만 부른다
 	 */
 	public ProductMetricsService(ProductRepository products, ProductMetricsQuery query, Clock clock,
 			@Value("${rocket.dashboard.trend-conversion-window}") Duration trendConversionWindow,
-			SmallSampleRule smallSample, ProposedMetricsBuilder proposed, CollectionCheckRule collectionCheck) {
+			SmallSampleRule smallSample, ProposedMetricsBuilder proposed, CollectionCheckRule collectionCheck,
+			CategoryRepository categories, CategoryPriceStatQuery priceStats) {
 		if (trendConversionWindow == null || trendConversionWindow.isNegative() || trendConversionWindow.isZero()) {
 			throw new IllegalArgumentException(
 					"rocket.dashboard.trend-conversion-window는 0보다 큰 기간이어야 한다: " + trendConversionWindow);
@@ -104,6 +119,8 @@ public class ProductMetricsService {
 		this.smallSample = smallSample;
 		this.proposed = proposed;
 		this.collectionCheck = collectionCheck;
+		this.categories = categories;
+		this.priceStats = priceStats;
 	}
 
 	/**
@@ -150,12 +167,26 @@ public class ProductMetricsService {
 				new ProductMetricsResponse.Core(counts.views(), counts.purchases(), counts.uniqueViewers(),
 						counts.uniqueBuyers(), this.smallSample.isSmallSample(counts.uniqueViewers())),
 				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments,
-				this.proposed.build(counts, trend, weekTrend, segments));
+				this.proposed.build(counts, trend, weekTrend, segments, pricePosition(product)));
 	}
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {
 		return TrendCells.fill(range, unit, this.query.countTrend(product.getId(), range.startInclusive(),
 				range.endExclusive(), unit, this.trendConversionWindow), this.smallSample);
+	}
+
+	/**
+	 * 가격 위치(ROC-138). 테스트 상품에 중량이 없으면(V8 전 승인) 카테고리도 읽지 않는다. 낼 수 있는지와 값은
+	 * {@link PricePositionCalculator}가 정한다.
+	 */
+	private PricePosition pricePosition(Product product) {
+		if (product.getTotalAmount() == null || product.getCategoryId() == null) {
+			return null;
+		}
+		Optional<Category> category = this.categories.findById(product.getCategoryId());
+		return PricePositionCalculator.calculate(product.getPrice(), product.getTotalAmount(), product.getAmountUnit(),
+				category.map(Category::isLeaf).orElse(false), category.map(Category::getAmountUnit).orElse(null),
+				() -> this.priceStats.compute(product.getCategoryId(), CategoryPriceStatService.MIN_SAMPLE_COUNT));
 	}
 
 	/**

@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.naeilmarket.rocket.category.persistence.CategoryPriceStatQuery;
+import com.naeilmarket.rocket.category.persistence.CategoryRepository;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
@@ -26,6 +28,7 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -53,13 +56,17 @@ class ProductMetricsServiceTests {
 
 	private final ProductMetricsQuery query = mock(ProductMetricsQuery.class);
 
+	private final CategoryRepository categories = mock(CategoryRepository.class);
+
+	private final CategoryPriceStatQuery priceStats = mock(CategoryPriceStatQuery.class);
+
 	@ParameterizedTest(name = "[{index}] {0}")
 	@ValueSource(strings = { "PT0S", "-PT1H" })
 	@DisplayName("ROC-135: 전환 기간이 0 이하면 서비스를 만들 수 없다")
 	void rejectsNonPositiveConversionWindow(String window) {
 		assertThatIllegalArgumentException()
 			.isThrownBy(() -> new ProductMetricsService(null, null, Clock.systemUTC(), Duration.parse(window),
-					new SmallSampleRule(30), null, null));
+					new SmallSampleRule(30), null, null, null, null));
 	}
 
 	@Test
@@ -152,6 +159,18 @@ class ProductMetricsServiceTests {
 		verify(this.query).countBuyersWithoutView(this.productId, RANGE_START, RANGE_END);
 	}
 
+	@Test
+	@DisplayName("ROC-138: 테스트 상품에 전체 중량이 없으면(V8 전 승인) 카테고리·가격 통계를 읽지 않고 pricePosition은 null이다")
+	void noTotalAmountSkipsPriceStats() {
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(0, 0, 0, 0, 0));
+
+		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, null);
+
+		assertThat(response.proposed().pricePosition()).isNull();
+		verify(this.categories, never()).findById(any());
+		verify(this.priceStats, never()).compute(anyInt(), anyInt());
+	}
+
 	private ProductMetricsService service() {
 		Product product = mock(Product.class);
 		when(product.getId()).thenReturn(this.productId);
@@ -162,7 +181,7 @@ class ProductMetricsServiceTests {
 		SmallSampleRule smallSample = new SmallSampleRule(30);
 		return new ProductMetricsService(products, this.query, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofDays(7),
 				smallSample, new ProposedMetricsBuilder(smallSample, 100, new BigDecimal("1.2")),
-				new CollectionCheckRule(new BigDecimal("0.1")));
+				new CollectionCheckRule(new BigDecimal("0.1")), this.categories, this.priceStats);
 	}
 
 	private AuthenticatedAccount owner() {

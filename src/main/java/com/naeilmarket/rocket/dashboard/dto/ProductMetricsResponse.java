@@ -99,20 +99,23 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	/**
 	 * 서버 판정 묶음(ROC-138, 공통 ADR-029·040 제안, ADR 2026-11-03-dashboard-judgements). 필드 이름은 frontend
 	 * {@code ProposedDashboardMetrics}(design/ROC-57)를 따른다. 판정 기준값(30·100명, 1.2배)은 제안값이라 설정이고, 문구는 임시다.
-	 * 카테고리 대비({@code categoryBaseline}, ROC-161)·가격 위치({@code pricePosition}, ROC-123)·한 줄 요약({@code summary})은 넣지 않는다.
+	 * 카테고리 대비({@code categoryBaseline}, ROC-161)·한 줄 요약({@code summary})·판정 카드 price는 넣지 않는다.
 	 *
 	 * <p>
 	 * 비율·구간 값은 모두 0~1이고 {@link #conversionRate()}와 같은 반올림이다. 판정 비교는 반올림 전 값으로 한다.
 	 * @param conversionInterval 상품 전체 전환율(고유 구매자 ÷ 고유 조회자)의 윌슨 95% 구간. 고유 조회자 0명이면 {@code null}
 	 * @param previous 직전 칸 = 응답 {@code trend}(요청 {@code unit})의 끝에서 두 번째 칸. 칸이 2개 미만이면 {@code null}
 	 * @param impression 노출과 노출 대비 조회율
+	 * @param pricePosition 테스트 상품 100g(ml)당 가격의 카테고리 안 위치. 조회 기간·이벤트와 관계없고(데이터 없음이어도 낸다), 낼 수 없으면
+	 * {@code null}
 	 * @param sample 표본 충분도(상품 전체 고유 조회자, 고른 기간 기준 ADR-039)
 	 * @param trendIntervals 응답 {@code trend}의 칸마다 전환율(전환한 조회자 ÷ 고유 조회자) 윌슨 95% 구간. {@code trend}와 같은 순서·개수
 	 * @param segmentIntervals 연령대 5칸 다음 성별 2칸의 전환율 윌슨 95% 구간(연령대×성별 제외, frontend 주석). {@code segments}가 비면 빈 배열
 	 * @param keyTargetGroups 핵심 타깃 후보 고객군 이름. 연령대 → 성별 → 연령대×성별 순서. 없으면 빈 배열
 	 * @param judgements 판정 카드. 늘 3장이고 순서는 sample → trend → target
 	 */
-	public record Proposed(Interval conversionInterval, Previous previous, Impression impression, Sample sample,
+	public record Proposed(Interval conversionInterval, Previous previous, Impression impression,
+			PricePosition pricePosition, Sample sample,
 			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals, List<String> keyTargetGroups,
 			List<JudgementCard> judgements) {
 	}
@@ -154,6 +157,21 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * 없이 상세로 들어온 조회자가 있으면 1을 넘을 수 있고 자르지 않는다
 	 */
 	public record Impression(long uniqueViewers, BigDecimal viewRate) {
+	}
+
+	/**
+	 * 가격 위치(ROC-138, ROC-159 댓글 2026-11-02, ai {@code docs/data/category-price-stat.md} 4절, 공통 ADR-035·040 제안). 가격은 모두
+	 * 100g(ml)당 원이다.
+	 * @param diffRate (테스트 상품 100g(ml)당 가격(반올림 전) − {@code medianPrice}) ÷ {@code medianPrice}. 0~1 소수이고 음수일 수 있다.
+	 * {@link ProductMetricsResponse#conversionRate()}와 같은 반올림(소수 셋째 자리 HALF_UP, 끝의 0 제거)
+	 * @param medianPrice 세부 카테고리 기존 상품 100g(ml)당 가격 중앙값(ROC-123 통계 그대로)
+	 * @param p25Price 25% 분위수(ROC-123 통계 그대로)
+	 * @param p75Price 75% 분위수(ROC-123 통계 그대로)
+	 * @param unitPrice 테스트 상품 100g(ml)당 가격, 화면 표시용 원 단위 HALF_UP. 이름은 frontend와 확정 필요
+	 * @param amountUnit {@code g}·{@code ml}(카테고리 단위)
+	 */
+	public record PricePosition(BigDecimal diffRate, int medianPrice, int p25Price, int p75Price, long unitPrice,
+			String amountUnit) {
 	}
 
 	/**
