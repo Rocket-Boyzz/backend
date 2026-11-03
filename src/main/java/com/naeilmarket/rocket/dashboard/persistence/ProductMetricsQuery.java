@@ -19,34 +19,63 @@ import com.naeilmarket.rocket.consumer.entity.Gender;
 import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 
 /**
- * 대시보드 지표 집계 SQL(지표 정의 초안 ROC-157 1·2절). 원천은 {@code behaviorEvent}뿐이고 {@code product_view}·
- * {@code virtual_purchase}만 센다({@code impression}·{@code cart_add}는 쓰지 않는다, BR-008).
+ * 대시보드 지표 집계 SQL(지표 정의 초안 ROC-157 1·2절). 원천은 {@code behaviorEvent}뿐이고 지표는 {@code product_view}·
+ * {@code virtual_purchase}만 센다({@code cart_add}는 쓰지 않는다, BR-008). {@code impression}은 노출 대비 조회율의 고유 노출자
+ * ({@link CoreCounts#uniqueImpressed()}, ROC-138)에만 센다.
  *
  * <p>
  * 지킬 것:
  * <ul>
  * <li>DB에서 {@code count}·{@code count(distinct)} 한 번으로 센다. 행을 앱으로 읽어 오지 않는다(대시보드 3초, NFR-010).</li>
- * <li>조건은 V1 인덱스 {@code behaviorEvent ("productId", "eventType", "occurredAt")}를 그대로 탄다: 상품 같음, 이벤트 종류 두 개,
+ * <li>조건은 V1 인덱스 {@code behaviorEvent ("productId", "eventType", "occurredAt")}를 그대로 탄다: 상품 같음, 이벤트 종류 목록,
  * 발생 시각 범위. 조건 컬럼에 함수·형 변환을 씌우지 않는다.</li>
  * <li>{@code consumer} 표와 조인하지 않는다. 탈퇴한 소비자의 이벤트도 센다(이벤트 보존).</li>
  * <li>추이(ROC-135)·고객군(ROC-136)은 이 클래스에 쿼리를 더한다. 같은 조건(상품·기간)을 쓴다.</li>
  * </ul>
  * 추이({@link #countTrend})는 지표 정의 초안 3.4절을 따른다. 칸 나누기(Asia/Seoul 날짜·월요일 시작 주)와 칸별 첫 조회 시각도 SQL에서 구한다.
  * 고객군({@link #countSegments})은 core와 같은 산식을 이벤트 행의 {@code ageGroup}·{@code gender}(기록 시점 값)별로 센다.
+ * 수집 점검({@link #countBuyersWithoutView}, ROC-138)은 기간 안 조회 없이 구매한 고유 소비자를 센다.
  */
 @Repository
 public class ProductMetricsQuery {
 
+	/**
+	 * 핵심 지표와 고유 노출자(ROC-138)를 한 번에 센다. {@code impression}을 더해도 조건 모양(상품 같음·이벤트 종류 목록·발생 시각 범위)은 같아
+	 * V1 인덱스를 탄다. 데이터 없음 판단({@link CoreCounts#hasEvents()})은 조회·구매만 본다.
+	 */
 	private static final String CORE_SQL = """
 			select count(*) filter (where "eventType" = 'product_view') as views,
 			       count(*) filter (where "eventType" = 'virtual_purchase') as purchases,
 			       count(distinct "consumerId") filter (where "eventType" = 'product_view') as "uniqueViewers",
-			       count(distinct "consumerId") filter (where "eventType" = 'virtual_purchase') as "uniqueBuyers"
+			       count(distinct "consumerId") filter (where "eventType" = 'virtual_purchase') as "uniqueBuyers",
+			       count(distinct "consumerId") filter (where "eventType" = 'impression') as "uniqueImpressed"
 			from "behaviorEvent"
 			where "productId" = ?
-			  and "eventType" in ('product_view', 'virtual_purchase')
+			  and "eventType" in ('product_view', 'virtual_purchase', 'impression')
 			  and "occurredAt" >= ?
 			  and "occurredAt" < ?
+			""";
+
+	/**
+	 * 수집 점검(ROC-138, 공통 ADR-029 제안): 기간 안 {@code virtual_purchase}가 있는 소비자 중 같은 기간 안 {@code product_view}가 없는 소비자
+	 * 수. 구매와 조회 모두 상품 같음·이벤트 종류 하나·발생 시각 범위라 V1 인덱스를 탄다. 결과는 로그에만 쓴다(응답에 넣지 않는다).
+	 */
+	private static final String BUYERS_WITHOUT_VIEW_SQL = """
+			select count(distinct p."consumerId")
+			from "behaviorEvent" p
+			where p."productId" = :productId
+			  and p."eventType" = 'virtual_purchase'
+			  and p."occurredAt" >= :from
+			  and p."occurredAt" < :to
+			  and not exists (
+			      select 1
+			      from "behaviorEvent" v
+			      where v."productId" = :productId
+			        and v."eventType" = 'product_view'
+			        and v."occurredAt" >= :from
+			        and v."occurredAt" < :to
+			        and v."consumerId" = p."consumerId"
+			  )
 			""";
 
 	/**
@@ -161,9 +190,20 @@ public class ProductMetricsQuery {
 	public CoreCounts countCore(UUID productId, Instant fromInclusive, Instant toExclusive) {
 		CoreCounts counts = this.jdbc.queryForObject(CORE_SQL,
 				(rs, rowNum) -> new CoreCounts(rs.getLong("views"), rs.getLong("purchases"),
-						rs.getLong("uniqueViewers"), rs.getLong("uniqueBuyers")),
+						rs.getLong("uniqueViewers"), rs.getLong("uniqueBuyers"), rs.getLong("uniqueImpressed")),
 				productId, utc(fromInclusive), utc(toExclusive));
 		return Objects.requireNonNull(counts);
+	}
+
+	/**
+	 * 기간 안 구매했지만 같은 기간 안 조회가 없는 고유 소비자 수(수집 점검, ROC-138). 소비자 ID는 돌려주지 않는다.
+	 * @param fromInclusive 이 시각 이상
+	 * @param toExclusive 이 시각 미만
+	 */
+	public long countBuyersWithoutView(UUID productId, Instant fromInclusive, Instant toExclusive) {
+		Long count = this.namedJdbc.queryForObject(BUYERS_WITHOUT_VIEW_SQL,
+				buyersWithoutViewParameters(productId, fromInclusive, toExclusive), Long.class);
+		return (count != null) ? count : 0;
 	}
 
 	/**
@@ -213,6 +253,15 @@ public class ProductMetricsQuery {
 		return TREND_SQL;
 	}
 
+	static String buyersWithoutViewSql() {
+		return BUYERS_WITHOUT_VIEW_SQL;
+	}
+
+	static Map<String, Object> buyersWithoutViewParameters(UUID productId, Instant fromInclusive,
+			Instant toExclusive) {
+		return Map.of("productId", productId, "from", utc(fromInclusive), "to", utc(toExclusive));
+	}
+
 	/** {@link #trendSql()}의 이름 있는 매개변수. 전환 기간은 ISO 8601 기간 문자열(PT168H)로 넘겨 {@code interval}로 바꾼다. */
 	static Map<String, Object> trendParameters(UUID productId, Instant fromInclusive, Instant toExclusive,
 			MetricsUnit unit, Duration conversionWindow) {
@@ -238,13 +287,15 @@ public class ProductMetricsQuery {
 	/**
 	 * 기간 안 {@code product_view} 행 수, {@code virtual_purchase} 행 수(주문 항목 수, {@code quantity} 합이 아님), 각각의 서로 다른
 	 * {@code consumerId} 수.
+	 * @param uniqueImpressed 기간 안 {@code impression}의 서로 다른 {@code consumerId} 수(고유 노출자, ROC-138). 데이터 없음 판단에는 쓰지
+	 * 않는다
 	 */
-	public record CoreCounts(long views, long purchases, long uniqueViewers, long uniqueBuyers) {
+	public record CoreCounts(long views, long purchases, long uniqueViewers, long uniqueBuyers, long uniqueImpressed) {
 
 		/** 계산할 기간이 없을 때(운영 기간과 겹치지 않음). */
-		public static final CoreCounts NONE = new CoreCounts(0, 0, 0, 0);
+		public static final CoreCounts NONE = new CoreCounts(0, 0, 0, 0, 0);
 
-		/** 기간 안에 조회나 구매가 한 건이라도 있는가. 둘 다 0건이면 "데이터 없음"이다(초안 5.3절). */
+		/** 기간 안에 조회나 구매가 한 건이라도 있는가. 둘 다 0건이면 "데이터 없음"이다(초안 5.3절). 노출만 있어도 데이터 없음이다. */
 		public boolean hasEvents() {
 			return this.views > 0 || this.purchases > 0;
 		}

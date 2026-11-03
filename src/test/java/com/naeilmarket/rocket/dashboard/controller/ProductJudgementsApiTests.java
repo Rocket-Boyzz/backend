@@ -1,0 +1,373 @@
+package com.naeilmarket.rocket.dashboard.controller;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import com.jayway.jsonpath.JsonPath;
+import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.common.security.AccountRole;
+import com.naeilmarket.rocket.common.security.JwtTokenService;
+import com.naeilmarket.rocket.consumer.entity.AgeGroup;
+import com.naeilmarket.rocket.consumer.entity.Gender;
+import com.naeilmarket.rocket.dashboard.MetricsTestData;
+import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
+import com.naeilmarket.rocket.support.MutableClock;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+
+/**
+ * ROC-138 서버 판정 묶음 {@code proposed}(공통 ADR-029·040 제안, ADR 2026-11-03-dashboard-judgements)를 PostgreSQL 17
+ * (Testcontainers)까지 거쳐 확인한다. 기준값은 설정 기본값(소표본 30명, 판정 가능 100명, 1.2배, 수집 점검 10%)이다. 이 판정들의 TC 시나리오는
+ * 아직 {@code .feature}에 없다.
+ *
+ * <p>
+ * 진열 시각은 2026-10-22(목) 10:00 KST, 오늘은 2026-11-11(수) 12:00 KST로 시계를 멈춘다. 운영 기간의 주 칸은 10-19 주(10-22~25, 4일),
+ * 10-26 주, 11-02 주, 11-09 주(11-09~11, 3일, 끝나지 않은 주)다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+@ExtendWith(OutputCaptureExtension.class)
+class ProductJudgementsApiTests {
+
+	private static final LocalDate OCT_23 = LocalDate.of(2026, 10, 23);
+
+	private static final LocalDate NOV_10 = LocalDate.of(2026, 11, 10);
+
+	private static final Instant LISTED_AT = MetricsTestData.kst(LocalDate.of(2026, 10, 22), LocalTime.of(10, 0));
+
+	private static final Instant NOW = MetricsTestData.kst(LocalDate.of(2026, 11, 11), LocalTime.NOON);
+
+	private static final String RISING_BASIS = "첫 주(10-19 주, 4일) 25.0%(18.1~33.4%)보다 마지막 주(11-09 주, 3일) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.";
+
+	@Autowired
+	private MockMvc mvc;
+
+	@Autowired
+	private JdbcTemplate jdbc;
+
+	@Autowired
+	private JwtTokenService tokens;
+
+	@Autowired
+	private MutableClock clock;
+
+	private MetricsTestData data;
+
+	@BeforeEach
+	void fixClock() {
+		this.clock.fixAt(NOW);
+		this.data = new MetricsTestData(this.jdbc);
+	}
+
+	@AfterEach
+	void resetClock() {
+		this.clock.reset();
+	}
+
+	@Test
+	@DisplayName("ROC-138: proposed는 구간·직전 칸·노출·표본·핵심 타깃·판정 카드 3장을 frontend 이름으로 싣는다(주 단위, 상승)")
+	void proposedShapeWeekly() throws Exception {
+		Owned owned = ownedProduct();
+		insertRisingScenario(owned.product());
+
+		String body = okBody(metrics(owned, "unit", "week"));
+
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed")).containsOnlyKeys("conversionInterval",
+				"previous", "impression", "sample", "trendIntervals", "segmentIntervals", "keyTargetGroups",
+				"judgements");
+		// 전체 100/270
+		assertThat(raw(body, "$.proposed.conversionInterval.lower")).isEqualTo("0.315");
+		assertThat(raw(body, "$.proposed.conversionInterval.upper")).isEqualTo("0.429");
+		assertThat((List<String>) JsonPath.read(body, "$.proposed.trendIntervals[*].period"))
+			.containsExactly("2026-10-19", "2026-10-26", "2026-11-02", "2026-11-09");
+		assertThat(raw(body, "$.proposed.trendIntervals[0].lower")).isEqualTo("0.181");
+		assertThat(raw(body, "$.proposed.trendIntervals[3].upper")).isEqualTo("0.546");
+		assertThat((Object) JsonPath.read(body, "$.proposed.trendIntervals[1].lower")).isNull();
+		assertThat((List<String>) JsonPath.read(body, "$.proposed.segmentIntervals[*].group"))
+			.containsExactly("10대", "20대", "30대", "40대", "50대+", "여", "남");
+		assertThat((Object) JsonPath.read(body, "$.proposed.segmentIntervals[0].lower")).isNull();
+		assertThat(raw(body, "$.proposed.segmentIntervals[2].lower")).isEqualTo("0.682");
+		assertThat((List<String>) JsonPath.read(body, "$.proposed.keyTargetGroups")).containsExactly("30대", "30대·여");
+
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.sample")).isEqualTo(Map.of("judgement",
+				Map.of("code", "judgeable", "tone", "positive", "label", "판정 가능"), "label", "표본 판정 가능 (100명 이상)",
+				"shortLabel", "판정 가능"));
+		// 주 단위의 직전 칸 = 11-02 주(조회 0명)
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.previous")).containsOnlyKeys("conversionRate",
+				"uniqueBuyers", "uniqueViewers", "viewRate");
+		assertThat((Integer) JsonPath.read(body, "$.proposed.previous.uniqueViewers")).isZero();
+		assertThat((Object) JsonPath.read(body, "$.proposed.previous.conversionRate")).isNull();
+		assertThat((Object) JsonPath.read(body, "$.proposed.previous.viewRate")).isNull();
+		// 노출 500명, 조회 270명
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(500);
+		assertThat(raw(body, "$.proposed.impression.viewRate")).isEqualTo("0.54");
+
+		assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].key")).containsExactly("sample", "trend",
+				"target");
+		assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].label")).containsExactly("표본 충분도",
+				"기간 추이", "핵심 타깃");
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[1]")).isEqualTo(Map.of("key",
+				"trend", "label", "기간 추이", "judgement", Map.of("code", "rising", "tone", "positive", "label", "상승"),
+				"basis", RISING_BASIS));
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[2].judgement"))
+			.isEqualTo(Map.of("code", "candidates", "tone", "positive", "label", "후보 2개"));
+		assertThat((String) JsonPath.read(body, "$.proposed.judgements[2].basis"))
+			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.0%)보다 높습니다.");
+		assertThat((String) JsonPath.read(body, "$.proposed.judgements[0].basis"))
+			.isEqualTo("고른 기간의 고유 조회자 270명입니다. 30명 미만은 판정 보류, 30~99명은 예비, 100명 이상은 판정 가능입니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-138: unit=day여도 기간 추이 판정은 주 칸(첫 주·마지막 주)으로 하고, 구간·직전 칸은 날짜 칸이다")
+	void dayUnitJudgesTrendByWeeks() throws Exception {
+		Owned owned = ownedProduct();
+		insertRisingScenario(owned.product());
+
+		String daily = okBody(metrics(owned, "unit", "day"));
+		String weekly = okBody(metrics(owned, "unit", "week"));
+
+		assertThat((List<Object>) JsonPath.read(daily, "$.trend")).hasSize(21);
+		assertThat((List<Object>) JsonPath.read(daily, "$.proposed.trendIntervals")).hasSize(21);
+		assertThat((Map<String, Object>) JsonPath.read(daily, "$.proposed.judgements[1]"))
+			.isEqualTo(JsonPath.read(weekly, "$.proposed.judgements[1]"));
+		assertThat((String) JsonPath.read(daily, "$.proposed.judgements[1].basis")).isEqualTo(RISING_BASIS);
+		// 일 단위의 직전 칸 = 11-10(마지막 칸 11-11의 전날)
+		assertThat((Integer) JsonPath.read(daily, "$.proposed.previous.uniqueViewers")).isEqualTo(150);
+		assertThat((Integer) JsonPath.read(daily, "$.proposed.previous.uniqueBuyers")).isEqualTo(70);
+		assertThat(raw(daily, "$.proposed.previous.conversionRate")).isEqualTo("0.467");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 기간 경계에 일부만 걸친 첫 주·마지막 주(각 1일)도 그대로 비교한다")
+	void partialWeeksAreCompared() throws Exception {
+		Owned owned = ownedProduct();
+		viewAndBuy(owned.product(), 120, 30, LocalDate.of(2026, 10, 25), AgeGroup.TWENTIES, Gender.FEMALE);
+		viewAndBuy(owned.product(), 150, 70, LocalDate.of(2026, 11, 2), AgeGroup.TWENTIES, Gender.FEMALE);
+
+		String body = okBody(metrics(owned, "from", "2026-10-25", "to", "2026-11-02", "unit", "day"));
+
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[1].judgement"))
+			.isEqualTo(Map.of("code", "rising", "tone", "positive", "label", "상승"));
+		assertThat((String) JsonPath.read(body, "$.proposed.judgements[1].basis")).isEqualTo(
+				"첫 주(10-19 주, 1일) 25.0%(18.1~33.4%)보다 마지막 주(11-02 주, 1일) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 고른 기간이 한 주 안이면 비교 불가, 첫 주·마지막 주가 소표본이면 판정 보류다")
+	void notComparableAndInsufficientTrend() throws Exception {
+		Owned oneWeek = ownedProduct();
+		viewAndBuy(oneWeek.product(), 40, 10, NOV_10, AgeGroup.TWENTIES, Gender.FEMALE);
+		Owned small = ownedProduct();
+		viewAndBuy(small.product(), 10, 2, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		viewAndBuy(small.product(), 10, 5, NOV_10, AgeGroup.TWENTIES, Gender.FEMALE);
+
+		String oneWeekBody = okBody(metrics(oneWeek, "from", "2026-11-09", "to", "2026-11-11"));
+		String smallBody = okBody(metrics(small, "unit", "week"));
+
+		assertThat((String) JsonPath.read(oneWeekBody, "$.proposed.judgements[1].judgement.code"))
+			.isEqualTo("not_comparable");
+		assertThat((String) JsonPath.read(smallBody, "$.proposed.judgements[1].judgement.code"))
+			.isEqualTo("insufficient");
+		// 상품 전체 20명: 표본 판정 보류, 핵심 타깃 판정 보류
+		assertThat((Map<String, Object>) JsonPath.read(smallBody, "$.proposed.sample.judgement"))
+			.isEqualTo(Map.of("code", "insufficient", "tone", "caution", "label", "판정 보류"));
+		assertThat((String) JsonPath.read(smallBody, "$.proposed.judgements[2].basis"))
+			.isEqualTo("고른 기간의 고유 조회자가 30명 미만이라 고객군 결론을 내리지 않습니다.");
+		assertThat((List<String>) JsonPath.read(smallBody, "$.proposed.keyTargetGroups")).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-138: 데이터 없음이면 proposed는 객체이고 구간·직전 칸 null, 배열은 비고, 세 판정은 판정 보류다. 기존 필드 모양은 그대로다")
+	void noDataShape() throws Exception {
+		Owned none = ownedProduct();
+		Owned impressionsOnly = ownedProduct();
+		this.data.events(impressionsOnly.product(), this.data.insertConsumers(3), "impression", kst(OCT_23, 12));
+
+		for (String body : List.of(okBody(metrics(none)), okBody(metrics(impressionsOnly, "unit", "week")),
+				okBody(metrics(none, "from", "2026-10-01", "to", "2026-10-20")))) {
+			assertThat((List<Object>) JsonPath.read(body, "$.trend")).as(body).isEmpty();
+			assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed")).containsKey("conversionInterval")
+				.containsKey("previous");
+			assertThat((Object) JsonPath.read(body, "$.proposed.conversionInterval")).isNull();
+			assertThat((Object) JsonPath.read(body, "$.proposed.previous")).isNull();
+			for (String array : List.of("trendIntervals", "segmentIntervals", "keyTargetGroups")) {
+				assertThat((List<Object>) JsonPath.read(body, "$.proposed." + array)).as(array).isEmpty();
+			}
+			assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].judgement.code"))
+				.containsExactly("insufficient", "insufficient", "insufficient");
+			assertThat((String) JsonPath.read(body, "$.proposed.sample.judgement.code")).isEqualTo("insufficient");
+		}
+		// 노출만 있으면 데이터 없음이지만 고유 노출자는 센다(조회 0명이라 조회율 0)
+		String impressionsBody = okBody(metrics(impressionsOnly));
+		assertThat((Integer) JsonPath.read(impressionsBody, "$.proposed.impression.uniqueViewers")).isEqualTo(3);
+		assertThat(raw(impressionsBody, "$.proposed.impression.viewRate")).isEqualTo("0");
+		String noneBody = okBody(metrics(none));
+		assertThat((Integer) JsonPath.read(noneBody, "$.proposed.impression.uniqueViewers")).isZero();
+		assertThat((Object) JsonPath.read(noneBody, "$.proposed.impression.viewRate")).isNull();
+	}
+
+	@Test
+	@DisplayName("ROC-138: 노출 대비 조회율 = 고유 조회자 ÷ 고유 노출자. 노출이 없으면 null이고, 고른 기간 밖의 노출은 세지 않는다")
+	void impressionViewRate() throws Exception {
+		Owned noImpression = ownedProduct();
+		viewAndBuy(noImpression.product(), 40, 0, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		Owned allImpressed = ownedProduct();
+		List<UUID> viewers = viewAndBuy(allImpressed.product(), 40, 0, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		this.data.events(allImpressed.product(), viewers, "impression", kst(OCT_23, 11));
+
+		String noImpressionBody = okBody(metrics(noImpression));
+		String allImpressedBody = okBody(metrics(allImpressed, "from", "2026-10-23", "to", "2026-10-23"));
+		// 고른 기간 밖(10-23)의 노출은 세지 않는다
+		String outsideBody = okBody(metrics(allImpressed, "from", "2026-10-24", "to", "2026-11-11"));
+
+		assertThat((Integer) JsonPath.read(noImpressionBody, "$.proposed.impression.uniqueViewers")).isZero();
+		assertThat((Object) JsonPath.read(noImpressionBody, "$.proposed.impression.viewRate")).isNull();
+		assertThat((Integer) JsonPath.read(allImpressedBody, "$.proposed.impression.uniqueViewers")).isEqualTo(40);
+		assertThat(raw(allImpressedBody, "$.proposed.impression.viewRate")).isEqualTo("1");
+		assertThat((Integer) JsonPath.read(outsideBody, "$.proposed.impression.uniqueViewers")).isZero();
+	}
+
+	@Test
+	@DisplayName("ROC-138: 노출 대비 조회율은 자르지 않아 1을 넘을 수 있다")
+	void impressionViewRateAboveOne() throws Exception {
+		Owned owned = ownedProduct();
+		List<UUID> viewers = viewAndBuy(owned.product(), 40, 0, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		this.data.events(owned.product(), viewers.subList(0, 20), "impression", kst(OCT_23, 11));
+
+		String body = okBody(metrics(owned));
+
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(20);
+		assertThat(raw(body, "$.proposed.impression.viewRate")).isEqualTo("2");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 추이 칸이 1개면 previous는 null이다")
+	void previousIsNullWithOneCell() throws Exception {
+		Owned owned = ownedProduct();
+		viewAndBuy(owned.product(), 40, 10, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+
+		String body = okBody(metrics(owned, "from", "2026-10-23", "to", "2026-10-23"));
+
+		assertThat((List<Object>) JsonPath.read(body, "$.trend")).hasSize(1);
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed")).containsKey("previous");
+		assertThat((Object) JsonPath.read(body, "$.proposed.previous")).isNull();
+		assertThat((List<Object>) JsonPath.read(body, "$.proposed.trendIntervals")).hasSize(1);
+	}
+
+	@Test
+	@DisplayName("ROC-138: 조회 없는 구매 비율이 10%를 넘으면 WARN 로그(상품 ID·기간·비율·건수만)를 남기고, 정확히 10%면 남기지 않는다")
+	void collectionCheckWarnLog(CapturedOutput output) throws Exception {
+		Owned over = ownedProduct();
+		viewAndBuy(over.product(), 8, 8, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		List<UUID> buyersWithoutView = this.data.insertConsumers(2);
+		this.data.purchases(over.product(), buyersWithoutView, kst(OCT_23, 15));
+		Owned exact = ownedProduct();
+		viewAndBuy(exact.product(), 9, 9, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		this.data.purchases(exact.product(), this.data.insertConsumers(1), kst(OCT_23, 15));
+
+		String overBody = okBody(metrics(over));
+		okBody(metrics(exact));
+
+		String warn = output.getOut()
+			.lines()
+			.filter((line) -> line.contains("productId=" + over.product().id()))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("수집 점검 로그가 없다: " + over.product().id()));
+		assertThat(warn).contains("WARN", "수집 점검", "from=2026-10-22", "to=2026-11-11", "ratio=0.2",
+				"buyersWithoutView=2");
+		for (UUID consumer : buyersWithoutView) {
+			assertThat(output.getOut()).doesNotContain(consumer.toString());
+		}
+		assertThat(output.getOut()).doesNotContain("productId=" + exact.product().id());
+		// 응답에는 넣지 않는다
+		assertThat(overBody).doesNotContain("buyersWithoutView");
+	}
+
+	// ===== 도우미 =====
+
+	/**
+	 * 상승 시나리오: 10-23(첫 주) 20대·여 120명 조회·30명 구매, 11-10(마지막 주) 20대·남 90명 조회·22명 구매와 30대·여 60명 조회·48명 구매.
+	 * 전체 270명·100명(0.37). 노출은 조회자 270명과 조회하지 않은 230명(500명).
+	 */
+	private void insertRisingScenario(TestProduct product) {
+		List<UUID> first = viewAndBuy(product, 120, 30, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		List<UUID> men = viewAndBuy(product, 90, 22, NOV_10, AgeGroup.TWENTIES, Gender.MALE);
+		List<UUID> thirties = viewAndBuy(product, 60, 48, NOV_10, AgeGroup.THIRTIES, Gender.FEMALE);
+		this.data.events(product, first, "impression", kst(OCT_23, 11));
+		this.data.events(product, men, "impression", kst(NOV_10, 11));
+		this.data.events(product, thirties, "impression", kst(NOV_10, 11));
+		this.data.events(product, this.data.insertConsumers(230), "impression", kst(NOV_10, 11));
+	}
+
+	/** 그 날 12:00 KST에 그 고객군 소비자 viewers명이 조회하고, 그중 buyers명이 13:00에 구매한다. */
+	private List<UUID> viewAndBuy(TestProduct product, int viewers, int buyers, LocalDate date, AgeGroup ageGroup,
+			Gender gender) {
+		List<UUID> consumers = this.data.insertConsumers(viewers, ageGroup, gender);
+		this.data.events(product, consumers, "product_view", kst(date, 12));
+		if (buyers > 0) {
+			this.data.purchases(product, consumers.subList(0, buyers), kst(date, 13));
+		}
+		return consumers;
+	}
+
+	private Owned ownedProduct() {
+		UUID companyId = this.data.insertCompany();
+		return new Owned(companyId, this.data.insertListedProduct(companyId, LISTED_AT));
+	}
+
+	/** 소유 기업의 토큰으로 지표를 조회한다. params는 이름, 값, 이름, 값… 순서. */
+	private MvcResult metrics(Owned owned, String... params) throws Exception {
+		MockHttpServletRequestBuilder request = get("/api/v1/company/products/" + owned.product().id() + "/metrics")
+			.header(HttpHeaders.AUTHORIZATION,
+					"Bearer " + this.tokens.issueAccessToken(owned.companyId(), AccountRole.COMPANY));
+		for (int i = 0; i < params.length; i += 2) {
+			request.param(params[i], params[i + 1]);
+		}
+		return this.mvc.perform(request).andReturn();
+	}
+
+	/** JSON 숫자의 원문(0.54처럼 끝의 0을 지운 모양인지 본다). */
+	private static String raw(String body, String path) {
+		Object value = JsonPath.read(body, path);
+		return String.valueOf(value);
+	}
+
+	private static Instant kst(LocalDate date, int hour) {
+		return MetricsTestData.kst(date, LocalTime.of(hour, 0));
+	}
+
+	private static String okBody(MvcResult result) throws Exception {
+		String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+		assertThat(result.getResponse().getStatus()).as(body).isEqualTo(200);
+		return body;
+	}
+
+	private record Owned(UUID companyId, TestProduct product) {
+	}
+
+}

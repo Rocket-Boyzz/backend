@@ -38,6 +38,13 @@ class ConversionRateTests {
 		assertThat(ConversionRate.of(1, 0)).isNull();
 	}
 
+	@ParameterizedTest(name = "[{index}] {0} → {1}")
+	@CsvSource({ "0.10779, 0.108", "0.3344130, 0.334", "0.0625, 0.063", "0.9999999, 1", "0.0, 0", "1.5, 1.5" })
+	@DisplayName("ROC-138: 반올림 전 비율(윌슨 구간·노출 대비 조회율)도 전환율과 같이 소수 셋째 자리 HALF_UP 한 번, 끝의 0 제거다")
+	void roundsComputedRatioLikeConversionRate(double ratio, String expected) {
+		assertThat(ConversionRate.rounded(ratio).toString()).isEqualTo(expected);
+	}
+
 	@Test
 	@DisplayName("ROC-134: 1을 넘는 값(조회 범위 밖에서 조회한 구매자)도 지수 표기 없이 정수·소수로 돌려준다")
 	void aboveOneHasPlainScale() {

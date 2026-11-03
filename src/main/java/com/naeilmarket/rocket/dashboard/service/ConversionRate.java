@@ -28,9 +28,20 @@ public final class ConversionRate {
 		if (uniqueViewers == 0) {
 			return null;
 		}
-		BigDecimal rate = BigDecimal.valueOf(uniqueBuyers)
-			.divide(BigDecimal.valueOf(uniqueViewers), SCALE, RoundingMode.HALF_UP)
-			.stripTrailingZeros();
+		return plain(BigDecimal.valueOf(uniqueBuyers)
+			.divide(BigDecimal.valueOf(uniqueViewers), SCALE, RoundingMode.HALF_UP));
+	}
+
+	/**
+	 * 이미 계산한 비율(반올림 전 값)을 전환율과 같은 모양으로 반올림한다. 윌슨 구간·노출 대비 조회율(ROC-138)처럼 나눗셈 하나로 나오지 않는 0~1 값에
+	 * 쓴다. {@code double}은 {@link BigDecimal#valueOf(double)}(가장 짧은 10진 표기)로 바꾼 뒤 소수 셋째 자리 HALF_UP 한 번이다.
+	 */
+	static BigDecimal rounded(double ratio) {
+		return plain(BigDecimal.valueOf(ratio).setScale(SCALE, RoundingMode.HALF_UP));
+	}
+
+	private static BigDecimal plain(BigDecimal rounded) {
+		BigDecimal rate = rounded.stripTrailingZeros();
 		// 10.000을 지우면 1E+1이 되어 JSON에 지수 표기로 나간다. 정수 자리는 남긴다.
 		return (rate.scale() < 0) ? rate.setScale(0) : rate;
 	}

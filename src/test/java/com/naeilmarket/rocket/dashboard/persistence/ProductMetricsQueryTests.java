@@ -24,7 +24,7 @@ import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ROC-134 핵심 지표·ROC-135 추이·ROC-136 고객군 집계 SQL이 V1 인덱스 {@code behaviorEvent ("productId", "eventType", "occurredAt")}를 쓸 수 있는 모양인지
+ * ROC-134 핵심 지표·ROC-135 추이·ROC-136 고객군·ROC-138 수집 점검 집계 SQL이 V1 인덱스 {@code behaviorEvent ("productId", "eventType", "occurredAt")}를 쓸 수 있는 모양인지
  * 본다(대시보드 3초, NFR-010). 테스트 DB는 행이 적어 플래너가 순차 탐색을 고를 수 있으므로, 이 트랜잭션에서만 순차 탐색을 끄고 계획을 본다.
  * 조건 컬럼에 함수·형 변환을 씌우면 인덱스를 쓸 수 없어 이 테스트가 실패한다.
  */
@@ -41,7 +41,7 @@ class ProductMetricsQueryTests {
 	private PlatformTransactionManager transactionManager;
 
 	@Test
-	@DisplayName("ROC-134: 핵심 지표 SQL은 상품·이벤트 종류·발생 시각 인덱스로 찾고 표 전체를 읽지 않는다")
+	@DisplayName("ROC-134·138: 핵심 지표 SQL은 노출(impression)을 더해 세도 상품·이벤트 종류·발생 시각 인덱스로 찾고 표 전체를 읽지 않는다")
 	void coreSqlUsesProductEventTypeOccurredAtIndex() {
 		List<String> plan = new TransactionTemplate(this.transactionManager).execute((status) -> {
 			this.jdbc.execute("set local enable_seqscan = off");
@@ -61,6 +61,23 @@ class ProductMetricsQueryTests {
 			return new NamedParameterJdbcTemplate(this.jdbc).queryForList("explain " + ProductMetricsQuery.trendSql(),
 					ProductMetricsQuery.trendParameters(UUID.randomUUID(), Instant.parse("2026-10-25T15:00:00Z"),
 							Instant.parse("2026-11-08T15:00:00Z"), MetricsUnit.WEEK, Duration.ofDays(7)),
+					String.class);
+		});
+
+		String text = String.join("\n", plan);
+		assertThat(text).as(text).doesNotContain("Seq Scan");
+		assertThat(Pattern.compile(Pattern.quote(INDEX)).matcher(text).results().count()).as(text).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-138: 수집 점검 SQL은 구매·조회를 읽는 두 곳 모두 상품·이벤트 종류·발생 시각 인덱스로 찾고 표 전체를 읽지 않는다")
+	void buyersWithoutViewSqlUsesProductEventTypeOccurredAtIndex() {
+		List<String> plan = new TransactionTemplate(this.transactionManager).execute((status) -> {
+			this.jdbc.execute("set local enable_seqscan = off");
+			return new NamedParameterJdbcTemplate(this.jdbc).queryForList(
+					"explain " + ProductMetricsQuery.buyersWithoutViewSql(),
+					ProductMetricsQuery.buyersWithoutViewParameters(UUID.randomUUID(),
+							Instant.parse("2026-10-25T15:00:00Z"), Instant.parse("2026-11-08T15:00:00Z")),
 					String.class);
 		});
 

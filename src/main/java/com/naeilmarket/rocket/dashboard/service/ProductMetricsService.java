@@ -11,6 +11,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -29,8 +31,9 @@ import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
 
 /**
- * 상품·기간별 핵심 지표, 일·주 추이, 고객군, 소표본 여부(API 명세서 §10, FR-032~036, BR-007~010, 지표 정의 초안 ROC-157, ADR
- * 2026-11-02-dashboard-core-metrics·2026-11-02-dashboard-trend·2026-11-02-dashboard-segments·2026-11-02-dashboard-small-sample).
+ * 상품·기간별 핵심 지표, 일·주 추이, 고객군, 소표본 여부, 서버 판정(API 명세서 §10, FR-032~036, BR-007~010, 지표 정의 초안 ROC-157, ADR
+ * 2026-11-02-dashboard-core-metrics·2026-11-02-dashboard-trend·2026-11-02-dashboard-segments·2026-11-02-dashboard-small-sample·
+ * 2026-11-03-dashboard-judgements).
  *
  * <p>
  * 지킬 것:
@@ -48,6 +51,11 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * 겹치지 않으면 고객군 SQL을 부르지 않고 세 배열이 빈 객체다.</li>
  * <li>소표본({@code smallSample})은 상품 전체({@code core})·추이 칸·고객군 칸마다 따로 {@link SmallSampleRule}로 판단한다. 데이터 없음이면
  * {@code core.smallSample}은 {@code true}다(고유 조회자 0명).</li>
+ * <li>서버 판정({@code proposed}, ROC-138)은 {@link ProposedMetricsBuilder}가 이미 센 값으로 만든다. 기간 추이 판정은 늘 주 칸으로 하므로
+ * {@code unit=day}이고 데이터가 있으면 주 칸 추이 SQL을 한 번 더 부른다.</li>
+ * <li>수집 점검(ROC-138): 데이터가 있고 고유 구매자가 있으면 조회 없는 구매자를 세서 비율이 기준({@link CollectionCheckRule})을 넘을 때 WARN
+ * 로그만 남긴다. 응답에 넣지 않고, 로그에는 상품 ID·기간·비율·건수만 쓴다(소비자 ID 등 개인 단위 값 없음).</li>
+ * <li>쿼리는 최대 5개다(core, trend, 주 칸 trend, segments, 수집 점검). 대시보드 지표 API 3초(NFR-010).</li>
  * </ul>
  */
 @Service
@@ -57,6 +65,8 @@ public class ProductMetricsService {
 	static final String COLLECTION_BASIS = "로그인한 소비자의 상세 조회·가상 구매";
 
 	private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+
+	private static final Logger logger = LoggerFactory.getLogger(ProductMetricsService.class);
 
 	private final ProductRepository products;
 
@@ -68,14 +78,20 @@ public class ProductMetricsService {
 
 	private final SmallSampleRule smallSample;
 
+	private final ProposedMetricsBuilder proposed;
+
+	private final CollectionCheckRule collectionCheck;
+
 	/**
 	 * @param trendConversionWindow 추이의 전환 기간(초안 3.4절, 기본 7일). 칸 안 첫 조회 시각 이상, 첫 조회 + 이 기간 미만의 구매를 전환으로
 	 * 본다
 	 * @param smallSample 소표본 판정(ROC-137). 기준값은 설정 {@code rocket.dashboard.small-sample-viewers}
+	 * @param proposed 서버 판정 묶음(ROC-138)
+	 * @param collectionCheck 수집 점검 기준(ROC-138)
 	 */
 	public ProductMetricsService(ProductRepository products, ProductMetricsQuery query, Clock clock,
 			@Value("${rocket.dashboard.trend-conversion-window}") Duration trendConversionWindow,
-			SmallSampleRule smallSample) {
+			SmallSampleRule smallSample, ProposedMetricsBuilder proposed, CollectionCheckRule collectionCheck) {
 		if (trendConversionWindow == null || trendConversionWindow.isNegative() || trendConversionWindow.isZero()) {
 			throw new IllegalArgumentException(
 					"rocket.dashboard.trend-conversion-window는 0보다 큰 기간이어야 한다: " + trendConversionWindow);
@@ -85,17 +101,19 @@ public class ProductMetricsService {
 		this.clock = clock;
 		this.trendConversionWindow = trendConversionWindow;
 		this.smallSample = smallSample;
+		this.proposed = proposed;
+		this.collectionCheck = collectionCheck;
 	}
 
 	/**
-	 * 자사 상품의 핵심 지표, 추이, 고객군.
+	 * 자사 상품의 핵심 지표, 추이, 고객군, 서버 판정.
 	 * @param from 시작일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 시작(진열일)
 	 * @param to 종료일 {@code YYYY-MM-DD}(KST, 포함). 비어 있으면 운영 기간 끝(오늘, 내린 상품은 내린 날 = {@code hiddenAt}의 KST 날짜)
 	 * @param unit {@code day}(비어 있으면)·{@code week}. 추이 칸의 단위이고 응답 {@code range.unit}에 돌려준다
 	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code PRODUCT_NOT_FOUND}, 403
 	 * {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_RANGE}, 400 {@code INVALID_INPUT}
 	 */
-	// core·trend·segments 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합과 고객군 축별 고유 수의 합이 core와 어긋나지 않게 한다
+	// core·trend·segments·수집 점검 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합과 고객군 축별 고유 수의 합이 core와 어긋나지 않게 한다
 	// (READ COMMITTED면 쿼리 사이에 들어온 이벤트가 한쪽에만 잡힐 수 있다). 읽기 전용이라 PostgreSQL REPEATABLE READ에서 직렬화 실패가 나지
 	// 않는다.
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -118,7 +136,10 @@ public class ProductMetricsService {
 			.orElse(CoreCounts.NONE);
 		Optional<KstDateRange> withEvents = counted.filter((range) -> counts.hasEvents());
 		List<TrendPoint> trend = withEvents.map((range) -> trend(product, range, metricsUnit)).orElse(List.of());
+		List<TrendPoint> weekTrend = (metricsUnit == MetricsUnit.WEEK) ? trend
+				: withEvents.map((range) -> trend(product, range, MetricsUnit.WEEK)).orElse(List.of());
 		Segments segments = withEvents.map((range) -> segments(product, range)).orElse(Segments.EMPTY);
+		withEvents.ifPresent((range) -> checkCollection(product, range, counts));
 		KstDateRange shown = counted.orElse(requested);
 
 		return new ProductMetricsResponse(product.getId(),
@@ -127,12 +148,29 @@ public class ProductMetricsService {
 				new ProductMetricsResponse.CollectionInfo(product.getListedAt(), COLLECTION_BASIS),
 				new ProductMetricsResponse.Core(counts.views(), counts.purchases(), counts.uniqueViewers(),
 						counts.uniqueBuyers(), this.smallSample.isSmallSample(counts.uniqueViewers())),
-				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments);
+				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments,
+				this.proposed.build(counts, trend, weekTrend, segments));
 	}
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {
 		return TrendCells.fill(range, unit, this.query.countTrend(product.getId(), range.startInclusive(),
 				range.endExclusive(), unit, this.trendConversionWindow), this.smallSample);
+	}
+
+	/**
+	 * 수집 점검(ROC-138). 고유 구매자가 없으면 SQL을 부르지 않는다. 로그에는 상품 ID·기간·비율·건수만 쓴다(소비자 ID를 쓰지 않는다).
+	 */
+	private void checkCollection(Product product, KstDateRange range, CoreCounts counts) {
+		if (counts.uniqueBuyers() <= 0) {
+			return;
+		}
+		long buyersWithoutView = this.query.countBuyersWithoutView(product.getId(), range.startInclusive(),
+				range.endExclusive());
+		if (this.collectionCheck.exceeds(buyersWithoutView, counts.uniqueBuyers())) {
+			logger.warn("수집 점검: 조회 없는 구매 비율이 기준을 넘었습니다 productId={} from={} to={} ratio={} buyersWithoutView={}",
+					product.getId(), range.from(), range.to(),
+					this.collectionCheck.ratio(buyersWithoutView, counts.uniqueBuyers()), buyersWithoutView);
+		}
 	}
 
 	private Segments segments(Product product, KstDateRange range) {

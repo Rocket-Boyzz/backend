@@ -108,9 +108,9 @@ class ProductMetricsApiTests {
 
 		String body = okBody(metrics(owned));
 
-		// trend는 ROC-135(ProductTrendApiTests), segments는 ROC-136(ProductSegmentsApiTests)이 더했다
+		// trend는 ROC-135(ProductTrendApiTests), segments는 ROC-136(ProductSegmentsApiTests), proposed는 ROC-138(ProductJudgementsApiTests)이 더했다
 		assertThat((Map<String, Object>) JsonPath.read(body, "$")).containsOnlyKeys("productId", "range", "collection",
-				"core", "conversionRate", "trend", "segments");
+				"core", "conversionRate", "trend", "segments", "proposed");
 		assertThat((String) JsonPath.read(body, "$.productId")).isEqualTo(owned.product().id().toString());
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.range")).containsExactlyInAnyOrderEntriesOf(
 				Map.of("from", "2026-10-26", "to", "2026-11-08", "unit", "day", "timezone", "Asia/Seoul"));
@@ -199,7 +199,10 @@ class ProductMetricsApiTests {
 
 		assertCore(body, 2, 1, 2, 1);
 		assertThat(rate(body)).isEqualByComparingTo("0.5");
-		assertThat(body.toLowerCase()).doesNotContain("cart").doesNotContain("impression");
+		assertThat(body.toLowerCase()).doesNotContain("cart");
+		// 노출은 ROC-138부터 서버 판정의 노출 대비 조회율(proposed.impression, FR-047)에만 센다. core·전환율에는 쓰지 않는다
+		assertThat((Map<String, Object>) JsonPath.read(body, "$")).doesNotContainKey("impression");
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(2);
 	}
 
 	@Test

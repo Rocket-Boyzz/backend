@@ -8,7 +8,8 @@ import java.util.UUID;
 
 /**
  * 상품 지표 응답(API 명세서 §10, 지표 정의 초안 ROC-157 7절). 핵심 지표(ROC-134), 일·주 추이 {@code trend}(ROC-135), 고객군
- * {@code segments}(ROC-136)를 싣고, 상품 전체·추이 칸·고객군 칸마다 소표본 여부 {@code smallSample}(ROC-137)을 싣는다.
+ * {@code segments}(ROC-136)를 싣고, 상품 전체·추이 칸·고객군 칸마다 소표본 여부 {@code smallSample}(ROC-137)을 싣는다. 서버 판정(윌슨 구간,
+ * 표본 단계, 핵심 타깃, 기간 추이, 판정 카드)은 {@code proposed}(ROC-138)에 싣는다.
  *
  * <p>
  * 데이터 없음(기간 안 {@code product_view}·{@code virtual_purchase} 0건, 또는 운영 기간과 겹치지 않음, 초안 5.3절)이면 {@code core} 값은
@@ -21,9 +22,10 @@ import java.util.UUID;
  * @param trend {@code range.unit}(일·주) 칸의 추이. 날짜 오름차순. 데이터 없음(기간 안 조회·구매 0건)이거나 운영 기간과 겹치지 않으면 빈
  * 배열이다
  * @param segments 연령대·성별·연령대×성별 고객군. 데이터 없음이거나 운영 기간과 겹치지 않으면 세 배열이 빈 객체({@link Segments#EMPTY})다
+ * @param proposed 서버 판정 묶음(ROC-138, 공통 ADR-029·040 제안). 늘 객체다. 계산할 수 없는 값은 {@code null}, 배열은 빈 배열이다
  */
 public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo collection, Core core,
-		BigDecimal conversionRate, List<TrendPoint> trend, Segments segments) {
+		BigDecimal conversionRate, List<TrendPoint> trend, Segments segments, Proposed proposed) {
 
 	/**
 	 * 실제로 계산한 기간(Asia/Seoul 날짜, 양 끝 포함). 요청 기간이 운영 기간과 겹치지 않으면 요청 기간 그대로다.
@@ -92,6 +94,92 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 */
 	public record SegmentPoint(String group, long uniqueViewers, long uniqueBuyers, BigDecimal rate,
 			boolean smallSample) {
+	}
+
+	/**
+	 * 서버 판정 묶음(ROC-138, 공통 ADR-029·040 제안, ADR 2026-11-03-dashboard-judgements). 필드 이름은 frontend
+	 * {@code ProposedDashboardMetrics}(design/ROC-57)를 따른다. 판정 기준값(30·100명, 1.2배)은 제안값이라 설정이고, 문구는 임시다.
+	 * 카테고리 대비({@code categoryBaseline}, ROC-161)·가격 위치({@code pricePosition}, ROC-123)·한 줄 요약({@code summary})은 넣지 않는다.
+	 *
+	 * <p>
+	 * 비율·구간 값은 모두 0~1이고 {@link #conversionRate()}와 같은 반올림이다. 판정 비교는 반올림 전 값으로 한다.
+	 * @param conversionInterval 상품 전체 전환율(고유 구매자 ÷ 고유 조회자)의 윌슨 95% 구간. 고유 조회자 0명이면 {@code null}
+	 * @param previous 직전 칸 = 응답 {@code trend}(요청 {@code unit})의 끝에서 두 번째 칸. 칸이 2개 미만이면 {@code null}
+	 * @param impression 노출과 노출 대비 조회율
+	 * @param sample 표본 충분도(상품 전체 고유 조회자, 고른 기간 기준 ADR-039)
+	 * @param trendIntervals 응답 {@code trend}의 칸마다 전환율(전환한 조회자 ÷ 고유 조회자) 윌슨 95% 구간. {@code trend}와 같은 순서·개수
+	 * @param segmentIntervals 연령대 5칸 다음 성별 2칸의 전환율 윌슨 95% 구간(연령대×성별 제외, frontend 주석). {@code segments}가 비면 빈 배열
+	 * @param keyTargetGroups 핵심 타깃 후보 고객군 이름. 연령대 → 성별 → 연령대×성별 순서. 없으면 빈 배열
+	 * @param judgements 판정 카드. 늘 3장이고 순서는 sample → trend → target
+	 */
+	public record Proposed(Interval conversionInterval, Previous previous, Impression impression, Sample sample,
+			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals, List<String> keyTargetGroups,
+			List<JudgementCard> judgements) {
+	}
+
+	/** 윌슨 95% 구간(0~1). */
+	public record Interval(BigDecimal lower, BigDecimal upper) {
+	}
+
+	/**
+	 * 추이 칸 하나의 윌슨 95% 구간. {@code period}로 {@code trend} 칸과 짝짓는다.
+	 * @param lower 칸의 고유 조회자가 0명이면 {@code null}
+	 * @param upper 칸의 고유 조회자가 0명이면 {@code null}
+	 */
+	public record PeriodInterval(LocalDate period, BigDecimal lower, BigDecimal upper) {
+	}
+
+	/**
+	 * 고객군 칸 하나의 윌슨 95% 구간. {@code group}으로 {@code segments} 칸과 짝짓는다.
+	 * @param lower 칸의 고유 조회자가 0명이면 {@code null}
+	 * @param upper 칸의 고유 조회자가 0명이면 {@code null}
+	 */
+	public record GroupInterval(String group, BigDecimal lower, BigDecimal upper) {
+	}
+
+	/**
+	 * 직전 칸(주 단위는 직전 주, 일 단위는 전날)의 값. 카드의 변화량 줄에 쓴다. 값은 그 {@code trend} 칸 그대로다.
+	 * @param conversionRate 그 칸의 전환율. 조회자 0명이면 {@code null}
+	 * @param uniqueBuyers 그 칸의 전환한 조회자({@link TrendPoint#uniqueBuyers()}와 같은 뜻, {@code core}와 다름)
+	 * @param viewRate 칸별 노출 집계가 없어 늘 {@code null}이다(ADR 미정 항목)
+	 */
+	public record Previous(BigDecimal conversionRate, long uniqueBuyers, long uniqueViewers, BigDecimal viewRate) {
+	}
+
+	/**
+	 * 노출(목록·검색 등에서 상품이 보인 것, {@code impression} 이벤트).
+	 * @param uniqueViewers <b>고유 노출자</b> 수 = 기간 안 {@code impression} 이벤트의 서로 다른 소비자 수. 이름은 frontend 타입을 따랐지만
+	 * {@link Core#uniqueViewers()}(상세 조회자)와 뜻이 다르다
+	 * @param viewRate 노출 대비 조회율 = {@code core.uniqueViewers} ÷ 고유 노출자(참고 지표, FR-047). 노출자 0명이면 {@code null}. 목록 노출
+	 * 없이 상세로 들어온 조회자가 있으면 1을 넘을 수 있고 자르지 않는다
+	 */
+	public record Impression(long uniqueViewers, BigDecimal viewRate) {
+	}
+
+	/**
+	 * 공통 판정 형식(공통 ADR-040 제안 {@code { tone, label }})에 코드 값을 더한 것.
+	 * @param code 판정 코드(예: judgeable·rising·candidates). 문구가 바뀌어도 그대로다
+	 * @param tone positive·neutral·caution·negative
+	 * @param label 화면 문구(임시)
+	 */
+	public record Judgement(String code, String tone, String label) {
+	}
+
+	/**
+	 * 표본 충분도. 조회자 수 카드의 보조 줄.
+	 * @param label 예: "표본 판정 가능 (100명 이상)"(임시)
+	 * @param shortLabel 모바일 짧은 문구 = {@code judgement.label}
+	 */
+	public record Sample(Judgement judgement, String label, String shortLabel) {
+	}
+
+	/**
+	 * 판정 카드(공통 ADR-040·037 제안).
+	 * @param key sample·trend·target
+	 * @param label 카드 제목(임시)
+	 * @param basis 판정 근거 문장(서버 문장, 임시)
+	 */
+	public record JudgementCard(String key, String label, Judgement judgement, String basis) {
 	}
 
 }

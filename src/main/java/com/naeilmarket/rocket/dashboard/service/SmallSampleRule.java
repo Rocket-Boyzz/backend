@@ -37,4 +37,9 @@ public final class SmallSampleRule {
 		return uniqueViewers < this.minViewers;
 	}
 
+	/** 기준값. 표본 단계·핵심 타깃(ROC-138)이 같은 경계를 쓰고, 판정 카드 문장의 숫자("30명 미만")를 만든다. */
+	public int minViewers() {
+		return this.minViewers;
+	}
+
 }
