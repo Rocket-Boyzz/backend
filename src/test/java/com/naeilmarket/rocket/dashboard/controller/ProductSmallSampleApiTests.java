@@ -30,6 +30,8 @@ import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
+import com.naeilmarket.rocket.consumer.entity.AgeGroup;
+import com.naeilmarket.rocket.consumer.entity.Gender;
 import com.naeilmarket.rocket.dashboard.MetricsTestData;
 import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
 import com.naeilmarket.rocket.support.MutableClock;
@@ -215,9 +217,27 @@ class ProductSmallSampleApiTests {
 		assertThat((Boolean) JsonPath.read(body, "$.trend[0].smallSample")).isTrue();
 	}
 
+	@Test
+	@DisplayName("ROC-137: 고객군 칸도 그 칸의 고유 조회자로 따로 판단한다. 30대·여 30명은 소표본이 아니고 20대·남 29명과 조회자 0명 칸은 소표본이다")
+	void segmentSmallSampleBoundary() throws Exception {
+		Owned owned = ownedProduct();
+		insertViewers(owned.product(), 30, OCT_27, AgeGroup.THIRTIES, Gender.FEMALE);
+		insertViewers(owned.product(), 29, OCT_27, AgeGroup.TWENTIES, Gender.MALE);
+
+		String body = okBody(metrics(owned));
+
+		assertThat((Boolean) JsonPath.read(body, "$.core.smallSample")).isFalse();
+		assertThat(smallSampleByGroup(body, "ageGroup")).containsExactly(Map.entry("10대", true),
+				Map.entry("20대", true), Map.entry("30대", false), Map.entry("40대", true), Map.entry("50대+", true));
+		assertThat(smallSampleByGroup(body, "gender")).containsExactly(Map.entry("여", false), Map.entry("남", true));
+		assertThat(smallSampleByGroup(body, "ageGroupGender")).contains(Map.entry("30대·여", false),
+				Map.entry("20대·남", true), Map.entry("10대·여", true));
+		assertThat(smallSampleByGroup(body, "ageGroupGender")).hasSize(10);
+	}
+
 	// ===== 도우미 =====
 
-	/** 데이터 없음 응답(초안 5.3절). 고객군({@code segments}, ROC-136)은 아직 응답에 없다. */
+	/** 데이터 없음 응답(초안 5.3절). 고객군({@code segments})은 세 배열이 빈 객체다. */
 	private static void assertNoData(String body) {
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.core")).as(body)
 			.containsExactlyInAnyOrderEntriesOf(Map.of("views", 0, "purchases", 0, "uniqueViewers", 0, "uniqueBuyers", 0,
@@ -226,17 +246,33 @@ class ProductSmallSampleApiTests {
 		assertThat((Object) JsonPath.read(body, "$.conversionRate")).isNull();
 		assertThat((Map<String, Object>) JsonPath.read(body, "$")).containsKey("trend");
 		assertThat((List<Object>) JsonPath.read(body, "$.trend")).isEmpty();
+		for (String axis : List.of("ageGroup", "gender", "ageGroupGender")) {
+			assertThat((List<Object>) JsonPath.read(body, "$.segments." + axis)).as(axis).isEmpty();
+		}
 	}
 
 	/** 그 날 12:00 KST에 서로 다른 소비자 n명이 한 번씩 조회한다. */
 	private List<UUID> insertViewers(TestProduct product, int n, LocalDate date) {
+		return insertViewers(product, n, date, MetricsTestData.DEFAULT_AGE_GROUP, MetricsTestData.DEFAULT_GENDER);
+	}
+
+	/** 그 날 12:00 KST에 그 연령대·성별의 서로 다른 소비자 n명이 한 번씩 조회한다. */
+	private List<UUID> insertViewers(TestProduct product, int n, LocalDate date, AgeGroup ageGroup, Gender gender) {
 		List<UUID> consumers = new ArrayList<>();
 		for (int i = 0; i < n; i++) {
-			UUID consumer = this.data.insertConsumer();
+			UUID consumer = this.data.insertConsumer(ageGroup, gender);
 			this.data.view(product, consumer, kst(date, 12));
 			consumers.add(consumer);
 		}
 		return consumers;
+	}
+
+	/** 고객군 축의 group → smallSample(순서 유지). */
+	private static List<Map.Entry<String, Boolean>> smallSampleByGroup(String body, String axis) {
+		List<Map<String, Object>> items = JsonPath.read(body, "$.segments." + axis);
+		return items.stream()
+			.map((item) -> Map.entry((String) item.get("group"), (Boolean) item.get("smallSample")))
+			.toList();
 	}
 
 	/** trend 칸의 period → smallSample(순서 유지). */
