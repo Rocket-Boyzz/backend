@@ -459,4 +459,4 @@ src/test/java/com/naeilmarket/rocket/        main과 같은 패키지에 둡니�
 
 설계 문서(데이터 스키마·아키텍처) 기준으로 다음 의존성이 더 필요합니다.
 
-- Spring Data Redis(AI 작업 상태·중복 요청 방지), RestClient(AI 서버 호출)
+- RestClient(AI 서버 호출). AI 작업 상태·인사이트 중복 요청 확인은 Redis 없이 서버 메모리(TTL)로 한다(공통 ADR-043)
