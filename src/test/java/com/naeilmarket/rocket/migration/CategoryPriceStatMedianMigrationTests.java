@@ -8,6 +8,7 @@ import javax.sql.DataSource;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,7 +54,7 @@ class CategoryPriceStatMedianMigrationTests {
 	}
 
 	@Test
-	@DisplayName("ROC-123: V9 전 insufficient 행은 그대로 남고 medianPrice는 NULL이다")
+	@DisplayName("ROC-123: V9 전 가격 칸이 모두 NULL인 insufficient 행은 그대로 남고 medianPrice는 NULL이다")
 	void keepsExistingInsufficientRows() {
 		int categoryId = insertCategory();
 		UUID id = this.jdbc.queryForObject("""
@@ -68,6 +69,31 @@ class CategoryPriceStatMedianMigrationTests {
 				""".formatted(SCHEMA), id)).containsEntry("sampleCount", 2)
 			.containsEntry("medianPrice", null)
 			.containsEntry("status", "insufficient");
+	}
+
+	@Test
+	@DisplayName("ROC-123: V9 전 가격이 든 행(V1 방식 ok 행, 참고 범위만 있는 insufficient 행)이 있으면 V9가 실패하고 V8에 머문다")
+	void failsWhenPreV9RowsHavePrices() {
+		int categoryId = insertCategory();
+		// V1 CHECK는 avgPrice만 봐서 두 행 모두 V8까지는 들어간다.
+		insertPreV9Stat(categoryId, "ok", "1700", "1370", "1888");
+		insertPreV9Stat(categoryId, "insufficient", "null", "1370", "null");
+
+		assertThatThrownBy(() -> flyway().load().migrate()).isInstanceOf(FlywayException.class)
+			.hasMessageContaining("categoryPriceStat_prices_check");
+		assertThat(currentVersion()).isEqualTo("8");
+		assertThat(this.jdbc.queryForObject("select count(*) from %s.\"categoryPriceStat\"".formatted(SCHEMA),
+				Integer.class)).as("행을 지우지 않는다").isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-123: V9 전 참고 범위만 든 insufficient 행 하나만 있어도 V9가 실패한다")
+	void failsWhenPreV9InsufficientRowHasPrice() {
+		insertPreV9Stat(insertCategory(), "insufficient", "null", "null", "2000");
+
+		assertThatThrownBy(() -> flyway().load().migrate()).isInstanceOf(FlywayException.class)
+			.hasMessageContaining("categoryPriceStat_prices_check");
+		assertThat(currentVersion()).isEqualTo("8");
 	}
 
 	@Test
@@ -144,6 +170,19 @@ class CategoryPriceStatMedianMigrationTests {
 				  "refHighPrice", "avgPrice", "sampleProductIds", "methodVersion", status)
 				values (?, 13, %s, %s, %s, %s, '{}', 'v1-per100-median-iqr', ?)
 				""".formatted(SCHEMA, median, low, high, avg), categoryId, status);
+	}
+
+	/** V8 모양(medianPrice 없음)으로 통계 행을 넣는다. */
+	private void insertPreV9Stat(int categoryId, String status, String avg, String low, String high) {
+		this.jdbc.update("""
+				insert into %s."categoryPriceStat" ("categoryId", "sampleCount", "avgPrice", "refLowPrice", "refHighPrice",
+				  "sampleProductIds", "methodVersion", status)
+				values (?, 13, %s, %s, %s, '{}', 'v0', ?)
+				""".formatted(SCHEMA, avg, low, high), categoryId, status);
+	}
+
+	private String currentVersion() {
+		return flyway().load().info().current().getVersion().getVersion();
 	}
 
 	private int insertCategory() {
