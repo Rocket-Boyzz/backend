@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.bdd;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -285,6 +286,24 @@ public class DashboardSteps {
 	 * 문장의 두 고객군(연령대·성별)을 뺀 나머지 연령대×성별 고객군마다 소비자 한 명이 배경의 발생 시각에 한 번 조회한다. 두 고객군이 같으면
 	 * 문장이 뜻하는 "두 칸"이 아니므로 실패한다.
 	 */
+	/**
+	 * TC-DASH-010: 소표본 판정 대상(상품 전체·추이 주 칸·연령대×성별 고객군)의 고유 조회자를 n명 넣는다(ROC-137). 상품 전체는 기본 연령대·성별
+	 * 소비자가 배경 다음 날에 조회하고, 주 칸은 그 주 화요일 정오(KST), 고객군은 그 연령대·성별 소비자가 배경 다음 날에 조회한다.
+	 */
+	@Given("상품 {word}의 {smallSampleTarget}의 고유 조회자가 {int}명이고")
+	public void smallSampleTargetViewers(String product, SmallSampleTarget target, int count) {
+		TestProduct targetProduct = product(product);
+		Instant viewedAt = (target.week() != null) ? MetricsTestData.kst(target.week().plusDays(1), NOON) : this.eventTime;
+		for (int i = 0; i < count; i++) {
+			UUID consumerId = (target.profile() != null)
+					? data().insertConsumer(target.profile().ageGroup(), target.profile().gender())
+					: data().insertConsumer();
+			data().view(targetProduct, consumerId, viewedAt);
+			this.viewers.add(consumerId);
+		}
+		this.currentProduct = targetProduct;
+	}
+
 	@Given("상품 {word}의 고유 조회자 중 {consumerProfile}과 {consumerProfile}이 한 명도 없고")
 	public void viewersExceptProfiles(String product, ConsumerProfile first, ConsumerProfile second) {
 		assertThat(first).as("조회자가 없는 두 고객군").isNotEqualTo(second);
@@ -501,6 +520,52 @@ public class DashboardSteps {
 			assertThat(cell).as(group + " 칸의 소표본 smallSample(ROC-137)").containsKey("smallSample");
 			assertThat(cell.get("smallSample")).as(group + " smallSample").isEqualTo(Boolean.TRUE);
 		}
+	}
+
+	/**
+	 * TC-DASH-010: 앞 문장(대시보드 조회)의 그 대상 {@code smallSample}. 상품 전체는 {@code core}, 고객군은
+	 * {@code segments.ageGroupGender}의 그 칸, 주 칸은 같은 기업·상품을 주 단위로 다시 조회한 {@code trend}의 그 주 칸을 본다.
+	 */
+	@Then("그 {smallSampleTarget}의 소표본 여부는 {yesNo}이다")
+	public void smallSampleOf(SmallSampleTarget target, boolean expected) throws Exception {
+		Object actual;
+		if (target.profile() != null) {
+			actual = segmentCell("ageGroupGender", target.group()).get("smallSample");
+		}
+		else if (target.week() != null) {
+			String body = okBody(requestMetrics(this.readerCompany, this.readProduct, "unit", MetricsUnit.WEEK.value()));
+			List<Object> found = JsonPath.read(body, "$.trend[?(@.period == '" + target.week() + "')].smallSample");
+			assertThat(found).as(target.week() + " 주 칸: " + body).hasSize(1);
+			actual = found.get(0);
+		}
+		else {
+			actual = JsonPath.read(okBody(), "$.core.smallSample");
+		}
+		assertThat(actual).as(target.label() + " smallSample").isEqualTo(expected);
+	}
+
+	/** TC-DASH-010의 소표본 판정 대상: "상품 전체", "2026-10-26 주"(그 주 월요일), "30대·여 고객군". */
+	@ParameterType("상품 전체|\\d{4}-\\d{2}-\\d{2} 주|(?:10대|20대|30대|40대|50대\\+)·(?:여|남) 고객군")
+	public SmallSampleTarget smallSampleTarget(String label) {
+		if ("상품 전체".equals(label)) {
+			return new SmallSampleTarget(label, null, null, null);
+		}
+		if (label.endsWith(" 주")) {
+			LocalDate monday = LocalDate.parse(label.substring(0, label.length() - " 주".length()));
+			assertThat(monday.getDayOfWeek()).as(label + "은 월요일이어야 한다").isEqualTo(DayOfWeek.MONDAY);
+			return new SmallSampleTarget(label, monday, null, null);
+		}
+		String group = label.substring(0, label.length() - " 고객군".length());
+		String[] parts = group.split("·");
+		AgeGroup ageGroup = AgeGroup.fromLabel(parts[0]).orElseThrow(() -> new AssertionError("모르는 연령대: " + parts[0]));
+		Gender gender = "남".equals(parts[1]) ? Gender.MALE : Gender.FEMALE;
+		return new SmallSampleTarget(label, null, new ConsumerProfile(ageGroup, gender), group);
+	}
+
+	/** "예"·"아니오". */
+	@ParameterType("예|아니오")
+	public boolean yesNo(String value) {
+		return "예".equals(value);
 	}
 
 	@Then("그 조회는 {date} 일별 값과 {date} 주별 값에 포함된다")
@@ -744,6 +809,13 @@ public class DashboardSteps {
 
 	/** 문장의 "30대 여성" 같은 소비자 연령대·성별. */
 	public record ConsumerProfile(AgeGroup ageGroup, Gender gender) {
+	}
+
+	/**
+	 * TC-DASH-010의 소표본 판정 대상. 셋 중 하나만 채운다: 상품 전체는 모두 {@code null}, 주 칸은 {@code week}(월요일), 고객군은
+	 * {@code profile}과 {@code group}(예: 30대·여).
+	 */
+	public record SmallSampleTarget(String label, LocalDate week, ConsumerProfile profile, String group) {
 	}
 
 	/** 추이 표 한 줄. 전환율은 원문 문자열이고 빈 값이면 {@code null}이다. */

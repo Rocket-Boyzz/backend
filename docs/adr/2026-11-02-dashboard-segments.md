@@ -1,6 +1,6 @@
 # 상품 지표의 고객군: GET /company/products/{productId}/metrics의 segments 산식·칸·순서·데이터 없음 모양
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md): 고객군 칸 `smallSample`)
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: 문주현
@@ -17,7 +17,7 @@ API 명세서 §10 응답 예에는 `segments`가 있고 칸마다 `smallSample`
 ### 응답
 - 응답 끝에 `segments` 객체를 더한다: `{ "ageGroup": [...], "gender": [...], "ageGroupGender": [...] }`.
 - 칸 필드는 `group`, `uniqueViewers`, `uniqueBuyers`, `rate` 네 개다. 비율 키는 `rate`다(`conversionRate`가 아님, 초안 7절).
-- `smallSample`은 넣지 않는다(아래 "넣지 않은 것").
+- `smallSample`은 넣지 않는다(아래 "넣지 않은 것"). → ROC-137에서 대체: 고객군 칸마다 `smallSample`을 더했다([`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)).
 
 ### 산식 (초안 2절, core와 같음)
 조회 범위 R(요청 기간 중 운영 기간과 겹친 계산 기간), 고객군 G에 대해:
@@ -49,7 +49,7 @@ API 명세서 §10 응답 예에는 `segments`가 있고 칸마다 `smallSample`
 - 이때 고객군 SQL을 부르지 않는다(추이와 같은 방식).
 
 ### 넣지 않은 것
-- `smallSample`(고유 조회자 30명 미만): ROC-137(다른 담당자) 범위다. 기준값 설정과 상품 전체·추이 칸·고객군에 함께 적용하는 일이라 그 작업에서 한 번에 더한다. 그래서 TC-DASH-009("…소표본이다")는 `@todo`로 남겼다. 연결 코드는 썼고, `smallSample` 키가 없으면 실패한다.
+- `smallSample`(고유 조회자 30명 미만): ROC-137(다른 담당자) 범위다. 기준값 설정과 상품 전체·추이 칸·고객군에 함께 적용하는 일이라 그 작업에서 한 번에 더한다. 그래서 TC-DASH-009("…소표본이다")는 `@todo`로 남겼다. 연결 코드는 썼고, `smallSample` 키가 없으면 실패한다. → ROC-137에서 고객군 칸에 `smallSample`을 더하고 TC-DASH-009 `@todo`를 지웠다([`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)).
 - ADR-029 판정(상대 반응, 윌슨 구간, 핵심 타깃): ROC-138 범위다.
 
 ### 계산 위치와 성능 (NFR-010, 3초)
