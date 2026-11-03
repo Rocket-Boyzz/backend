@@ -1,6 +1,6 @@
 # 상품 등록 건 API: 저장·조회 범위, 명세 밖 입력 오류, 임시 목록 페이지네이션
 
-- 상태: 확정(일부 대체됨 → 2026-10-29-content-check.md: 수정본 저장 productCheck / 2026-10-29-listed-product-edit-lock.md: 진열된 등록 건 저장 409 / 2026-11-03-revision-key-features.md: 필수값·companyDescription·description)
+- 상태: 확정(일부 대체됨 → 2026-10-29-content-check.md: 수정본 저장 productCheck / 2026-10-29-listed-product-edit-lock.md: 진열된 등록 건 저장 409 / 2026-11-03-revision-key-features.md: 필수값·companyDescription·description / 2026-11-03-product-total-amount.md: 필수값에 totalAmount(price 뒤)·형식 오류 INVALID_INPUT(totalAmount))
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A

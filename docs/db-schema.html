@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V7</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V8</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수)을 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -227,6 +227,7 @@ erDiagram
     text naverCategoryCode
     boolean isOpen
     smallint sortOrder
+    text amountUnit
   }
   product {
     uuid id PK
@@ -235,6 +236,8 @@ erDiagram
     uuid companyId FK
     text name
     integer price
+    numeric totalAmount
+    text amountUnit
     text unitLabel
     text description
     text[] keywords
@@ -284,6 +287,8 @@ erDiagram
     text name
     integer categoryId FK
     integer price
+    numeric totalAmount
+    text amountUnit
     text unitLabel
     text keyFeatures
     text[] keywords
@@ -392,7 +397,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -448,6 +453,7 @@ const DOMAINS = [
       { n: "naverCategoryCode", t: "text", d: "네이버 쇼핑인사이트 분야 코드. 1차 분석 때 트렌드 API를 부를 때 쓴다. NULL이면 외부 분석 불가로 표시" },
       { n: "isOpen", t: "boolean", nn: 1, df: "true", d: "false면 메뉴에 \"준비 중\"" },
       { n: "sortOrder", t: "smallint", nn: 1, df: "0", d: "표시 순서" },
+      { n: "amountUnit", t: "text", nn: 1, df: "'g'", vals: ["g","ml"], d: "세부 카테고리의 중량 단위 g / ml. 상품 전체 중량(totalAmount)의 단위이고, 가격 참고 통계는 100g(ml)당 가격으로 비교한다. 아이스크림(50023080)만 ml" },
     ], uniques: ["(parentCategoryId, name)"], checks: ["(depth = 1) = (parentCategoryId is null) — 대분류만 상위가 없다"] },
     { n: "product", ko: "진열 상품", d: "소비자 목록에 나오는 상품. 기존 상품은 운영자가 바로 적재하고(기업과 연결하지 않음), 테스트 상품은 운영자 승인 때 행이 생긴다. 기업은 자기 상품을 언제든 내릴 수 있다(status = hidden). 진열된 상품의 내용은 수정하지 않는다.", cols: [
       ID("상품 ID"),
@@ -456,6 +462,8 @@ const DOMAINS = [
       { n: "companyId", t: "uuid", fk: "company", d: "테스트 상품만. 소유 기업(기존 상품은 서비스에 가입하지 않은 기업 것이라 NULL)" },
       { n: "name", t: "text", nn: 1, d: "상품명" },
       { n: "price", t: "integer", nn: 1, ck: "> 0", d: "정가(원). 테스트 상품은 기업이 확정한 테스트 가격" },
+      { n: "totalAmount", t: "numeric(10,2)", ck: "> 0", d: "상품 전체 중량. 묶음은 합계(120g×5 → 600). 테스트 상품은 승인 때 수정본 값을 옮기고, 기존 상품은 적재할 때 상품명의 용량 표기에서 채운다. 없으면 NULL이고 가격 참고 통계 표본에서 빠진다" },
+      { n: "amountUnit", t: "text", vals: ["g","ml"], d: "전체 중량의 단위 g / ml(카테고리 단위). totalAmount와 함께 있거나 함께 없다" },
       { n: "unitLabel", t: "text", nn: 1, d: "용량/구성 표기. 예: 120g" },
       { n: "description", t: "text", nn: 1, d: "소개문(운영 제작 또는 승인된 수정본)" },
       { n: "keywords", t: "text[]", nn: 1, df: "'{}'", ck: "10개 이하", d: "검색·분류용 키워드 목록. 테스트 상품은 승인 때 productRevision.keywords를 옮기고, 기존 상품은 운영자가 넣는다" },
@@ -466,7 +474,7 @@ const DOMAINS = [
       CREATED("생성 시각"),
       { n: "updatedAt", t: "timestamptz", nn: 1, df: "now()", d: "수정 시각" },
       { n: "hiddenAt", t: "timestamptz", d: "내린 시각. 진열 중이면 NULL. 지표 운영 기간의 끝(Asia/Seoul 날짜)이다. V6 전에 내린 상품은 updatedAt으로 채웠다" },
-    ], checks: ["테스트 상품(upcoming)만 companyId가 있다", "테스트 상품은 publishedProductRevisionId가 있어야 한다", "(status = hidden) = (hiddenAt is not null) — 내린 상품만 내린 시각이 있다"],
+    ], checks: ["테스트 상품(upcoming)만 companyId가 있다", "테스트 상품은 publishedProductRevisionId가 있어야 한다", "(status = hidden) = (hiddenAt is not null) — 내린 상품만 내린 시각이 있다", "(totalAmount is null) = (amountUnit is null) — 전체 중량과 단위는 함께 있다"],
        indexes: ["(categoryId, status)", "companyId", "keywords (GIN)", "mainProductImageId", "publishedProductRevisionId"] },
     { n: "categoryPriceStat", ko: "세부 카테고리 가격 통계", d: "서버가 계산한 낱개 가격 기준 평균가·참고 범위 스냅샷. 1차 분석 화면에서 카테고리로 찾아 보여 준다. 표본 상품 목록을 함께 저장해 같은 표본으로 재계산·대조한다.", cols: [
       ID("통계 ID"),
@@ -501,20 +509,22 @@ const DOMAINS = [
       CREATED("생성 시각"),
       { n: "updatedAt", t: "timestamptz", nn: 1, df: "now()", d: "상태 변경 시각" },
     ], checks: ["approved면 productId가 있어야 한다"], indexes: ["(companyId, status)", "latestProductRevisionId"] },
-    { n: "productRevision", ko: "상품 페이지 수정본", d: "저장할 때마다 새 행을 추가하는 불변 기록. 승인되면 price·description·keywords가 product의 같은 이름 컬럼이 된다(keyFeatures는 옮기지 않는다, V7·ROC-172). 승인된 등록 건에는 수정본을 더 저장하지 않는다(409 PRODUCT_LISTED).", cols: [
+    { n: "productRevision", ko: "상품 페이지 수정본", d: "저장할 때마다 새 행을 추가하는 불변 기록. 승인되면 price·description·keywords·totalAmount·amountUnit이 product의 같은 이름 컬럼이 된다(keyFeatures는 옮기지 않는다, V7·ROC-172, V8·ROC-180). 승인된 등록 건에는 수정본을 더 저장하지 않는다(409 PRODUCT_LISTED).", cols: [
       ID("수정본 ID"),
       { n: "productDraftId", t: "uuid", nn: 1, fk: "productDraft", del: "cascade", d: "등록 건" },
       { n: "revisionNo", t: "integer", nn: 1, ck: ">= 1", d: "수정 순번" },
       { n: "name", t: "text", nn: 1, d: "상품명" },
       { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "세부 카테고리. 1차 분석 결과를 채워 넣거나 직접 선택" },
       { n: "price", t: "integer", nn: 1, ck: ">= 100", d: "기업이 확정한 테스트 가격(원). 승인되면 product.price가 된다" },
+      { n: "totalAmount", t: "numeric(10,2)", ck: "> 0", d: "상품 전체 중량(화면 \"전체 중량\", 수정본 저장 때 필수). 0보다 크고 소수 둘째 자리까지. 묶음은 합계(120g×5 → 600). V8 전 수정본은 NULL이라 다시 저장해야 진열 요청할 수 있다" },
+      { n: "amountUnit", t: "text", vals: ["g","ml"], d: "전체 중량의 단위 g / ml. 기업이 고르지 않고 저장할 때 고른 세부 카테고리의 category.amountUnit을 복사한다. totalAmount와 함께 있거나 함께 없다" },
       { n: "unitLabel", t: "text", nn: 1, d: "용량/구성 표기. 예: 120g" },
       { n: "keyFeatures", t: "text", nn: 1, d: "핵심 특징(화면 \"핵심 특징\", 필수, 자유 텍스트. 예: 간편 조리 / 닭가슴살 사용 / 매콤한 맛). 앞뒤 공백을 빼고 저장한다. 진열 상품에는 옮기지 않는다. V7 전 수정본은 companyDescription으로 채웠다(V7에서 companyDescription 컬럼 삭제)" },
       { n: "keywords", t: "text[]", nn: 1, df: "'{}'", ck: "10개 이하", d: "상품 키워드. 1차 분석 결과를 채워 넣고 기업이 고칠 수 있다. 승인되면 product.keywords로 옮긴다" },
       { n: "description", t: "text", nn: 1, d: "상품 상세 설명(화면 \"상품 상세 설명\", 필수). 앞뒤 공백을 빼고 저장한다. 승인되면 그대로 product.description이 된다. V7 전에 비어 있던 수정본은 companyDescription으로 채웠다" },
       { n: "mainProductImageId", t: "uuid", nn: 1, fk: "productImage", d: "대표 이미지" },
       CREATED("저장 시각"),
-    ], uniques: ["(productDraftId, revisionNo)"], indexes: ["categoryId", "mainProductImageId"] },
+    ], uniques: ["(productDraftId, revisionNo)"], checks: ["(totalAmount is null) = (amountUnit is null) — 전체 중량과 단위는 함께 있다"], indexes: ["categoryId", "mainProductImageId"] },
     { n: "productCheck", ko: "문구 검사 결과", d: "수정본 하나에 대한 금지어(실제 브랜드·상표) 검사 결과. 진열 요청은 최신 수정본의 최신 검사가 pass일 때만 허용한다.", cols: [
       ID("검사 ID"),
       { n: "productRevisionId", t: "uuid", nn: 1, fk: "productRevision", del: "cascade", d: "검사한 수정본" },
