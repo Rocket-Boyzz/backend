@@ -477,7 +477,7 @@ const DOMAINS = [
       { n: "hiddenAt", t: "timestamptz", d: "내린 시각. 진열 중이면 NULL. 지표 운영 기간의 끝(Asia/Seoul 날짜)이다. V6 전에 내린 상품은 updatedAt으로 채웠다" },
     ], checks: ["테스트 상품(upcoming)만 companyId가 있다", "테스트 상품은 publishedProductRevisionId가 있어야 한다", "(status = hidden) = (hiddenAt is not null) — 내린 상품만 내린 시각이 있다", "(totalAmount is null) = (amountUnit is null) — 전체 중량과 단위는 함께 있다"],
        indexes: ["(categoryId, status)", "companyId", "keywords (GIN)", "mainProductImageId", "publishedProductRevisionId"] },
-    { n: "categoryPriceStat", ko: "세부 카테고리 가격 통계", d: "서버가 계산한 100g(ml)당 가격 기준 중앙값·25~75% 분위수 스냅샷. 상품 등록 가격 참고와 대시보드 가격 위치에 쓴다. 조회할 때 백엔드가 다시 계산하면 새 행을 넣고 이전 행은 지우지 않는다(가장 최근 computedAt, 같으면 id가 큰 행이 현재 값). 표본 상품 목록을 함께 저장해 같은 표본으로 재계산·대조한다(V9·ROC-123).", cols: [
+    { n: "categoryPriceStat", ko: "세부 카테고리 가격 통계", d: "서버가 계산한 100g(ml)당 가격 기준 중앙값·25~75% 분위수 스냅샷. 상품 등록 가격 참고와 대시보드 가격 위치에 쓴다. 조회할 때 백엔드가 계산해 가장 최근 행과 결과가 다르면 새 행을 넣고 이전 행은 지우지 않는다(가장 최근 computedAt, 같으면 id가 큰 행이 현재 값). 표본 상품 목록을 함께 저장해 같은 표본으로 재계산·대조한다(V9·ROC-123).", cols: [
       ID("통계 ID"),
       { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "세부 카테고리" },
       { n: "sampleCount", t: "integer", nn: 1, ck: ">= 0", d: "표본 상품 수(진열 중인 기존 상품 중 전체 중량이 있고 단위가 카테고리 단위와 같은 것). 0일 수 있다" },
@@ -488,7 +488,7 @@ const DOMAINS = [
       { n: "sampleProductIds", t: "uuid[]", nn: 1, d: "계산에 쓴 상품 ID 목록(id 순서). 표본 부족이어도 채운다" },
       { n: "methodVersion", t: "text", nn: 1, d: "산식 버전. v1-per100-median-iqr = 100g(ml)당 가격의 중앙값·25%·75% 분위수(선형 보간)와 평균, 표본 5개 미만이면 insufficient" },
       { n: "status", t: "text", nn: 1, vals: ["ok","insufficient"], d: "정상(ok, 표본 5개 이상) / 표본 부족(insufficient)" },
-      { n: "computedAt", t: "timestamptz", nn: 1, df: "now()", d: "계산 시각(통계 기준 시점, 화면 표시)" },
+      { n: "computedAt", t: "timestamptz", nn: 1, df: "now()", d: "이 결과를 처음 계산해 저장한 시각(통계 기준 시점, 화면 표시). 다음 조회에서 결과가 같으면 이 행과 시각을 그대로 쓴다" },
     ], checks: ["ok면 medianPrice·refLowPrice·refHighPrice·avgPrice가 모두 있고, insufficient면 모두 NULL (V9)", "refLowPrice ≤ medianPrice ≤ refHighPrice (V9)"], indexes: ["(categoryId, computedAt)"] },
     { n: "productImage", ko: "상품 이미지", d: "상품 이미지 파일. 파일은 오브젝트 저장소에 두고 DB에는 경로와 메타데이터만 둔다. 기업은 정해진 크기(px)로 올리므로 가로·세로는 저장하지 않는다.", cols: [
       ID("파일 ID"),
