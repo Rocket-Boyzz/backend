@@ -39,7 +39,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * <p>
  * 가상 구매는 POST /events가 받지 않고(400) 가상 주문 API가 주문 저장과 같은 트랜잭션에서 기록한다(공통 ADR-028, ROC-117).
  * 그래서 TC-EVT-001의 "가상 구매 이벤트를 보내면"은 가상 주문 요청으로 보내고(QA 확인 이슈 backend #58), 그 시나리오의
- * "저장된 이벤트"는 그 주문으로 기록된 구매 이벤트다.
+ * "저장된 이벤트"는 그 주문으로 기록된 구매 이벤트다. TC-EVT-003의 같은 Idempotency-Key 재요청도 같은 C1·상품 A로 가상 주문을
+ * 두 번 보내고, 두 번째 응답(재생 201)을 마지막 응답으로 확인한다(ROC-126).
  */
 public class EventSteps {
 
@@ -82,6 +83,9 @@ public class EventSteps {
 
 	/** 문장에서 이름(E1 등)으로 가리킨 이벤트의 처음 보낸 값. */
 	private final Map<String, Map<String, Object>> namedEvents = new HashMap<>();
+
+	/** 문장에서 이름(K1 등)으로 가리킨 Idempotency-Key로 처음 보낸 가상 주문. */
+	private final Map<String, SentOrder> namedOrders = new HashMap<>();
 
 	public EventSteps(ProductRegisterSteps productRegister) {
 		this.productRegister = productRegister;
@@ -167,6 +171,33 @@ public class EventSteps {
 		Instant first = Instant.parse((String) event.get("occurredAt"));
 		event.put("occurredAt", first.plusSeconds(3600).toString());
 		send(List.of(event));
+	}
+
+	/**
+	 * 예: "C1이 Idempotency-Key K1로 상품 A를 2개 바로 구매했고". 키 이름(K1)은 시나리오 안의 별칭이고, 실제 키는 브라우저처럼
+	 * 새로 만든다. 다시 보낼 때 같은 키·같은 본문을 쓰도록 둘을 이름으로 남긴다.
+	 */
+	@Given("C1이 Idempotency-Key {word}로 상품 A를 {int}개 바로 구매했고")
+	public void orderedWithNamedKey(String keyName, int quantity) throws Exception {
+		SentOrder order = new SentOrder("order-" + UUID.randomUUID(), directOrderOfProductA(quantity));
+		this.namedOrders.put(keyName, order);
+		sendOrder(order);
+		assertThat(this.orderResult.getResponse().getStatus()).as(body(this.orderResult)).isEqualTo(201);
+	}
+
+	/** 같은 키로 처음과 같은 본문을 다시 보낸다(응답을 못 받은 브라우저의 재전송). */
+	@When("C1이 같은 Idempotency-Key {word}로 다시 구매를 요청하면")
+	public void reorderWithSameKey(String keyName) throws Exception {
+		sendOrder(this.namedOrders.get(keyName));
+	}
+
+	/** 다시 보낸 요청도 받아들여졌는지(재생 201) 본 뒤, 이 시나리오의 소비자 C1이 가진 가상 주문 행을 센다. */
+	@Then("C1의 가상 주문은 {int}건이다")
+	public void orderCountOfConsumer(int expected) throws Exception {
+		assertLastAccepted();
+		assertThat(this.jdbc.queryForObject("select count(*) from \"virtualOrder\" where \"consumerId\" = ?",
+				Integer.class, this.consumerId))
+			.isEqualTo(expected);
 	}
 
 	/**
@@ -317,14 +348,23 @@ public class EventSteps {
 
 	/** 상품 A 1개를 바로 구매한다. 가상 주문은 Idempotency-Key가 필수다(ROC-126). 브라우저처럼 주문마다 새 키를 보낸다. */
 	private void orderOneOfProductA() throws Exception {
-		String body = """
-				{"purchasePath":"direct","items":[{"productId":"%s","quantity":1}]}""".formatted(this.productId);
+		sendOrder(new SentOrder("order-" + UUID.randomUUID(), directOrderOfProductA(1)));
+	}
+
+	private String directOrderOfProductA(int quantity) {
+		return """
+				{"purchasePath":"direct","items":[{"productId":"%s","quantity":%d}]}""".formatted(this.productId,
+				quantity);
+	}
+
+	/** C1 토큰으로 가상 주문을 보내고, 그 응답을 "가상 구매로 보낸 가상 주문의 응답"과 응답 목록에 남긴다. */
+	private void sendOrder(SentOrder order) throws Exception {
 		String token = this.tokens.issueAccessToken(this.consumerId, AccountRole.CONSUMER);
 		this.orderResult = this.mvc
 			.perform(post(VIRTUAL_ORDERS).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-				.header(IdempotencyService.HEADER, "order-" + UUID.randomUUID())
+				.header(IdempotencyService.HEADER, order.idempotencyKey())
 				.contentType(MediaType.APPLICATION_JSON)
-				.content(body))
+				.content(order.body()))
 			.andReturn();
 		this.responses.add(this.orderResult);
 	}
@@ -370,6 +410,10 @@ public class EventSteps {
 
 	private static List<String> idsIn(MvcResult response, String path) throws Exception {
 		return JsonPath.read(response.getResponse().getContentAsString(), path);
+	}
+
+	/** 보낸 가상 주문의 Idempotency-Key와 본문. */
+	private record SentOrder(String idempotencyKey, String body) {
 	}
 
 }

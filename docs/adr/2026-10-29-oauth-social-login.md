@@ -113,7 +113,7 @@ API 명세서 §4 [초안]의 `POST /consumers/oauth/{provider}`는 "요청 본�
 
 ## 확인 필요
 - 제공자 앱 등록·키 발급 담당과 시점(카카오 Client Secret 사용 설정, 동의 항목 최소화, 네이버 제공 정보 선택, Google OAuth 동의 화면).
-- 운영 redirectUri 값(프론트 배포 주소, ADR-022).
+- (dev 환경 해소: 공통 [ADR-034](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/8617985), 상태 제안 — redirectUri는 `접속 주소 + /oauth/callback/{kakao|naver|google}`, 허용 목록 `OAUTH_ALLOWED_REDIRECT_URIS`는 infra 워크플로가 Variable `DEV_BASE_URL`로 만든다) 운영 redirectUri 값(프론트 배포 주소, ADR-022). 운영·스테이징 환경은 ADR-022 미정이다.
 - state 검증 위치: 지금은 프론트가 확인하고 서버는 네이버 토큰 요청에 넘기기만 한다. 서버 검증이 필요하면 서버 상태(또는 서명한 state)가 필요하다.
 - 프로필(연령대·성별·닉네임) 수정 API가 필요한지. 필요하면 `PUT /consumers/me/profile`의 소비자 accessToken 409를 바꾼다.
 - 탈퇴 API와 탈퇴 후 같은 제공자 계정으로 다시 가입할 수 있는지(지금은 403 `ACCOUNT_WITHDRAWN`이고, 가입 완료도 재가입 409).
