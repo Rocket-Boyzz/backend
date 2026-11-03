@@ -1,6 +1,6 @@
 # 역할별 접근은 경로 규칙으로, 기업·소비자 소유는 토큰 계정으로 확인한다
 
-- 상태: 확정
+- 상태: 일부 대체됨(`PUT /consumers/me/profile`은 소비자 또는 가입용 토큰(`SIGNUP`) 허용, 그 밖의 `/consumers/me/**`보다 먼저 적용 → [2026-10-29-oauth-social-login.md](2026-10-29-oauth-social-login.md))
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
@@ -40,6 +40,8 @@ API 명세서 §3 [초안]은 영역별로 비회원·소비자·기업·운영�
   - `requireOwnedBy(account, resourceCompanyId)` → 다른 기업이면 403 `FORBIDDEN_COMPANY`. 소유 기업이 `null`인 자원도 거부한다.
   - `requireConsumer(account)` → 소비자 ID. 소비자가 아니면 403 `FORBIDDEN`.
   - `requireOrderOwner(account, orderConsumerId)` → 다른 소비자의 주문이면 403 `FORBIDDEN_ORDER`.
+  - `requireOperator(account)` → 운영자 ID(심사 결과에 심사한 운영자로 남긴다). 운영자가 아니면 403 `FORBIDDEN`. ROC-114에서 추가.
+  - `isOwnedBy(account, resourceCompanyId)` → `requireOwnedBy`가 통과시키는 경우인지 예외 없이 `true`/`false`로 판정한다(기업 계정이고 소유 기업이 같을 때만 `true`, 소유 기업 `null`은 `false`). 응답 없이 부수 효과를 낼지만 정할 때 쓰고(진열 요청 첫 단계의 문구 검사), 오류 응답은 이어서 `requireOwnedBy`로 낸다. ROC-129에서 추가.
   - 로그인하지 않은 계정(`null`)은 401 `UNAUTHORIZED`.
   - 역할 확인은 경로 규칙이 빠졌을 때를 대비한 이중 확인이라 공통 `FORBIDDEN`을 쓴다. 기능별 코드는 소유자가 다를 때만 쓴다.
   - 소유자는 토큰의 계정으로만 정한다. URL 경로·쿼리·본문의 `companyId`·`consumerId`는 쓰지 않고, URL의 자원 ID로 DB에서 읽은 자원의 소유자 값과 비교한다.
@@ -57,7 +59,7 @@ API 명세서 §3 [초안]은 영역별로 비회원·소비자·기업·운영�
 - 다른 기업 자원을 404로 숨기기: 존재 여부도 드러나지 않지만, 명세 오류 표가 403 `FORBIDDEN_COMPANY`를 정해 명세를 따랐다.
 
 ## 영향
-- 바뀌는 것: backend `common.security`(`RoleAccessRules` 새 파일, `Ownership` 새 파일, `SecurityConfig` 공개 경로 2개 추가·역할 규칙 적용·403 코드 선택), `ErrorCode`(3개 추가), README(권한 절).
+- 바뀌는 것: backend `common.security`(`RoleAccessRules` 새 파일, `Ownership` 새 파일), `common.config.SecurityConfig`(공개 경로 2개 추가·역할 규칙 적용·403 코드 선택. 작성 당시 `common.security`에 있었고 ROC-152 패키지 정리로 `common/config/`로 옮겼다), `ErrorCode`(3개 추가), README(권한 절).
 - 다른 Task: 기능 API는 표의 경로에 만들고, 단건 조회·수정·AI 작업 접수 전에 `Ownership`을 부른다. 목록은 `requireCompany`/`requireConsumer` 값으로 조회한다.
 - frontend: 역할이 맞지 않으면 403 `FORBIDDEN`(가상 주문·이벤트는 `CONSUMER_ONLY`), 남의 자원은 `FORBIDDEN_COMPANY`·`FORBIDDEN_ORDER`. `error.code`로 안내를 나눈다.
 - 수정해야 할 문서: 백엔드 API 명세서 §3·§13(역할 불일치 코드 선택 규칙, 새 오류 코드 메시지).
@@ -65,7 +67,8 @@ API 명세서 §3 [초안]은 영역별로 비회원·소비자·기업·운영�
 ## 확인 필요
 - API 명세서가 초안이다. 경로가 바뀌면 `RoleAccessRules`·`RoleAccessApiTests`·README 표·이 ADR을 함께 고친다.
 - 운영자의 장보기 상품 조회(#25·26) 허용 범위: 명세 §3은 "가능"이지만, 진열(listed) 상품만인지 심사 중·내린 상품까지인지 정하지 않았다. 지금은 경로만 허용한다.
-- `PUT /consumers/me/profile`(#2)은 소비자 역할로 막았다. 가입 흐름(`2026-10-29-consumer-signup-flow.md`)대로 가입용 토큰(signupToken)으로 이 경로를 부르게 되면 accessToken이 아니라 인증·역할 규칙에 걸린다. ROC-119에서 경로나 규칙을 함께 정한다.
+- (해소: ROC-119, [2026-10-29-oauth-social-login.md](2026-10-29-oauth-social-login.md) "가입용 토큰을 받는 경로") `PUT /consumers/me/profile`(#2)은 소비자 역할로 막았다. 가입 흐름(`2026-10-29-consumer-signup-flow.md`)대로 가입용 토큰(signupToken)으로 이 경로를 부르게 되면 accessToken이 아니라 인증·역할 규칙에 걸린다. ROC-119에서 경로나 규칙을 함께 정한다.
+  - 정한 것: 이 경로만 accessToken 또는 signupToken을 받고, `RoleAccessRules.SIGNUP_PROFILE_PATH`가 소비자 또는 `SIGNUP`을 `/consumers/me/**`보다 먼저 허용한다. 기업·운영자 accessToken은 403 `FORBIDDEN`이다.
 - `POST /auth/logout`(#8)은 명세상 "각 역할"이지만 ROC-109에서 공개로 두었다(쿠키 삭제만 함). 그대로 유지한다.
 - `GET /categories/{id}`처럼 명세에 없는 카테고리 하위 경로는 인증만 확인한다.
 - 운영자가 기업 등록 건·상품을 직접 조회해야 하는 경우(심사 외) 규칙이 없다. 지금은 심사 API(`/operator/**`)로만 본다.
