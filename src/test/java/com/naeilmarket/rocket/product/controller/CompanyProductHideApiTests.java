@@ -564,6 +564,7 @@ class CompanyProductHideApiTests {
 		body.put("name", "내린 뒤 바꾼 이름");
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
+		body.put("totalAmount", 600);
 		body.put("unitLabel", "120g");
 		body.put("keyFeatures", "간편 조리");
 		body.put("keywords", List.of("그래놀라"));

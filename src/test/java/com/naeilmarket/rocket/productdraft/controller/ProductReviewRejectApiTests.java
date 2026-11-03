@@ -588,9 +588,9 @@ class ProductReviewRejectApiTests {
 	private void insertRevisionRow(Fixture f, UUID draftId, int revisionNo, String name, String keyFeatures) {
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "totalAmount", "amountUnit", "keyFeatures",
 				   keywords, description, "mainProductImageId")
-				values (?, ?, ?, ?, 3000, '120g', ?, array['그래놀라'], '기업이 쓴 상품 상세 설명', ?) returning id
+				values (?, ?, ?, ?, 3000, '120g', 600, 'g', ?, array['그래놀라'], '기업이 쓴 상품 상세 설명', ?) returning id
 				""", UUID.class, draftId, revisionNo, name, f.leafCategoryId(), keyFeatures, f.imageId());
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
@@ -613,6 +613,7 @@ class ProductReviewRejectApiTests {
 		body.put("name", name);
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
+		body.put("totalAmount", 600);
 		body.put("unitLabel", "120g");
 		body.put("keyFeatures", keyFeatures);
 		body.put("keywords", List.of("그래놀라"));

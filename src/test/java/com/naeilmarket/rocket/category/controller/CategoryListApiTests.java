@@ -48,7 +48,7 @@ class CategoryListApiTests {
 	private static final String CATEGORIES = "/api/v1/categories";
 
 	private static final List<String> ITEM_FIELDS = List.of("id", "parentCategoryId", "depth", "name", "isOpen",
-			"sortOrder", "naverCategoryCode");
+			"sortOrder", "naverCategoryCode", "amountUnit");
 
 	@Autowired
 	private MockMvc mvc;
@@ -66,7 +66,7 @@ class CategoryListApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-173: 3단계 카테고리 전체를 depth → sortOrder → id 순서의 평평한 목록으로 주고, 항목 필드는 일곱 개다")
+	@DisplayName("ROC-173: 3단계 카테고리 전체를 depth → sortOrder → id 순서의 평평한 목록으로 주고, 항목 필드는 여덟 개다(ROC-180 amountUnit 포함)")
 	void listsAllThreeLevelsInDepthSortOrderIdOrder() throws Exception {
 		// 넣는 순서(id 순서)와 기대 순서가 다르도록 sortOrder를 거꾸로 준다.
 		int topB = insert(null, 1, "대분류B", 2, true, "50000001");
@@ -149,6 +149,21 @@ class CategoryListApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-180: 항목에 세부 카테고리 단위 amountUnit이 있고, 기본은 g이며 ml로 둔 카테고리는 ml이다")
+	void itemsHaveAmountUnit() throws Exception {
+		int top = insert(null, 1, "식품", 0, true, "50000000");
+		int middle = insert(top, 2, "아이스크림/빙수", 1, true, "50000149");
+		int iceCream = insert(middle, 3, "아이스크림", 1, true, "50023080");
+		int cupNoodle = insert(middle, 3, "컵라면", 2, true, "50001001");
+		this.jdbc.update("update category set \"amountUnit\" = 'ml' where id = ?", iceCream);
+
+		List<Map<String, Object>> items = items(this.mvc.perform(as(get(CATEGORIES), AccountRole.COMPANY)).andReturn());
+
+		assertThat(items).extracting((item) -> item.get("id")).containsExactly(top, middle, iceCream, cupNoodle);
+		assertThat(items).extracting((item) -> item.get("amountUnit")).containsExactly("g", "g", "ml", "g");
+	}
+
+	@Test
 	@DisplayName("ROC-173: 카테고리 표가 비어 있으면 200 items 빈 배열이다")
 	void emptyTableReturnsEmptyItems() throws Exception {
 		MvcResult result = this.mvc.perform(as(get(CATEGORIES), AccountRole.CONSUMER)).andReturn();
@@ -202,6 +217,7 @@ class CategoryListApiTests {
 		item.put("isOpen", isOpen);
 		item.put("sortOrder", sortOrder);
 		item.put("naverCategoryCode", naverCategoryCode);
+		item.put("amountUnit", "g");
 		return item;
 	}
 

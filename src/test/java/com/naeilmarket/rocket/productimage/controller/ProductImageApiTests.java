@@ -406,6 +406,7 @@ class ProductImageApiTests {
 		body.put("name", "테스트 그래놀라바");
 		body.put("categoryId", categoryId);
 		body.put("price", 3000);
+		body.put("totalAmount", 600);
 		body.put("unitLabel", "120g");
 		body.put("keyFeatures", "간편 조리");
 		body.put("description", "기업이 쓴 상품 설명");
