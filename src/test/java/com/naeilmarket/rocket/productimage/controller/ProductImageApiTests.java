@@ -407,7 +407,8 @@ class ProductImageApiTests {
 		body.put("categoryId", categoryId);
 		body.put("price", 3000);
 		body.put("unitLabel", "120g");
-		body.put("companyDescription", "기업이 쓴 상품 설명");
+		body.put("keyFeatures", "간편 조리");
+		body.put("description", "기업이 쓴 상품 설명");
 		body.put("mainProductImageId", imageId);
 		return body;
 	}

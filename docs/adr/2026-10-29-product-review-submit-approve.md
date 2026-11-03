@@ -1,6 +1,6 @@
 # 진열 요청·운영자 승인 최소 API와 멱등 요청 기록(idempotencyRecord)
 
-- 상태: 확정(일부 대체됨 → 2026-10-29-content-check.md: 진열 요청 확인 순서·조건 / 2026-10-29-listed-product-edit-lock.md: 승인된 등록 건 재요청 409 PRODUCT_LISTED)
+- 상태: 확정(일부 대체됨 → 2026-10-29-content-check.md: 진열 요청 확인 순서·조건 / 2026-10-29-listed-product-edit-lock.md: 승인된 등록 건 재요청 409 PRODUCT_LISTED / 2026-11-03-revision-key-features.md: 승인 소개문 규칙·심사 상세 revision 필드)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
@@ -75,7 +75,7 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
     "id": "…", "status": "pending", "submittedAt": "…Z", "reviewedAt": null, "reason": null,
     "company": { "id": "…", "name": "가온식품" },
     "productDraftId": "…",
-    "revision": { "id", "revisionNo", "name", "categoryId", "price", "unitLabel", "companyDescription", "keywords", "description", "mainProductImageId", "createdAt" },
+    "revision": { "id", "revisionNo", "name", "categoryId", "price", "unitLabel", "keyFeatures", "keywords", "description", "mainProductImageId", "createdAt" },
     "mainProductImage": { "id": "…", "mimeType": "image/png", "byteSize": 1024, "url": "https://…/product-images/….png" },
     "latestProductCheck": { "result", "hits", "checkedAt" } | null,
     "history": [ { "id", "status", "reason", "submittedAt", "reviewedAt" } ]
@@ -93,7 +93,7 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
   - "첫 승인"만 다룬다. 이미 진열 상품이 있는 등록 건의 재승인은 지금 흐름(승인된 등록 건은 다시 진열 요청할 수 없음)에서는 생기지 않아 409로 막았다.
 - 진열 상품(`product`) 생성 — 심사 대상 수정본의 값을 옮긴다.
   - `productType` = `upcoming`, `status` = `listed`, `listedAt` = `createdAt` = `updatedAt` = 지금(반응 수집 시작일).
-  - `categoryId`·`name`·`price`·`unitLabel`·`keywords`·`mainProductImageId`는 수정본에서, `description`은 수정본 `description`, 비어 있으면 `companyDescription`(08).
+  - `categoryId`·`name`·`price`·`unitLabel`·`keywords`·`mainProductImageId`·`description`은 수정본에서 그대로 옮긴다. 수정본 `keyFeatures`는 옮기지 않는다. (ROC-172 전에는 `description`이 비어 있으면 `companyDescription`을 썼다. 지금은 `description`이 필수라 대체 규칙이 없고, 위 운영자 상세 `revision`도 `companyDescription` 대신 `keyFeatures`를 준다 → `2026-11-03-revision-key-features.md`)
   - `companyId` = 등록 건의 기업, `publishedProductRevisionId` = 심사 대상 수정본.
   - **회사명·사업자등록번호는 옮기지 않는다.** `product` 표에는 브랜드·회사명 컬럼이 없다(BR-003).
 - 심사 `status` = `approved`, `operatorId` = 토큰의 운영자, `reviewedAt` = 지금. 등록 건 `status` = `approved`, `productId` = 새 상품, `updatedAt` = 지금.

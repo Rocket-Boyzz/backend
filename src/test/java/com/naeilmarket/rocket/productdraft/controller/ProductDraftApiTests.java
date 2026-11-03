@@ -215,21 +215,22 @@ class ProductDraftApiTests {
 		UUID draftId = createDraft(f.companyId());
 		Map<String, Object> revision = validRevision(f);
 		revision.put("name", "신라면 맛 컵");
-		revision.put("companyDescription", "cj 제일 스타일, CJK 폰트");
+		revision.put("keyFeatures", "cj 제일 스타일, CJK 폰트");
 		revision.put("description", "진짜 신 라 면 맛");
 		revision.put("keywords", List.of("간식", "농심"));
+		revision.put("unitLabel", "120g 농심");
 
 		MvcResult result = saveRevision(f.companyId(), draftId, revision).andExpect(status().isCreated())
 			.andExpect(jsonPath("$.revisionNo").value(1))
 			.andExpect(jsonPath("$.productCheck.result").value("fail"))
-			.andExpect(jsonPath("$.productCheck.hits.length()").value(4))
+			.andExpect(jsonPath("$.productCheck.hits.length()").value(5))
 			.andExpect(jsonPath("$.productCheck.hits[0].length()").value(4))
 			.andExpect(jsonPath("$.productCheck.hits[0].text").value("신라면"))
 			.andExpect(jsonPath("$.productCheck.hits[0].field").value("name"))
 			.andExpect(jsonPath("$.productCheck.hits[0].start").value(0))
 			.andExpect(jsonPath("$.productCheck.hits[0].end").value(3))
 			.andExpect(jsonPath("$.productCheck.hits[1].text").value("cj"))
-			.andExpect(jsonPath("$.productCheck.hits[1].field").value("companyDescription"))
+			.andExpect(jsonPath("$.productCheck.hits[1].field").value("keyFeatures"))
 			.andExpect(jsonPath("$.productCheck.hits[1].start").value(0))
 			.andExpect(jsonPath("$.productCheck.hits[1].end").value(2))
 			.andExpect(jsonPath("$.productCheck.hits[2].text").value("신 라 면"))
@@ -240,6 +241,10 @@ class ProductDraftApiTests {
 			.andExpect(jsonPath("$.productCheck.hits[3].field").value("keywords[1]"))
 			.andExpect(jsonPath("$.productCheck.hits[3].start").value(0))
 			.andExpect(jsonPath("$.productCheck.hits[3].end").value(2))
+			.andExpect(jsonPath("$.productCheck.hits[4].text").value("농심"))
+			.andExpect(jsonPath("$.productCheck.hits[4].field").value("unitLabel"))
+			.andExpect(jsonPath("$.productCheck.hits[4].start").value(5))
+			.andExpect(jsonPath("$.productCheck.hits[4].end").value(7))
 			.andReturn();
 
 		UUID revisionId = UUID.fromString(JsonPath.read(body(result), "$.id"));
@@ -248,15 +253,18 @@ class ProductDraftApiTests {
 				"select result, hits::text as hits from \"productCheck\" where \"productRevisionId\" = ?", revisionId);
 		assertThat(row).containsEntry("result", "fail");
 		String hits = (String) row.get("hits");
-		assertThat(JsonPath.<List<String>>read(hits, "$[*].field")).containsExactly("name", "companyDescription",
-				"description", "keywords[1]");
-		assertThat(JsonPath.<List<Integer>>read(hits, "$[*].start")).containsExactly(0, 0, 3, 0);
-		assertThat(JsonPath.<List<Integer>>read(hits, "$[*].end")).containsExactly(3, 2, 8, 2);
-		assertThat(JsonPath.<List<String>>read(hits, "$[*].text")).containsExactly("신라면", "cj", "신 라 면", "농심");
+		// 검사 순서: name → keyFeatures → description → keywords[i] → unitLabel(ROC-172, 공통 ADR-033)
+		assertThat(JsonPath.<List<String>>read(hits, "$[*].field")).containsExactly("name", "keyFeatures",
+				"description", "keywords[1]", "unitLabel");
+		assertThat(JsonPath.<List<Integer>>read(hits, "$[*].start")).containsExactly(0, 0, 3, 0, 5);
+		assertThat(JsonPath.<List<Integer>>read(hits, "$[*].end")).containsExactly(3, 2, 8, 2, 7);
+		assertThat(JsonPath.<List<String>>read(hits, "$[*].text")).containsExactly("신라면", "cj", "신 라 면", "농심",
+				"농심");
 
 		detail(f.companyId(), draftId).andExpect(status().isOk())
 			.andExpect(jsonPath("$.latestProductCheck.result").value("fail"))
-			.andExpect(jsonPath("$.latestProductCheck.hits.length()").value(4))
+			.andExpect(jsonPath("$.latestProductCheck.hits.length()").value(5))
+			.andExpect(jsonPath("$.latestProductCheck.hits[1].field").value("keyFeatures"))
 			.andExpect(jsonPath("$.latestProductCheck.hits[3].field").value("keywords[1]"));
 	}
 
@@ -289,17 +297,18 @@ class ProductDraftApiTests {
 
 		MvcResult empty = saveRevision(f.companyId(), draftId, new HashMap<>()).andReturn();
 		assertError(empty, 400, ErrorCode.REQUIRED_FIELD_MISSING);
-		assertThat(fieldNames(empty)).containsExactly("name", "categoryId", "price", "unitLabel",
-				"companyDescription", "mainProductImageId");
+		assertThat(fieldNames(empty)).containsExactly("name", "categoryId", "price", "unitLabel", "keyFeatures",
+				"description", "mainProductImageId");
 
 		Map<String, Object> blanks = validRevision(f);
 		blanks.put("name", "   ");
 		blanks.put("unitLabel", "");
-		blanks.put("companyDescription", "\n\t");
+		blanks.put("keyFeatures", "\n\t");
+		blanks.put("description", "　 ");
 		blanks.remove("price");
 		MvcResult partial = saveRevision(f.companyId(), draftId, blanks).andReturn();
 		assertError(partial, 400, ErrorCode.REQUIRED_FIELD_MISSING);
-		assertThat(fieldNames(partial)).containsExactly("name", "price", "unitLabel", "companyDescription");
+		assertThat(fieldNames(partial)).containsExactly("name", "price", "unitLabel", "keyFeatures", "description");
 
 		assertThat(countRevisions(draftId)).isZero();
 	}
@@ -315,7 +324,7 @@ class ProductDraftApiTests {
 			.andReturn();
 
 		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
-		assertThat(fieldNames(result)).hasSize(6);
+		assertThat(fieldNames(result)).hasSize(7);
 	}
 
 	@Test
@@ -530,21 +539,69 @@ class ProductDraftApiTests {
 		assertThat(countRevisions(draftOfA)).isEqualTo(1);
 	}
 
-	@Test
-	@DisplayName("소개문(description)은 비워도 저장되고 null로 남는다")
-	void descriptionIsOptional() throws Exception {
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "keyFeatures", "description" })
+	@DisplayName("ROC-172: 핵심 특징(keyFeatures)·상품 상세 설명(description)은 필수다. 키 없음·null·빈 값·공백뿐이면 400 REQUIRED_FIELD_MISSING(그 항목만)이고 저장되지 않는다")
+	void keyFeaturesAndDescriptionAreRequired(String fieldName) throws Exception {
 		Fixture f = fixture();
 		UUID draftId = createDraft(f.companyId());
 
-		for (Object description : new Object[] { null, "", "   " }) {
+		for (Object value : new Object[] { "absent", null, "", " \t\n　" }) {
 			Map<String, Object> body = validRevision(f);
-			body.put("description", description);
-			saveRevision(f.companyId(), draftId, body).andExpect(status().isCreated());
+			if ("absent".equals(value)) {
+				body.remove(fieldName);
+			}
+			else {
+				body.put(fieldName, value);
+			}
+			MvcResult result = saveRevision(f.companyId(), draftId, body).andReturn();
+			assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+			assertThat(fieldNames(result)).containsExactly(fieldName);
 		}
-		assertThat(this.jdbc.queryForList(
-				"select description from \"productRevision\" where \"productDraftId\" = ?", String.class, draftId))
-			.hasSize(3)
-			.containsOnlyNulls();
+		assertThat(countRevisions(draftId)).isZero();
+	}
+
+	@Test
+	@DisplayName("ROC-172: keyFeatures·description은 앞뒤 공백을 빼고 저장하고 길이 상한이 없으며, 상세 latestRevision에 그대로 보인다")
+	void keyFeaturesAndDescriptionAreStripped() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+		String longDescription = "상세 설명 ".repeat(5_000).strip();
+		Map<String, Object> body = validRevision(f);
+		body.put("keyFeatures", "  간편 조리 / 닭가슴살 사용 / 매콤한 맛\n");
+		body.put("description", "\t" + longDescription + "  ");
+
+		saveRevision(f.companyId(), draftId, body).andExpect(status().isCreated());
+
+		Map<String, Object> row = this.jdbc.queryForMap(
+				"select \"keyFeatures\", description from \"productRevision\" where \"productDraftId\" = ?", draftId);
+		assertThat(row).containsEntry("keyFeatures", "간편 조리 / 닭가슴살 사용 / 매콤한 맛")
+			.containsEntry("description", longDescription);
+		detail(f.companyId(), draftId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.latestRevision.keyFeatures").value("간편 조리 / 닭가슴살 사용 / 매콤한 맛"))
+			.andExpect(jsonPath("$.latestRevision.description").value(longDescription));
+	}
+
+	@Test
+	@DisplayName("ROC-172: 요청에 companyDescription을 보내도 다른 알 수 없는 필드처럼 무시하고 저장하며, 상세 latestRevision에는 companyDescription 키가 없다")
+	void companyDescriptionIsIgnored() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+		Map<String, Object> body = validRevision(f);
+		body.put("companyDescription", "옛 화면이 보낸 상품 설명");
+		body.put("unknownField", "무시");
+
+		saveRevision(f.companyId(), draftId, body).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.companyDescription").doesNotExist());
+
+		detail(f.companyId(), draftId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.latestRevision.keyFeatures").value("간편 조리 / 닭가슴살 사용 / 매콤한 맛"))
+			.andExpect(jsonPath("$.latestRevision.description").value("기업이 쓴 상품 상세 설명"))
+			.andExpect(jsonPath("$.latestRevision.companyDescription").doesNotExist());
+		assertThat(this.jdbc.queryForList("""
+				select column_name from information_schema.columns
+				where table_schema = 'public' and table_name = 'productRevision'
+				""", String.class)).contains("keyFeatures").doesNotContain("companyDescription");
 	}
 
 	@Test
@@ -554,7 +611,7 @@ class ProductDraftApiTests {
 		UUID draftId = createDraft(f.companyId());
 		AuthenticatedAccount account = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
 		RevisionInput input = new RevisionInput("동시 저장", IntNode.valueOf(f.leafCategoryId()), IntNode.valueOf(1500),
-				"100g", "설명", List.of(), null, f.imageId().toString());
+				"100g", "핵심 특징", List.of(), "상세 설명", f.imageId().toString());
 
 		int threads = 8;
 		CountDownLatch start = new CountDownLatch(1);
@@ -853,7 +910,8 @@ class ProductDraftApiTests {
 			.andExpect(jsonPath("$.latestRevision.categoryId").value(f.leafCategoryId()))
 			.andExpect(jsonPath("$.latestRevision.price").value(4500))
 			.andExpect(jsonPath("$.latestRevision.unitLabel").value("130g×4"))
-			.andExpect(jsonPath("$.latestRevision.companyDescription").value("기업이 쓴 상품 설명"))
+			.andExpect(jsonPath("$.latestRevision.keyFeatures").value("간편 조리 / 닭가슴살 사용 / 매콤한 맛"))
+			.andExpect(jsonPath("$.latestRevision.companyDescription").doesNotExist())
 			.andExpect(jsonPath("$.latestRevision.keywords[0]").value("불맛"))
 			.andExpect(jsonPath("$.latestRevision.keywords[1]").value("마라"))
 			.andExpect(jsonPath("$.latestRevision.description").value("소개문"))
@@ -900,7 +958,6 @@ class ProductDraftApiTests {
 
 		detail(f.companyId(), draftId).andExpect(status().isOk())
 			.andExpect(jsonPath("$.latestRevision.revisionNo").value(1))
-			.andExpect(jsonPath("$.latestRevision.description").isEmpty())
 			.andExpect(jsonPath("$.latestProductCheck").isEmpty());
 	}
 
@@ -1006,9 +1063,9 @@ class ProductDraftApiTests {
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
 		body.put("unitLabel", "120g");
-		body.put("companyDescription", "기업이 쓴 상품 설명");
+		body.put("keyFeatures", "간편 조리 / 닭가슴살 사용 / 매콤한 맛");
 		body.put("keywords", List.of("그래놀라", "간식"));
-		body.put("description", null);
+		body.put("description", "기업이 쓴 상품 상세 설명");
 		body.put("mainProductImageId", f.imageId().toString());
 		return body;
 	}

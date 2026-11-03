@@ -1,6 +1,6 @@
 # 문구 검사(금지어) 규칙과 진열 요청 차단
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → 2026-11-03-revision-key-features.md: 검사 대상 필드·진열 요청 필수 텍스트)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
@@ -27,7 +27,7 @@ ROC-113·ROC-114는 이 검사를 ROC-129로 미뤄 두었다(저장 응답 `pro
 - 금지어 관리 API·운영자 관리 화면은 만들지 않는다.
 
 ### 검사 대상과 매칭 규칙 (`contentcheck.BannedTermMatcher`, `productdraft.ProductCheckService`)
-- 대상 필드와 순서: `name` → `companyDescription` → `description`(있으면) → `keywords`의 각 원소(`keywords[0]`, `keywords[1]`, …) → `unitLabel`. 저장된 값(정리 뒤의 값: name·unitLabel은 앞뒤 공백 제거, keywords는 빈 원소 제거)을 검사한다.
+- 대상 필드와 순서: `name` → `keyFeatures` → `description` → `keywords`의 각 원소(`keywords[0]`, `keywords[1]`, …) → `unitLabel`. 저장된 값(정리 뒤의 값: name·unitLabel·keyFeatures·description은 앞뒤 공백 제거, keywords는 빈 원소 제거)을 검사한다. (ROC-172 전에는 `name` → `companyDescription` → `description`(있으면) → …였다. V7 전 검사 행의 hits에는 `companyDescription`이 이력으로 남는다 → `2026-11-03-revision-key-features.md`)
 - 대소문자를 가리지 않는다(글자마다 `Character.toLowerCase`, 글자 수가 바뀌지 않게).
 - 문자열 안의 공백 문자를 무시한 부분 일치다. "신 라 면"도 "신라면"에 걸린다. 공백 문자는 `Character.isWhitespace` 또는 `Character.isSpaceChar`(공백·탭·줄바꿈·NBSP·전각 공백 U+3000 등)다. 목록 쪽 금지어의 공백도 같은 기준으로 뺀다.
 - **단, 원문에서 공백을 하나라도 건너뛴 일치는 그 구간의 시작이 원문 토큰(공백으로 나뉜 덩어리)의 시작이고 끝이 토큰의 끝일 때만 hit로 인정한다.** "신 라 면 맛"의 "신 라 면"은 걸리고, 띄어 쓴 다른 낱말에 걸친 일치("청정 원료"의 청정원, "홍삼 양갱"의 삼양, "식사 조리"의 사조, "구워진 라면"의 진라면, "훈제오리 온가족"의 오리온)는 걸리지 않는다. 공백 없이 붙은 일치("신라면을", "청정원료")는 부분 일치 그대로다.
@@ -45,7 +45,7 @@ ROC-113·ROC-114는 이 검사를 ROC-129로 미뤄 두었다(저장 응답 `pro
 
 ### 진열 요청(ROC-114 submit)
 - 확인 순서(앞에서 걸린 하나만 응답): 404 `DRAFT_NOT_FOUND` → 403 `FORBIDDEN_COMPANY` → 헤더 400 `INVALID_INPUT` → 같은 키 재생 → 상태 409 → 400 `NO_REVISION` → **400 `REQUIRED_FIELD_MISSING`** → **400 `CONTENT_CHECK_FAILED`**.
-- `REQUIRED_FIELD_MISSING`: 최신 수정본의 `name`·`unitLabel`·`companyDescription`이 비었거나(공백뿐 포함), 대표 이미지 행이 없거나, 이 등록 건 기업이 올린 이미지가 아니면(다른 기업·운영 제작 이미지) 빠진 항목을 모두 `details.fields`(`field`, `reason`)에 담는다. 수정본 저장 때 이미 강제하지만, 저장 뒤 바뀐 데이터나 다른 경로의 수정본으로 진열 요청되지 않게 한 번 더 본다. `categoryId`·`price`·`mainProductImageId` 컬럼은 NOT NULL이라 값 자체가 빠질 수는 없다. 다른 기업 이미지여도 이미지 ID·기업 정보는 응답에 넣지 않는다.
+- `REQUIRED_FIELD_MISSING`: 최신 수정본의 `name`·`unitLabel`·`keyFeatures`·`description`(ROC-172 전에는 `companyDescription`)이 비었거나(공백뿐 포함), 대표 이미지 행이 없거나, 이 등록 건 기업이 올린 이미지가 아니면(다른 기업·운영 제작 이미지) 빠진 항목을 모두 `details.fields`(`field`, `reason`)에 담는다. 수정본 저장 때 이미 강제하지만, 저장 뒤 바뀐 데이터나 다른 경로의 수정본으로 진열 요청되지 않게 한 번 더 본다. `categoryId`·`price`·`mainProductImageId` 컬럼은 NOT NULL이라 값 자체가 빠질 수는 없다. 다른 기업 이미지여도 이미지 ID·기업 정보는 응답에 넣지 않는다.
 - `CONTENT_CHECK_FAILED`: 최신 수정본의 가장 최근 검사(checkedAt 내림차순, 같으면 id 내림차순)가 pass가 아니면 400, `details` = `{ "hits": [그 검사의 hits] }`. 이전 수정본의 검사 결과는 보지 않는다.
 - 검사 행이 없는 최신 수정본(ROC-129 이전에 저장된 것): 진열 요청의 **첫 단계로 별도 트랜잭션**에서 검사해 행을 커밋하고, 이어지는 진열 요청 트랜잭션이 그 결과로 판단한다. 그래서 fail로 진열 요청이 롤백돼도 검사 행은 남는다.
   - 첫 단계는 등록 건 행을 잠그고, 토큰 기업의 등록 건일 때만 검사한다. 없는 등록 건·다른 기업의 등록 건이면 아무것도 쓰지 않는다(404·403은 다음 단계가 응답한다). 헤더 검사·재생보다 앞서 실행되지만 소유 확인 뒤라 다른 기업 데이터에는 손대지 않는다.
