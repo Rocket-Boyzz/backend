@@ -1,6 +1,6 @@
 # 가상 주문은 items를 50개까지 받고, 합계는 long(bigint)으로 저장한다
 
-- 상태: 확정
+- 상태: 일부 대체됨(검사 순서 → [2026-11-02-virtual-order-idempotency.md](2026-11-02-virtual-order-idempotency.md))
 - 날짜: 2026-10-30
 - 범위: backend
 - 결정한 사람: 문주현
