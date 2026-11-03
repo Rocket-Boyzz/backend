@@ -30,7 +30,7 @@ Feature: 권한 분리
       | 운영자 | 운영자 요청 목록 조회 |
 
   # 메모: 오류 코드 이름 FORBIDDEN_COMPANY는 제안 단계(ADR-011). 확정되면 고친다
-  @TC-AUTH-007 @P0 @FR-003 @BR-006 @AC-10 @NFR-006 @BE @API @todo
+  @TC-AUTH-007 @P0 @FR-003 @BR-006 @AC-10 @NFR-006 @BE @API
   Scenario: 기업 A가 기업 B 상품의 대시보드를 요청하면 거부하고 데이터를 주지 않는다
     Given 기업 A와 기업 B가 있고 상품 B1은 기업 B의 상품이다
     And 기업 A 계정으로 로그인해 있고
@@ -39,7 +39,7 @@ Feature: 권한 분리
     And 오류 코드는 FORBIDDEN_COMPANY다
     And 응답에 상품 B1의 지표가 없다
 
-  @TC-AUTH-007 @P0 @BR-006 @AC-10 @NFR-006 @BE @API @todo
+  @TC-AUTH-007 @P0 @BR-006 @AC-10 @NFR-006 @BE @API
   Scenario: 기업은 자사 상품의 대시보드를 조회할 수 있다
     Given 기업 A와 기업 B가 있고 상품 A1은 기업 A의 상품이다
     And 기업 A 계정으로 로그인해 있고

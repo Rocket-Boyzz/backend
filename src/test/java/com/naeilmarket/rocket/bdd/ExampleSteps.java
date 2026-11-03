@@ -14,12 +14,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 /**
- * 실행 환경 확인용 예시(features/example.feature)의 연결 코드. 첫 TC .feature가 들어오면 함께 지운다.
+ * 실행 환경 확인용 예시(features/example.feature)의 연결 코드. 첫 TC .feature가 들어오면 함께 지운다. 응답 상태 코드 문장은
+ * {@link ResponseSteps}에 있다.
  */
 public class ExampleSteps {
 
 	@Autowired
 	private MockMvc mvc;
+
+	@Autowired
+	private ResponseSteps response;
 
 	private MvcResult result;
 
@@ -32,11 +36,7 @@ public class ExampleSteps {
 	@When("상태 확인 주소를 부르면")
 	public void callHealth() throws Exception {
 		this.result = this.mvc.perform(get("/actuator/health")).andReturn();
-	}
-
-	@Then("응답 상태 코드는 {int}이다")
-	public void statusCodeIs(int expected) {
-		assertThat(this.result.getResponse().getStatus()).isEqualTo(expected);
+		this.response.remember(this.result);
 	}
 
 	@Then("응답의 status는 {word}다")
