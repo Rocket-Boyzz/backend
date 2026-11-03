@@ -28,7 +28,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - 필드 이름은 frontend `ProposedDashboardMetrics`를 따른다: `conversionInterval`, `previous`, `impression`, `pricePosition`, `sample`, `trendIntervals`, `segmentIntervals`, `keyTargetGroups`, `judgements`(마지막은 frontend 타입에 없고 ADR-040의 판정 카드다).
 
 ### 공통 규칙
-- 비율·구간 값은 모두 0~1이고 `conversionRate`와 같은 반올림이다: 소수 셋째 자리 HALF_UP 한 번, 끝의 0 제거, 지수 표기 없음(`ConversionRate.rounded`).
+- 비율·구간 값은 모두 0~1이고(`pricePosition.diffRate`는 음수·1 초과 가능) `conversionRate`와 같은 반올림이다: 소수 셋째 자리 HALF_UP 한 번, 끝의 0 제거, 지수 표기 없음(`ConversionRate.rounded`).
 - **판정 비교는 반올림 전 값으로 한다.** 응답에 낸 반올림 값으로 다시 비교하지 않는다(예: 구간 하한 0.3004와 전체 전환율 0.3은 응답에서 둘 다 0.3이지만 하한이 높다고 본다).
 - 판정 형식 `judgement`는 frontend 형식(`tone`·`label`)에 코드 값 `code`를 더한 `{ code, tone, label }`이다(사용자 결정 3). 화면은 `code`로 분기하고 `label`을 그대로 보일 수 있다.
 - 문구는 모두 **임시**다(사용자 결정 3). `dashboard/service/JudgementLabels` 한 곳에 모았다. 문장의 기준 숫자(30·100명, 1.2배)는 설정값에서 만든다. 퍼센트는 반올림한 0~1 값 × 100을 소수 첫째 자리로 쓴다(응답 값은 소수 셋째 자리까지라 다시 반올림되지 않는다: 0.181 → 18.1%. 더 긴 값이 들어와도 예외 없이 HALF_UP 한 번). 금지 표현(적정가 확정·구매력 단정·출시 성공 보장·실제 매출)을 쓰지 않는다.

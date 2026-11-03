@@ -11,6 +11,8 @@ import java.math.RoundingMode;
  * 않는다. 화면은 이 값 × 100을 퍼센트로 보인다(0.195 → 19.5%).</li>
  * <li>끝의 0은 지운다(0.150 → 0.15, 1.000 → 1). 초안 6절의 응답 예와 같은 모양이고, 값은 같다.</li>
  * <li>고유 조회자가 0이면 {@code null}이다. 0으로 채우지 않는다(2.2절).</li>
+ * <li>같은 반올림을 다른 값에도 쓴다. {@link #rounded(BigDecimal, BigDecimal)}는 가격 위치 diffRate처럼 음수·1 초과 값에도 쓰인다
+ * (HALF_UP은 0에서 먼 쪽으로 올린다).</li>
  * </ul>
  */
 public final class ConversionRate {
