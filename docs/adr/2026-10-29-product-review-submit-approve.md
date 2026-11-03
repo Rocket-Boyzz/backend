@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-114(후속 ROC-129·ROC-130·ROC-132·ROC-111·ROC-121·ROC-14), Confluence 백엔드 API 명세서 §3·§6·§7 · 데이터 스키마 product·productDraft·productReview · 공통 ADR-004·ADR-005·ADR-006·ADR-009·ADR-012 · BR-002·BR-003·BR-018 · FR-018 · AC-06·AC-07·AC-08, `2026-10-29-product-draft-api.md`, `2026-10-29-role-access-rules.md`
+- 관련: Jira ROC-114(후속 ROC-129·ROC-130·ROC-132·ROC-111·ROC-121·ROC-14·ROC-175), Confluence 백엔드 API 명세서 §3·§6·§7 · 데이터 스키마 product·productDraft·productReview · 공통 ADR-004·ADR-005·ADR-006·ADR-009·ADR-012 · BR-002·BR-003·BR-018 · FR-018 · AC-06·AC-07·AC-08, `2026-10-29-product-draft-api.md`, `2026-10-29-role-access-rules.md`
 
 ## 배경
 에픽 07-02는 "승인된 상품만 브랜드명 없이 공개"이고, ROC-114는 기업의 진열 요청(`POST /product-drafts/{productDraftId}/submit`)과 운영자의 승인(`POST /operator/product-reviews/{productReviewId}/approve`)을 만든다. 완료 기준은 "승인되지 않은 상품은 공개되지 않는다"이다.
@@ -22,6 +22,7 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
   - 심사 대기·진열 중 수정본 저장 차단(`REVIEW_PENDING`·`PRODUCT_LISTED`)은 ROC-132. 그 전까지는 진열 요청 뒤에도 수정본이 저장될 수 있으므로, 승인은 언제나 **심사 대상 수정본**(`productReview.productRevisionId`)의 값으로 진열한다(등록 건의 최신 수정본이 아님).
   - 공개 상품 목록·상세(`GET /products`, ROC-111)는 이번에 만들지 않는다.
   - 이미지 업로드·이미지 URL은 ROC-121.
+    - 상세 `mainProductImage.url`은 ROC-175에서 더함(아래 「운영자 심사 상세」).
 
 ### 진열 요청 `POST /api/v1/product-drafts/{productDraftId}/submit` (기업)
 - 헤더 `Idempotency-Key` 필수(아래 「멱등 요청 기록」). 요청 본문은 없다(보내도 쓰지 않는다).
@@ -75,13 +76,13 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
     "company": { "id": "…", "name": "가온식품" },
     "productDraftId": "…",
     "revision": { "id", "revisionNo", "name", "categoryId", "price", "unitLabel", "companyDescription", "keywords", "description", "mainProductImageId", "createdAt" },
-    "mainProductImage": { "id": "…", "mimeType": "image/png", "byteSize": 1024 },
+    "mainProductImage": { "id": "…", "mimeType": "image/png", "byteSize": 1024, "url": "https://…/product-images/….png" },
     "latestProductCheck": { "result", "hits", "checkedAt" } | null,
     "history": [ { "id", "status", "reason", "submittedAt", "reviewedAt" } ]
   }
   ```
   - `revision`은 **심사 대상 수정본** 전체(등록 건 상세의 `latestRevision`과 같은 11개 필드).
-  - `mainProductImage`에는 URL을 넣지 않았다. 저장소 URL 규칙은 이미지 업로드(ROC-121)가 정한다. 그때 `url`을 더한다. 이미지 엔티티는 ROC-121에서 바뀌는 중이라 메타데이터는 JDBC로 직접 읽는다.
+  - `mainProductImage`에는 처음에 URL을 넣지 않았고(저장소 URL 규칙은 이미지 업로드 ROC-121이 정함), ROC-175에서 `url`을 더했다. 값은 업로드 응답(`POST /product-images` 201)의 `url`과 같은 규칙(`rocket.storage.public-base-url` + "/" + storageKey)이고, 저장소 구현의 `ImageStorage.publicUrl`을 그대로 쓴다(장보기 `imageUrl`과 같음). 주소는 DB에 두지 않고 응답할 때 만든다. `storageKey` 자체는 응답에 넣지 않는다. 메타데이터는 계속 JDBC로 필요한 컬럼만 읽는다.
   - `latestProductCheck`는 심사 대상 수정본의 가장 최근 검사(checkedAt 내림차순), 없으면 `null`.
   - `history`는 이 등록 건의 **이전 심사**, 즉 이 심사보다 먼저 제출된 심사(`submittedAt`이 이르거나, 같으면 id가 작은 것)를 submittedAt 내림차순(같으면 id 내림차순)으로, 없으면 `[]`. 오래된 심사의 상세에서 그 뒤에 제출된 심사는 보이지 않는다.
 - 없는 심사는 404 `NOT_FOUND`(명세 오류 표에 코드가 없어 공통 코드).
@@ -132,7 +133,7 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
 - 수정해야 할 문서
   - Confluence 데이터 스키마: `idempotencyRecord` 표 추가(머리말 "표 15개 · 관계 25개 · 컬럼 121개" → 표 16개·컬럼 129개).
   - 백엔드 API 명세서 §3(Idempotency-Key 저장 범위·길이·같은 키 다른 요청 409·재생 응답), §6(진열 요청 확인 순서, 승인·반려된 등록 건 409 `CONFLICT`, 메시지), §7(운영자 목록 페이지네이션·조회 조건 오류, 상세 응답 모양, 없는 심사 404 `NOT_FOUND`, 재승인 409 `CONFLICT`).
-- 후속 작업: ROC-129(진열 요청에 문구 검사 pass 조건과 `CONTENT_CHECK_FAILED`), ROC-130(반려 API, 반려된 등록 건 재요청), ROC-132(심사 대기·진열 중 수정 차단), ROC-111(공개 상품 API — 위 규칙), ROC-121(상세 `mainProductImage.url`), ROC-14(공통 페이지네이션·오류 코드).
+- 후속 작업: ROC-129(진열 요청에 문구 검사 pass 조건과 `CONTENT_CHECK_FAILED`), ROC-130(반려 API, 반려된 등록 건 재요청), ROC-132(심사 대기·진열 중 수정 차단), ROC-111(공개 상품 API — 위 규칙), ROC-121(이미지 업로드), ROC-175(상세 `mainProductImage.url`, 완료), ROC-14(공통 페이지네이션·오류 코드).
 
 ## 확인 필요
 - **아직 갱신하지 않은 문서**: Confluence 데이터 스키마(`idempotencyRecord` 추가, 머리말 표 15→16개·컬럼 121→129개·관계 25개 그대로)와 백엔드 API 명세서 §3(Idempotency-Key 저장·길이 255바이트·같은 키 다른 요청 409·재생 응답)·§6(진열 요청 확인 순서·409 `CONFLICT`)·§7(목록 페이지네이션, 상세 응답 모양, 404 `NOT_FOUND`, 승인 409 `CONFLICT`). 이 Task에서는 저장소 ADR·README만 고쳤다.
