@@ -68,7 +68,7 @@ Feature: 행동 이벤트 수집
     Then 이벤트 ID E1의 발생 시각은 처음 보낸 값이다
 
   # 메모: 가상 구매 이벤트의 중복 방지는 주문의 Idempotency-Key를 따른다(ADR-012, ADR-028 제안)
-  @TC-EVT-003 @P0 @FR-030 @AC-08 @BE @API @todo
+  @TC-EVT-003 @P0 @FR-030 @AC-08 @BE @API
   Scenario: 같은 Idempotency-Key로 주문을 다시 요청해도 가상 구매 이벤트는 다시 저장되지 않는다
     Given C1이 Idempotency-Key K1로 상품 A를 2개 바로 구매했고
     When C1이 같은 Idempotency-Key K1로 다시 구매를 요청하면
