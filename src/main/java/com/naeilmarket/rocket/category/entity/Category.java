@@ -32,6 +32,13 @@ public class Category {
 	@Column(nullable = false)
 	private boolean isOpen;
 
+	/** 같은 부모 안의 표시 순서(기본 0). */
+	@Column(nullable = false)
+	private short sortOrder;
+
+	/** 네이버 쇼핑인사이트 분야 코드. 아직 NULL을 허용한다(ADR-032 NOT NULL·UNIQUE는 제안). */
+	private String naverCategoryCode;
+
 	protected Category() {
 	}
 
@@ -53,6 +60,14 @@ public class Category {
 
 	public boolean isOpen() {
 		return this.isOpen;
+	}
+
+	public short getSortOrder() {
+		return this.sortOrder;
+	}
+
+	public String getNaverCategoryCode() {
+		return this.naverCategoryCode;
 	}
 
 	public boolean isLeaf() {
