@@ -3,6 +3,7 @@ package com.naeilmarket.rocket.category.dto;
 import java.time.Instant;
 
 import com.naeilmarket.rocket.category.persistence.CategoryPriceStat;
+import com.naeilmarket.rocket.category.persistence.CategoryPriceStatValues;
 
 /**
  * 카테고리 가격 참고 통계 응답(API 명세서 §5 #10, Jira ROC-123, ADR 2026-11-03-category-price-stats). 필드 이름은 Jira와 프론트
@@ -20,8 +21,9 @@ public record CategoryPriceStatsResponse(int categoryId, String status, int samp
 		Integer p25Price, Integer p75Price, String methodVersion, Instant computedAt, String amountUnit) {
 
 	public static CategoryPriceStatsResponse of(int categoryId, CategoryPriceStat stat, String amountUnit) {
-		return new CategoryPriceStatsResponse(categoryId, stat.status(), stat.sampleCount(), stat.medianPrice(),
-				stat.refLowPrice(), stat.refHighPrice(), stat.methodVersion(), stat.computedAt(), amountUnit);
+		CategoryPriceStatValues values = stat.values();
+		return new CategoryPriceStatsResponse(categoryId, values.status(), values.sampleCount(), values.medianPrice(),
+				values.refLowPrice(), values.refHighPrice(), stat.methodVersion(), stat.computedAt(), amountUnit);
 	}
 
 }

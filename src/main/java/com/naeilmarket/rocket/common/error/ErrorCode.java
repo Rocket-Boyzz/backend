@@ -46,6 +46,9 @@ public enum ErrorCode {
 	CONSUMER_ONLY(HttpStatus.FORBIDDEN, "소비자 계정만 이용할 수 있습니다."),
 	FORBIDDEN_ORDER(HttpStatus.FORBIDDEN, "다른 소비자의 주문에는 접근할 수 없습니다."),
 
+	// 카테고리 가격 참고 (API 명세서 §5 #10 오류 표). 없는 카테고리는 공통 NOT_FOUND, categoryId 형식 오류는 공통 INVALID_INPUT.
+	NOT_LEAF_CATEGORY(HttpStatus.BAD_REQUEST, "세부 카테고리(depth 3)가 아닙니다. 가격 참고 정보는 세부 카테고리에서만 볼 수 있습니다."),
+
 	// 상품 등록 건·수정본 (API 명세서 §6). 다른 기업의 등록 건은 FORBIDDEN_COMPANY.
 	INVALID_ENTRY_PATH(HttpStatus.BAD_REQUEST, "등록 경로 값이 올바르지 않습니다."),
 	DRAFT_NOT_FOUND(HttpStatus.NOT_FOUND, "등록 건을 찾을 수 없습니다."),

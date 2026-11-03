@@ -246,7 +246,7 @@ class CategoryPriceStatsApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-123: 표본 후보가 그대로면 다시 계산하지 않고 가장 최근 행을 그대로 준다")
+	@DisplayName("ROC-123: 계산 결과가 가장 최근 행과 같으면 새 행을 넣지 않고 그 행(그 computedAt)을 그대로 준다")
 	void reusesLatestRowWhenNothingChanged() throws Exception {
 		int categoryId = leafCategory("g");
 		for (int price : new int[] { 1000, 2000, 3000, 4000, 5000 }) {
@@ -261,7 +261,7 @@ class CategoryPriceStatsApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-123: 계산 뒤 기존 상품이 추가되면 다시 계산해 새 행을 넣고, 이전 행은 지우지 않는다")
+	@DisplayName("ROC-123: 기존 상품이 추가돼 결과가 달라지면 새 행을 넣고, 이전 행은 지우지 않는다")
 	void recomputesWhenExistingProductAdded() throws Exception {
 		int categoryId = leafCategory("g");
 		for (int price : new int[] { 1000, 2000, 3000, 4000 }) {
@@ -280,7 +280,7 @@ class CategoryPriceStatsApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-123: 계산 뒤 기존 상품이 바뀌면(내림, updatedAt 갱신) 다시 계산한다")
+	@DisplayName("ROC-123: 기존 상품을 내리면 결과가 달라져 새 행을 넣는다")
 	void recomputesWhenExistingProductChanged() throws Exception {
 		int categoryId = leafCategory("g");
 		List<UUID> ids = new ArrayList<>();
@@ -297,7 +297,7 @@ class CategoryPriceStatsApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-123: 기업 테스트 상품(upcoming)이 진열돼도 표본 후보가 아니라 다시 계산하지 않는다")
+	@DisplayName("ROC-123: 기업 테스트 상품(upcoming)이 진열돼도 표본이 아니라 결과가 같아 새 행을 넣지 않는다")
 	void upcomingProductDoesNotTriggerRecompute() throws Exception {
 		int categoryId = leafCategory("g");
 		for (int price : new int[] { 1000, 2000, 3000, 4000, 5000 }) {
@@ -312,7 +312,7 @@ class CategoryPriceStatsApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-123: 가장 최근 행의 methodVersion이 지금 산식과 다르면 다시 계산한다")
+	@DisplayName("ROC-123: 가장 최근 행의 methodVersion이 지금 산식과 다르면 새 행을 넣는다")
 	void recomputesWhenMethodVersionDiffers() throws Exception {
 		int categoryId = leafCategory("g");
 		for (int price : new int[] { 1000, 2000, 3000, 4000, 5000 }) {
@@ -331,30 +331,131 @@ class CategoryPriceStatsApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-123: computedAt이 같은 행이 둘이면 id가 큰 행을 고른다")
+	@DisplayName("ROC-123: computedAt이 같은 행이 둘이면 id가 큰 행을 현재 값으로 고른다")
 	void picksLargerIdWhenComputedAtTies() throws Exception {
 		int categoryId = leafCategory("g");
-		String later = "now() + interval '1 hour'";
-		insertStat(UUID.fromString("00000000-0000-0000-0000-000000000001"), categoryId, 7, 1111, METHOD_VERSION,
-				later);
-		insertStat(UUID.fromString("ffffffff-0000-0000-0000-000000000001"), categoryId, 9, 2222, METHOD_VERSION,
-				later);
+		// 한 문장으로 넣어 computedAt(now())이 같다. id가 큰 행만 지금 계산 결과(상품 없음 → insufficient 0)와 같다.
+		// id가 작은 행을 고르면 결과가 달라 새 행이 생긴다.
+		UUID larger = UUID.fromString("ffffffff-0000-0000-0000-000000000001");
+		this.jdbc.update("""
+				insert into "categoryPriceStat" (id, "categoryId", "sampleCount", "medianPrice", "refLowPrice",
+				  "refHighPrice", "avgPrice", "sampleProductIds", "methodVersion", status, "computedAt")
+				values ('00000000-0000-0000-0000-000000000001', ?, 9, 2222, 2222, 2222, 2222, '{}', ?, 'ok', now()),
+				       (?, ?, 0, null, null, null, null, '{}', ?, 'insufficient', now())
+				""", categoryId, METHOD_VERSION, larger, categoryId, METHOD_VERSION);
+		Timestamp computedAt = this.jdbc.queryForObject(
+				"select \"computedAt\" from \"categoryPriceStat\" where id = ?", Timestamp.class, larger);
 
 		Map<String, Object> body = priceStats(categoryId);
 
-		assertThat(body).containsEntry("sampleCount", 9).containsEntry("medianPrice", 2222);
+		assertThat(body).containsEntry("status", "insufficient").containsEntry("sampleCount", 0);
+		assertThat(Instant.parse((String) body.get("computedAt"))).isEqualTo(computedAt.toInstant());
 		assertThat(rowCount(categoryId)).isEqualTo(2);
 	}
 
+	@Test
+	@DisplayName("ROC-123: 시각을 바꾸지 않고 기존 상품을 추가해도(옛 createdAt·updatedAt) 다음 조회에 반영된다")
+	void reflectsProductAddedWithOldTimestamps() throws Exception {
+		int categoryId = leafCategory("g");
+		for (int price : new int[] { 1000, 2000, 3000, 4000 }) {
+			existing(categoryId, price, 100, "g");
+		}
+		assertThat(priceStats(categoryId)).containsEntry("status", "insufficient");
+
+		UUID added = existing(categoryId, 5000, 100, "g");
+		this.jdbc.update("""
+				update product set "createdAt" = '2000-01-01T00:00:00Z', "updatedAt" = '2000-01-01T00:00:00Z',
+				  "listedAt" = '2000-01-01T00:00:00Z' where id = ?
+				""", added);
+
+		assertThat(priceStats(categoryId)).containsEntry("status", "ok")
+			.containsEntry("sampleCount", 5)
+			.containsEntry("medianPrice", 3000);
+		assertThat(sampleProductIds(categoryId)).contains(added);
+		assertThat(rowCount(categoryId)).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-123: 기존 상품 행을 지우면 다음 조회에 반영된다")
+	void reflectsDeletedProduct() throws Exception {
+		int categoryId = leafCategory("g");
+		List<UUID> ids = new ArrayList<>();
+		for (int price : new int[] { 1000, 2000, 3000, 4000, 5000 }) {
+			ids.add(existing(categoryId, price, 100, "g"));
+		}
+		assertThat(priceStats(categoryId)).containsEntry("status", "ok");
+
+		this.jdbc.update("delete from product where id = ?", ids.get(0));
+
+		assertThat(priceStats(categoryId)).containsEntry("status", "insufficient").containsEntry("sampleCount", 4);
+		assertThat(sampleProductIds(categoryId)).doesNotContain(ids.get(0));
+		assertThat(rowCount(categoryId)).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-123: 기존 상품을 다른 카테고리로 옮기면(updatedAt 그대로) 두 카테고리 모두 다음 조회에 반영된다")
+	void reflectsProductMovedBetweenCategories() throws Exception {
+		int from = leafCategory("g");
+		int to = leafCategory("g");
+		List<UUID> ids = new ArrayList<>();
+		for (int price : new int[] { 1000, 2000, 3000, 4000, 5000 }) {
+			ids.add(existing(from, price, 100, "g"));
+		}
+		for (int price : new int[] { 1000, 2000, 3000, 4000 }) {
+			existing(to, price, 100, "g");
+		}
+		assertThat(priceStats(from)).containsEntry("status", "ok");
+		assertThat(priceStats(to)).containsEntry("status", "insufficient");
+
+		this.jdbc.update("update product set \"categoryId\" = ? where id = ?", to, ids.get(4));
+
+		assertThat(priceStats(from)).containsEntry("status", "insufficient").containsEntry("sampleCount", 4);
+		assertThat(priceStats(to)).containsEntry("status", "ok").containsEntry("sampleCount", 5);
+		assertThat(rowCount(from)).isEqualTo(2);
+		assertThat(rowCount(to)).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-123: 카테고리 단위(amountUnit)를 바꾸면 다음 조회에 반영된다")
+	void reflectsCategoryUnitChange() throws Exception {
+		int categoryId = leafCategory("g");
+		for (int price : new int[] { 1000, 2000, 3000, 4000, 5000 }) {
+			existing(categoryId, price, 100, "g");
+		}
+		assertThat(priceStats(categoryId)).containsEntry("status", "ok").containsEntry("amountUnit", "g");
+
+		this.jdbc.update("update category set \"amountUnit\" = 'ml' where id = ?", categoryId);
+
+		assertThat(priceStats(categoryId)).containsEntry("status", "insufficient")
+			.containsEntry("sampleCount", 0)
+			.containsEntry("amountUnit", "ml");
+		assertThat(rowCount(categoryId)).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("ROC-123: 평균은 상품마다 반올림하지 않은 100g당 가격으로 낸다(1000.4×4, 1002 → 1001, 먼저 반올림하면 1000)")
+	void averagesUnroundedPer100Prices() throws Exception {
+		int categoryId = leafCategory("g");
+		for (int i = 0; i < 4; i++) {
+			existing(categoryId, 5002, 500, "g");
+		}
+		existing(categoryId, 1002, 100, "g");
+
+		assertThat(priceStats(categoryId)).containsEntry("status", "ok").containsEntry("medianPrice", 1000);
+		assertThat(latestRow(categoryId)).containsEntry("avgPrice", 1001);
+	}
+
 	@ParameterizedTest(name = "{0}")
-	@ValueSource(strings = { "abc", "1.5", "2147483648", "0x10" })
-	@DisplayName("ROC-123: categoryId가 int 범위의 10진 정수가 아니면 400 INVALID_INPUT, details.fields categoryId")
+	@ValueSource(strings = { "abc", "1.5", "2147483648", "0x10", "+5", "５", " 5" })
+	@DisplayName("ROC-123: categoryId가 int 범위의 ASCII 10진 정수가 아니면 400 INVALID_INPUT, details.fields categoryId")
 	void malformedCategoryIdIsInvalidInput(String categoryId) throws Exception {
 		MvcResult result = this.mvc.perform(asCompany("/api/v1/categories/" + categoryId + "/price-stats")).andReturn();
 
 		assertThat(result.getResponse().getStatus()).as(body(result)).isEqualTo(400);
 		assertThat((String) JsonPath.read(body(result), "$.error.code")).isEqualTo("INVALID_INPUT");
 		assertThat((String) JsonPath.read(body(result), "$.error.details.fields[0].field")).isEqualTo("categoryId");
+		assertThat((String) JsonPath.read(body(result), "$.error.details.fields[0].reason"))
+			.isEqualTo("카테고리 ID는 정수로 입력해 주세요.");
 	}
 
 	@Test
@@ -362,15 +463,18 @@ class CategoryPriceStatsApiTests {
 	void unknownCategoryIsNotFound() throws Exception {
 		int missing = this.jdbc.queryForObject("select coalesce(max(id), 0) + 1000 from category", Integer.class);
 
-		MvcResult result = this.mvc.perform(asCompany("/api/v1/categories/" + missing + "/price-stats")).andReturn();
+		// 음수는 형식이 맞는 정수라(장보기 목록 categoryId와 같음) 없는 카테고리로 404다.
+		for (String id : new String[] { String.valueOf(missing), "-1" }) {
+			MvcResult result = this.mvc.perform(asCompany("/api/v1/categories/" + id + "/price-stats")).andReturn();
 
-		assertThat(result.getResponse().getStatus()).as(body(result)).isEqualTo(404);
-		assertThat((String) JsonPath.read(body(result), "$.error.code")).isEqualTo("NOT_FOUND");
+			assertThat(result.getResponse().getStatus()).as(body(result)).isEqualTo(404);
+			assertThat((String) JsonPath.read(body(result), "$.error.code")).isEqualTo("NOT_FOUND");
+		}
 	}
 
 	@Test
-	@DisplayName("ROC-123: 세부 카테고리(depth 3)가 아니면 400 INVALID_INPUT(categoryId: 세부 카테고리를 선택해 주세요.)")
-	void nonLeafCategoryIsInvalidInput() throws Exception {
+	@DisplayName("ROC-123: 세부 카테고리(depth 3)가 아니면 400 NOT_LEAF_CATEGORY(명세 #10 오류 표)이고 통계 행을 만들지 않는다")
+	void nonLeafCategoryIsNotLeafCategory() throws Exception {
 		int top = category(null, 1, "g");
 		int middle = category(top, 2, "g");
 
@@ -379,10 +483,7 @@ class CategoryPriceStatsApiTests {
 				.andReturn();
 
 			assertThat(result.getResponse().getStatus()).as(body(result)).isEqualTo(400);
-			assertThat((String) JsonPath.read(body(result), "$.error.code")).isEqualTo("INVALID_INPUT");
-			assertThat((String) JsonPath.read(body(result), "$.error.details.fields[0].field")).isEqualTo("categoryId");
-			assertThat((String) JsonPath.read(body(result), "$.error.details.fields[0].reason"))
-				.isEqualTo("세부 카테고리를 선택해 주세요.");
+			assertThat((String) JsonPath.read(body(result), "$.error.code")).isEqualTo("NOT_LEAF_CATEGORY");
 			assertThat(rowCount(categoryId)).isZero();
 		}
 	}

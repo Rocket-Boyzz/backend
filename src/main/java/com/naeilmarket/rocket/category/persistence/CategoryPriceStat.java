@@ -3,11 +3,10 @@ package com.naeilmarket.rocket.category.persistence;
 import java.time.Instant;
 
 /**
- * {@code categoryPriceStat} 행 중 API가 쓰는 칸. 가격은 모두 100g(ml)당 원 단위 정수이고, insufficient이면 {@code null}이다.
- * {@code avgPrice}·{@code sampleProductIds}는 저장만 하고 읽지 않는다(ai 문서 3절).
- * @param refLowPrice 25% 분위수(응답 {@code p25Price})
- * @param refHighPrice 75% 분위수(응답 {@code p75Price})
+ * 저장된 {@code categoryPriceStat} 행.
+ * @param values 계산 결과(상태·표본 수·네 가격·표본 상품 ID)
+ * @param methodVersion 계산한 산식 버전
+ * @param computedAt 이 결과를 처음 계산해 저장한 시각(통계 기준 시점)
  */
-public record CategoryPriceStat(String status, int sampleCount, Integer medianPrice, Integer refLowPrice,
-		Integer refHighPrice, String methodVersion, Instant computedAt) {
+public record CategoryPriceStat(CategoryPriceStatValues values, String methodVersion, Instant computedAt) {
 }

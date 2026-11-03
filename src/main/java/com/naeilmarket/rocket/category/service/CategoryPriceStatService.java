@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.category.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,6 +11,7 @@ import com.naeilmarket.rocket.category.dto.CategoryPriceStatsResponse;
 import com.naeilmarket.rocket.category.entity.Category;
 import com.naeilmarket.rocket.category.persistence.CategoryPriceStat;
 import com.naeilmarket.rocket.category.persistence.CategoryPriceStatQuery;
+import com.naeilmarket.rocket.category.persistence.CategoryPriceStatValues;
 import com.naeilmarket.rocket.category.persistence.CategoryRepository;
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
@@ -19,12 +21,13 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
  * 서버가 기존 상품 가격으로 계산하고 AI 서버를 부르지 않는다.
  *
  * <p>
- * 조회할 때 계산한다. 가장 최근 행이 없거나, 산식 버전이 다르거나, 그 행의 계산 시각 뒤에 표본 후보(그 카테고리의 기존 상품)가 추가되거나
- * 바뀌었으면 다시 계산해 새 행을 넣고 돌려준다. 아니면 가장 최근 행을 그대로 준다.
+ * 조회할 때마다 지금 표본으로 계산하고 가장 최근 행과 비교한다. 행이 없거나, 산식 버전이 다르거나, 계산 결과(상태·표본 수·네 가격·표본
+ * 상품 ID)가 다르면 새 행을 넣고 돌려준다. 같으면 저장된 행(그 행의 계산 시각)을 그대로 준다. 상품 시각을 보지 않으므로 상품 추가·수정·삭제,
+ * 카테고리 이동, 카테고리 단위 변경이 모두 다음 조회에 반영된다.
  *
  * <p>
- * 동시 요청이 둘 다 다시 계산하면 같은 내용의 행이 두 개 들어간다. 다음 조회는 그중 가장 최근 행을 고르므로 응답이 틀리지 않아 잠그지
- * 않는다(사용자 결정).
+ * 동시 요청이 둘 다 새 행을 넣으면 같은 내용의 행이 두 개 생긴다. 다음 조회는 그중 가장 최근 행을 고르고 내용이 같으므로 응답이 틀리지
+ * 않아 잠그지 않는다.
  *
  * <p>
  * 통계를 낼 수 없으면(표본 5개 미만, 기존 상품이 없는 카테고리 포함) 임의 가격을 만들지 않고 {@code insufficient}와 표본 수로 알린다
@@ -33,11 +36,17 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
 @Service
 public class CategoryPriceStatService {
 
-	/** ai 문서 3절의 산식 버전. 산식을 바꾸면 이 값을 바꾸고, 그 뒤 첫 조회 때 카테고리마다 다시 계산된다. */
+	/** ai 문서 3절의 산식 버전. 산식을 바꾸면 이 값을 바꾸고, 그 뒤 첫 조회 때 카테고리마다 새 행이 생긴다. */
 	public static final String METHOD_VERSION = "v1-per100-median-iqr";
 
 	/** 이 수 이상이면 ok, 미만이면 insufficient(ai 문서 3절·8절). */
 	public static final int MIN_SAMPLE_COUNT = 5;
+
+	/**
+	 * ASCII 10진 정수(앞의 {@code -} 허용, 장보기 목록 categoryId와 같음). {@link Integer#parseInt}만 쓰면 {@code +5}와 전각 숫자
+	 * {@code ５}도 받아들인다.
+	 */
+	private static final Pattern DECIMAL_INTEGER = Pattern.compile("-?[0-9]+");
 
 	private final CategoryRepository categories;
 
@@ -49,9 +58,9 @@ public class CategoryPriceStatService {
 	}
 
 	/**
-	 * @param categoryId 경로의 값 그대로. int 범위의 10진 정수여야 한다
-	 * @throws BusinessException 정수가 아니거나 세부 카테고리(depth 3)가 아니면 400 {@code INVALID_INPUT}
-	 * ({@code details.fields} categoryId), 없는 카테고리면 404 {@code NOT_FOUND}
+	 * @param categoryId 경로의 값 그대로. int 범위의 ASCII 10진 정수여야 한다
+	 * @throws BusinessException 정수가 아니면 400 {@code INVALID_INPUT}({@code details.fields} categoryId), 없는 카테고리면 404
+	 * {@code NOT_FOUND}, 세부 카테고리(depth 3)가 아니면 400 {@code NOT_LEAF_CATEGORY}
 	 */
 	@Transactional
 	public CategoryPriceStatsResponse get(String categoryId) {
@@ -59,30 +68,31 @@ public class CategoryPriceStatService {
 		Category category = this.categories.findById(id)
 			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "카테고리를 찾을 수 없습니다.", Map.of()));
 		if (!category.isLeaf()) {
-			throw invalidCategoryId("세부 카테고리를 선택해 주세요.");
+			throw new BusinessException(ErrorCode.NOT_LEAF_CATEGORY);
 		}
+		CategoryPriceStatValues current = this.query.compute(id, MIN_SAMPLE_COUNT);
 		CategoryPriceStat stat = this.query.findLatest(id)
-			.filter((latest) -> METHOD_VERSION.equals(latest.methodVersion()))
-			.filter((latest) -> !this.query.hasCandidateChangedSince(id, latest.computedAt()))
-			.orElseGet(() -> this.query.computeAndInsert(id, METHOD_VERSION, MIN_SAMPLE_COUNT));
+			.filter((latest) -> METHOD_VERSION.equals(latest.methodVersion()) && current.equals(latest.values()))
+			.orElseGet(() -> this.query.insert(id, current, METHOD_VERSION));
 		return CategoryPriceStatsResponse.of(id, stat, category.getAmountUnit());
 	}
 
-	/**
-	 * 10진 정수만 받는다. Spring의 숫자 변환({@code @PathVariable int})은 {@code 0x10}·{@code #10}도 16진으로 읽어 쓰지 않는다.
-	 */
 	private static int parseCategoryId(String value) {
+		if (value == null || !DECIMAL_INTEGER.matcher(value).matches()) {
+			throw invalidCategoryId();
+		}
 		try {
 			return Integer.parseInt(value);
 		}
 		catch (NumberFormatException ex) {
-			throw invalidCategoryId("카테고리 ID는 정수로 입력해 주세요.");
+			// 패턴은 맞지만 int 범위를 넘는 값(2147483648 등)
+			throw invalidCategoryId();
 		}
 	}
 
-	private static BusinessException invalidCategoryId(String reason) {
+	private static BusinessException invalidCategoryId() {
 		return new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
-				Map.of("fields", List.of(Map.of("field", "categoryId", "reason", reason))));
+				Map.of("fields", List.of(Map.of("field", "categoryId", "reason", "카테고리 ID는 정수로 입력해 주세요."))));
 	}
 
 }
