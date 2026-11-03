@@ -75,7 +75,7 @@ ai 저장소 PR #60 5절은 `category.amountUnit`, `product`·`productRevision`�
 - 수정해야 할 문서: Confluence 데이터 스키마 category·product·productRevision, 백엔드 API 명세서 §5(카테고리 항목), §6(수정본 저장 요청·필수값·형식 오류, 상세 응답, 진열 요청 재확인), §7(승인 복사, 심사 상세 revision). `2026-10-29-confluence-spec-gaps.md`에 추가했다.
 
 ## 확인 필요
-- `categoryPriceStat`의 가격 칸 이름(예: `medianPricePer100`)과 가격 통계 응답에 단위를 넣는 방식(ai PR #60 5절·8절, ROC-123).
+- ~~`categoryPriceStat`의 가격 칸 이름(예: `medianPricePer100`)과 가격 통계 응답에 단위를 넣는 방식(ai PR #60 5절·8절, ROC-123).~~ → 해소(ROC-123): V9에서 `medianPrice`를 더하고 `refLowPrice`·`refHighPrice`는 이름을 둔 채 100g(ml)당 25%·75% 분위수로 뜻을 바꿨다. 응답에는 `amountUnit`을 더했다(`2026-11-03-category-price-stats.md`).
 - 장보기 상품 응답(`GET /products`·`/products/{productId}`)에 전체 중량·단위를 보일지. 이번 범위가 아니다.
 - 기업이 수정본마다 다른 세부 카테고리를 고르면 단위가 바뀔 수 있다(g ↔ ml). 저장할 때마다 그 시점 카테고리 단위를 복사하므로 수정본 안에서는 맞지만, 화면이 카테고리를 바꿀 때 입력한 중량을 그대로 둘지는 프론트가 정한다.
 - 카테고리 시드(ROC-155·170)가 V8 뒤에 들어오면 아이스크림 행의 `amountUnit`을 시드가 넣어야 한다.
