@@ -27,6 +27,7 @@ ROC-131(상품 내리기)은 컬럼을 만들지 않고 `status`·`updatedAt`만
 ### 상품 지표 `GET /company/products/{productId}/metrics` (ROC-134)
 - 운영 기간 끝 = `hiddenAt`이 있으면 그 시각의 Asia/Seoul 날짜, 없으면 오늘(KST). 예: `2026-11-04T14:59:59Z`에 내리면 끝은 11-04, `15:00:00Z`면 11-05.
 - 내렸는데 `hiddenAt`이 NULL인 행은 CHECK로 생기지 않지만, 생기면 끝을 오늘로 본다(ROC-134 동작). 상태를 따로 보지 않고 `hiddenAt` 값만 본다.
+- 내린 날은 오늘을 넘지 않는다: 끝 = `min(kstDate(hiddenAt), kstDate(now))`. 내린 시각은 DB 시계(`clock_timestamp()`), 오늘은 앱 시계라 DB 시계가 앞서면 자정 근처에 내린 날이 앱의 오늘보다 하루 뒤일 수 있다.
 - 끝이 시계 차이로 진열일보다 앞서면 진열일 하루로 본다(기존 규칙을 내린 날에도 적용).
 - 나머지 기간 규칙은 `2026-11-02-dashboard-core-metrics.md` 그대로다.
   - 요청 기간은 운영 기간과 겹치는 부분만 계산하고 `range`에 그 기간을 돌려준다. 내린 날 뒤를 포함해 요청하면 내린 날까지로 잘린다.
@@ -48,7 +49,8 @@ ROC-131(상품 내리기)은 컬럼을 만들지 않고 `status`·`updatedAt`만
 - 운영자가 SQL로 기존 상품을 내릴 때도 `"hiddenAt"`을 함께 채워야 한다.
 - frontend: 응답 모양은 같다. 내린 상품의 `range.to`가 오늘이 아니라 내린 날이 된다.
 - 수정해야 할 문서: Confluence 데이터 스키마 product(컬럼·CHECK 추가, `2026-10-29-confluence-spec-gaps.md`에 추가), 백엔드 API 명세서 §10의 운영 기간 끝.
-- 후속 작업: 추이(ROC-135, #89)는 같은 `KstDateRange`를 쓰므로 병합하면 날짜 축이 내린 날에서 끝난다. #90의 TC-DASH-007 "2026-11-05에 내렸다" 예는 연결 코드에서 `MetricsTestData.hide(product, hiddenAt)`을 쓰면 된다.
+- 추이(ROC-135, #89 병합됨)도 같은 `KstDateRange`를 써서 내린 날의 칸에서 끝난다. 일 단위 마지막 칸은 내린 날, 주 단위 마지막 칸은 내린 날이 속한 주이고 `days`는 그 주에서 내린 날까지다(`ProductTrendApiTests`). `2026-11-02-dashboard-trend.md`의 확인 필요 항목을 고치고 상태를 일부 대체됨으로 바꿨다.
+- 후속 작업: #90의 TC-DASH-007 "2026-11-05에 내렸다" 예는 연결 코드에서 `MetricsTestData.hide(product, hiddenAt)`을 쓰면 된다.
 
 ## 확인 필요
 - 다시 진열(hidden → listed) 경로는 여전히 없다. 만들게 되면 `hiddenAt`을 NULL로 되돌리고, 운영 기간을 "마지막 진열 구간"으로 볼지 "처음 진열 ~ 끝"으로 볼지 지표 정의에서 정해야 한다.
