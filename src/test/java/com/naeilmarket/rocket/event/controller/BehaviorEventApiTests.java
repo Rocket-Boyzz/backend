@@ -273,6 +273,21 @@ class BehaviorEventApiTests {
 		assertThat(countRows(idOf(event))).isOne();
 	}
 
+	@Test
+	@DisplayName("ROC-131: 이미 저장된 id는 내용을 비교하지 않아 없는 상품을 가리키도록 바꿔 보내도 상품 확인 없이 duplicates이고 행은 그대로다(공통 ADR-026 결정 1)")
+	void storedIdIsDuplicateBeforeProductCheck() throws Exception {
+		Map<String, Object> event = view();
+		send(this.consumerId, event).andExpect(status().isAccepted());
+		Map<String, Object> before = row(idOf(event));
+		event.put("productId", UUID.randomUUID().toString());
+
+		MvcResult result = send(this.consumerId, event).andExpect(status().isAccepted()).andReturn();
+
+		assertThat(ids(result, "$.saved")).isEmpty();
+		assertThat(ids(result, "$.duplicates")).containsExactly(idOf(event));
+		assertThat(row(idOf(event))).isEqualTo(before);
+	}
+
 	// ===== 호출자 =====
 
 	@ParameterizedTest(name = "{0}")

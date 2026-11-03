@@ -224,24 +224,73 @@ class CompanyProductHideApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-131: 내리기 전에 저장된 이벤트를 내린 뒤 같은 id로 다시 보내면 202 duplicates가 아니라 400 INVALID_EVENT이고 저장된 행은 그대로다")
-	void resentEventAfterHideIsRejectedNotDuplicate() throws Exception {
+	@DisplayName("ROC-131: 내리기 전에 저장된 이벤트를 내린 뒤 같은 id로 다시 보내면 202 duplicates이고 행은 늘지 않는다(공통 ADR-026 결정 1)")
+	void resentEventAfterHideIsDuplicate() throws Exception {
 		Fixture f = fixture();
 		Listed listed = listedProduct(f);
 		UUID consumerId = insertConsumer();
 		Map<String, Object> view = event(listed.productId(), "product_view");
 		sendEvents(consumerId, view).andExpect(status().isAccepted());
 		List<Map<String, Object>> before = eventsOfProduct(listed.productId());
+		int totalBefore = countAllEvents();
 		hide(f.companyId(), listed.productId()).andExpect(status().isOk());
 
-		// 상품 확인이 id 중복 판정보다 먼저라, 이미 저장된 id여도 내린 상품을 가리키면 거부한다.
-		MvcResult result = sendEvents(consumerId, view).andReturn();
+		// 이미 저장된 id는 상품 확인보다 중복 판정이 먼저라, 내린 상품을 가리켜도 중복으로 받는다.
+		MvcResult result = sendEvents(consumerId, view).andExpect(status().isAccepted()).andReturn();
+
+		List<String> saved = JsonPath.read(body(result), "$.saved");
+		List<String> duplicates = JsonPath.read(body(result), "$.duplicates");
+		assertThat(saved).isEmpty();
+		assertThat(duplicates).containsExactly(idOf(view));
+		assertThat(countEvent(idOf(view))).isOne();
+		assertThat(eventsOfProduct(listed.productId())).isEqualTo(before);
+		assertThat(countAllEvents()).isEqualTo(totalBefore);
+	}
+
+	@Test
+	@DisplayName("ROC-131: 내린 상품의 저장된 이벤트와 진열 상품의 새 이벤트를 함께 보내면 202이고 새 것만 saved, 저장된 것은 반복 횟수만큼 duplicates(요청 순서)다")
+	void resentEventAfterHideWithNewListedEvent() throws Exception {
+		Fixture f = fixture();
+		Listed listed = listedProduct(f);
+		UUID otherListed = insertExistingProduct(f.leafCategoryId());
+		UUID consumerId = insertConsumer();
+		Map<String, Object> view = event(listed.productId(), "product_view");
+		sendEvents(consumerId, view).andExpect(status().isAccepted());
+		hide(f.companyId(), listed.productId()).andExpect(status().isOk());
+		Map<String, Object> fresh = event(otherListed, "product_view");
+
+		MvcResult result = sendEvents(consumerId, view, fresh, fresh, view).andExpect(status().isAccepted())
+			.andReturn();
+
+		List<String> saved = JsonPath.read(body(result), "$.saved");
+		List<String> duplicates = JsonPath.read(body(result), "$.duplicates");
+		assertThat(saved).containsExactly(idOf(fresh));
+		assertThat(duplicates).containsExactly(idOf(view), idOf(fresh), idOf(view));
+		assertThat(countEvent(idOf(view))).isOne();
+		assertThat(countEvent(idOf(fresh))).isOne();
+	}
+
+	@Test
+	@DisplayName("ROC-131: 내린 상품의 저장된 이벤트와 새 이벤트가 섞이면 400 INVALID_EVENT이고 details.eventIds에는 새 id만 담기며 아무것도 저장하지 않는다")
+	void rejectsOnlyNewEventsForHiddenProduct() throws Exception {
+		Fixture f = fixture();
+		Listed listed = listedProduct(f);
+		UUID consumerId = insertConsumer();
+		Map<String, Object> view = event(listed.productId(), "product_view");
+		sendEvents(consumerId, view).andExpect(status().isAccepted());
+		List<Map<String, Object>> before = eventsOfProduct(listed.productId());
+		int totalBefore = countAllEvents();
+		hide(f.companyId(), listed.productId()).andExpect(status().isOk());
+		Map<String, Object> newImpression = event(listed.productId(), "impression");
+
+		MvcResult result = sendEvents(consumerId, view, newImpression).andReturn();
 
 		assertError(result, 400, ErrorCode.INVALID_EVENT);
 		List<String> eventIds = JsonPath.read(body(result), "$.error.details.eventIds");
-		assertThat(eventIds).containsExactly(idOf(view));
-		assertThat(countEvent(idOf(view))).isOne();
+		assertThat(eventIds).containsExactly(idOf(newImpression));
+		assertThat(countEvent(idOf(newImpression))).isZero();
 		assertThat(eventsOfProduct(listed.productId())).isEqualTo(before);
+		assertThat(countAllEvents()).isEqualTo(totalBefore);
 	}
 
 	@Test
@@ -608,6 +657,10 @@ class CompanyProductHideApiTests {
 	private int countEvent(String eventId) {
 		return this.jdbc.queryForObject("select count(*) from \"behaviorEvent\" where id = ?", Integer.class,
 				UUID.fromString(eventId));
+	}
+
+	private int countAllEvents() {
+		return this.jdbc.queryForObject("select count(*) from \"behaviorEvent\"", Integer.class);
 	}
 
 	private List<Map<String, Object>> eventsOfProduct(UUID productId) {
