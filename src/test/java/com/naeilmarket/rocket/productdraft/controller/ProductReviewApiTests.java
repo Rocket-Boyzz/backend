@@ -35,6 +35,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jayway.jsonpath.JsonPath;
@@ -74,6 +75,8 @@ class ProductReviewApiTests {
 	private static final String DRAFTS = "/api/v1/product-drafts";
 
 	private static final String REVIEWS = "/api/v1/operator/product-reviews";
+
+	private static final String REVIEW_COUNTS = REVIEWS + "/counts";
 
 	private static final String KEY = IdempotencyService.HEADER;
 
@@ -934,6 +937,94 @@ class ProductReviewApiTests {
 		}
 	}
 
+	// ===== 운영자 상태별 건수 (ROC-176) =====
+	// 건수는 전체 심사를 세므로, 건수를 비교하는 테스트는 테스트 트랜잭션 안에서 기존 심사를 지우고 시작한다(끝나면 롤백).
+
+	@Test
+	@Transactional
+	@DisplayName("ROC-176: 건수는 productReview.status별 { pending, approved, rejected } 세 필드다")
+	void countsByStatus() throws Exception {
+		clearReviews();
+		Fixture f = fixture();
+		Instant base = Instant.parse("2026-10-24T00:00:00Z");
+		insertReview(draftWithRevision(f, "대기1", null), "pending", base);
+		insertReview(draftWithRevision(f, "대기2", null), "pending", base);
+		insertReview(draftWithRevision(f, "승인", null), "approved", base);
+		Draft rejectedTwice = draftWithRevision(f, "두 번 반려", null);
+		insertReview(rejectedTwice, "rejected", base);
+		insertReview(rejectedTwice, "rejected", base.plusSeconds(60));
+		insertReview(draftWithRevision(f, "반려", null), "rejected", base);
+
+		counts().andExpect(status().isOk())
+			.andExpect(jsonPath("$.length()").value(3))
+			.andExpect(jsonPath("$.pending").value(2))
+			.andExpect(jsonPath("$.approved").value(1))
+			.andExpect(jsonPath("$.rejected").value(3));
+	}
+
+	@Test
+	@Transactional
+	@DisplayName("ROC-176: 상태별 건수는 목록 API의 같은 status 결과 수와 같고, 합은 status 없는 목록 결과 수와 같다")
+	void countsMatchListByStatus() throws Exception {
+		clearReviews();
+		Fixture a = fixture();
+		Fixture b = fixture();
+		Instant base = Instant.parse("2026-10-25T00:00:00Z");
+		insertReview(draftWithRevision(a, "A 대기", null), "pending", base);
+		insertReview(draftWithRevision(b, "B 대기", null), "pending", base);
+		insertReview(draftWithRevision(b, "B 대기2", null), "pending", base);
+		insertReview(draftWithRevision(a, "A 승인", null), "approved", base);
+		insertReview(draftWithRevision(b, "B 반려", null), "rejected", base);
+
+		MvcResult counts = counts().andExpect(status().isOk()).andReturn();
+		int total = 0;
+		for (String reviewStatus : List.of("pending", "approved", "rejected")) {
+			int count = JsonPath.read(body(counts), "$." + reviewStatus);
+			assertThat(listedCount("status=" + reviewStatus)).as(reviewStatus).isEqualTo(count);
+			total += count;
+		}
+		assertThat(listedCount("")).isEqualTo(total).isEqualTo(5);
+	}
+
+	@Test
+	@Transactional
+	@DisplayName("ROC-176: 심사가 없는 상태도 0으로 내보낸다")
+	void countsIncludeZeroStatuses() throws Exception {
+		clearReviews();
+		counts().andExpect(status().isOk())
+			.andExpect(jsonPath("$.length()").value(3))
+			.andExpect(jsonPath("$.pending").value(0))
+			.andExpect(jsonPath("$.approved").value(0))
+			.andExpect(jsonPath("$.rejected").value(0));
+
+		insertReview(draftWithRevision(fixture(), "대기", null), "pending", Instant.now());
+		counts().andExpect(status().isOk())
+			.andExpect(jsonPath("$.pending").value(1))
+			.andExpect(jsonPath("$.approved").value(0))
+			.andExpect(jsonPath("$.rejected").value(0));
+	}
+
+	@Test
+	@DisplayName("ROC-176: 건수는 토큰 없으면 401 UNAUTHORIZED, 기업·소비자는 403 FORBIDDEN이다")
+	void onlyOperatorsCanReadCounts() throws Exception {
+		assertError(this.mvc.perform(get(REVIEW_COUNTS)).andReturn(), 401, ErrorCode.UNAUTHORIZED);
+		for (AccountRole role : new AccountRole[] { AccountRole.COMPANY, AccountRole.CONSUMER }) {
+			assertError(this.mvc.perform(as(get(REVIEW_COUNTS), UUID.randomUUID(), role)).andReturn(), 403,
+					ErrorCode.FORBIDDEN);
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-176: /counts는 상세 경로 /{productReviewId}의 uuid 변환에 걸리지 않고, 상세 경로는 그대로다")
+	void countsPathDoesNotHitDetail() throws Exception {
+		counts().andExpect(status().isOk()).andExpect(jsonPath("$.pending").isNumber());
+
+		assertError(detail(UUID.randomUUID()).andReturn(), 404, ErrorCode.NOT_FOUND);
+		Fixture f = fixture();
+		UUID reviewId = insertReview(draftWithRevision(f, "그래놀라바", null), "pending", Instant.now());
+		detail(reviewId).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(reviewId.toString()));
+	}
+
 	// ===== 운영자 상세 =====
 
 	@Test
@@ -1202,6 +1293,29 @@ class ProductReviewApiTests {
 
 	private ResultActions detail(UUID reviewId) throws Exception {
 		return this.mvc.perform(as(get(REVIEWS + "/" + reviewId), UUID.randomUUID(), AccountRole.OPERATOR));
+	}
+
+	private ResultActions counts() throws Exception {
+		return this.mvc.perform(as(get(REVIEW_COUNTS), UUID.randomUUID(), AccountRole.OPERATOR));
+	}
+
+	/** 목록 API를 size=100으로 끝까지 넘겨 항목 수를 센다. */
+	private int listedCount(String query) throws Exception {
+		int count = 0;
+		String cursor = null;
+		do {
+			String page = query + "&size=100" + ((cursor != null) ? "&cursor=" + cursor : "");
+			MvcResult result = listReviews(page).andExpect(status().isOk()).andReturn();
+			count += JsonPath.<List<Object>>read(body(result), "$.items").size();
+			cursor = JsonPath.read(body(result), "$.nextCursor");
+		}
+		while (cursor != null);
+		return count;
+	}
+
+	/** 테스트 트랜잭션 안에서만 부른다. 다른 테이블은 productReview를 참조하지 않는다. */
+	private void clearReviews() {
+		this.jdbc.update("delete from \"productReview\"");
 	}
 
 	private MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, UUID accountId,

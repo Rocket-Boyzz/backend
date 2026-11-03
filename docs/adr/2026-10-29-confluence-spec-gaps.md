@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132·172·173·175·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132·172·173·175·176·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -58,6 +58,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §6 수정본 저장·진열 요청 `PRODUCT_LISTED` | 수정본 저장 409 `PRODUCT_LISTED`(범위·순서 없음), `REVIEW_PENDING`은 확인 필요, 진열 요청 오류 표에 없음 | 승인된 등록 건(상품을 내린 것 포함)은 수정본 저장 409 `PRODUCT_LISTED`(404→403→409→입력 검증), 진열 요청도 409 `PRODUCT_LISTED`(같은 키 재생이 먼저), `REVIEW_PENDING`은 넣지 않음(대기 중 저장 허용) | listed-product-edit-lock · #52 |
 | §7 운영자 심사 | 상세 응답 예시 없음 | 상세 모양 정함, 없는 심사 404 `NOT_FOUND`, 재승인 409 `CONFLICT` | product-review-submit-approve · #49 |
 | §7 운영자 심사 상세 `mainProductImage` | 응답 예시 없음(이미지 주소 필드 없음) | `mainProductImage: { id, mimeType, byteSize, url }`. `url`은 `POST /product-images` 201 응답 `url`과 같은 규칙(`rocket.storage.public-base-url` + "/" + storageKey), `storageKey`는 응답에 없음. 운영자 아님 403 `FORBIDDEN`, 토큰 없음 401 `UNAUTHORIZED`(기존과 같음) | product-review-submit-approve · ROC-175 |
+| §7 심사 상태별 건수 `GET /operator/product-reviews/counts` | 없음(새 API) | 200 `{ pending, approved, rejected }`(없는 상태도 0). 목록과 같은 기준(`productReview.status`, 같은 조인)이라 상태별 건수 = 목록 `status` 필터 결과 수. 쿼리 파라미터 없음. 401 `UNAUTHORIZED`, 소비자·기업 403 `FORBIDDEN`(`/operator/**`). `/counts`는 `/{productReviewId}`보다 먼저 골라짐 | 2026-11-03-product-review-counts.md · ROC-176 |
 | §7 반려 `POST /operator/product-reviews/{productReviewId}/reject` | 사유 필수 400 `REASON_REQUIRED`, 이미 처리된 심사 409 `REVIEW_ALREADY_DECIDED`. 사유 길이·공백 처리, 없는 심사·다른 역할 오류 없음 | 사유는 앞뒤 공백을 지워 저장, 공백뿐이면 `REASON_REQUIRED`, 지운 뒤 500자(코드 포인트) 초과면 400 `INVALID_INPUT`(`details.fields` reason). 없는 심사 404 `NOT_FOUND`, 운영자 아님 403 `FORBIDDEN`(승인과 같음). 확인 순서 403 → 사유 → 404 → 409 `REVIEW_ALREADY_DECIDED` → 등록 건이 pending 아니거나 진열 상품이 있으면 409 `CONFLICT` | product-review-reject-resubmit · ROC-130 |
 | §6 진열 요청 — 반려 뒤 재요청 | 재요청 전용 API 없음, submit 조건(필수 정보·최신 검사 pass·대기 없음)만 | 기존 submit으로 재요청. 반려된 심사의 대상 수정본 이후에 저장한 수정본이 최신이면(심사 대기 중 저장 포함) 나머지 조건을 그대로 보고, 반려된 심사의 대상 수정본이 아직 최신이면(가장 최근 심사의 수정본 = 최신 수정본) 409 `CONFLICT`. 재요청은 새 `Idempotency-Key`가 필요(반려 전 첫 요청의 키는 처음 201 본문을 재생) | product-review-reject-resubmit · ROC-130 |
 | §7 상품 내리기 `PATCH /company/products/{productId}` | 요청 `{ status: "hidden" }`, 200 `{ id, name, price, status, listedAt, productDraftId }`, 400 `INVALID_STATUS`(hidden 외의 값), 403 `FORBIDDEN_COMPANY`. 없는 상품·확인 순서·이미 내린 상품·본문 없음 없음 | 없는 상품 404 `PRODUCT_NOT_FOUND`. 확인 순서 403 `FORBIDDEN`(기업 아님) → 404 → 403 `FORBIDDEN_COMPANY`(기존 상품 포함) → 400 `INVALID_STATUS`(본문 없음·`status` 없음·문자열 아님·`listed` 포함, 메시지 "상품은 내리기(hidden)만 할 수 있습니다."). 본문이 있는데 `Content-Type`이 없거나 JSON이 아니면 컨트롤러 전에 415 `UNSUPPORTED_MEDIA_TYPE`(404·403보다 먼저). 이미 내린 상품은 바꾸지 않고 200(멱등). 재진열 없음. `GET /company/products`는 만들지 않음 | product-hide · ROC-131 |

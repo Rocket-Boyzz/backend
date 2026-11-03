@@ -17,6 +17,7 @@ import com.naeilmarket.rocket.productdraft.dto.ApproveResponse;
 import com.naeilmarket.rocket.productdraft.dto.CompanySummary;
 import com.naeilmarket.rocket.productdraft.dto.RejectRequest;
 import com.naeilmarket.rocket.productdraft.dto.RejectResponse;
+import com.naeilmarket.rocket.productdraft.dto.ReviewCountsResponse;
 import com.naeilmarket.rocket.productdraft.dto.ReviewDetailResponse;
 import com.naeilmarket.rocket.productdraft.dto.ReviewListItem;
 import com.naeilmarket.rocket.productdraft.dto.ReviewListResponse;
@@ -24,7 +25,7 @@ import com.naeilmarket.rocket.productdraft.service.ProductReviewService;
 import com.naeilmarket.rocket.productdraft.service.ProductReviewService.ReviewPage;
 
 /**
- * 운영자 진열 심사 API(API 명세서 §7): 목록·상세·승인·반려. 운영자만 부른다(경로 규칙 {@code /operator/**}).
+ * 운영자 진열 심사 API(API 명세서 §7): 목록·상태별 건수·상세·승인·반려. 운영자만 부른다(경로 규칙 {@code /operator/**}).
  * 회사명은 운영자 화면에만 보인다(08). 사업자등록번호는 싣지 않는다.
  */
 @RestController
@@ -48,6 +49,12 @@ public class OperatorProductReviewController {
 					row.productName(), row.status(), row.submittedAt()))
 			.toList();
 		return new ReviewListResponse(items, page.nextCursor());
+	}
+
+	// 고정 경로 /counts는 /{productReviewId} 패턴보다 먼저 골라져 uuid 변환에 걸리지 않는다(ROC-176).
+	@GetMapping("/counts")
+	public ReviewCountsResponse counts(@AuthenticationPrincipal AuthenticatedAccount account) {
+		return ReviewCountsResponse.from(this.service.counts(account));
 	}
 
 	@GetMapping("/{productReviewId}")
