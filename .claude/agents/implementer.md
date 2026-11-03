@@ -6,7 +6,7 @@ skills:
   - code-convention
   - api-convention
   - bdd-test
-model: opus
+model: claude-sonnet-5-5
 effort: high
 ---
 
