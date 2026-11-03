@@ -41,6 +41,7 @@ import com.naeilmarket.rocket.productdraft.persistence.ProductReviewRepository;
 import com.naeilmarket.rocket.productdraft.persistence.ProductRevisionRepository;
 import com.naeilmarket.rocket.productimage.entity.ProductImage;
 import com.naeilmarket.rocket.productimage.persistence.ProductImageRepository;
+import com.naeilmarket.rocket.productimage.storage.ImageStorage;
 
 /**
  * 진열 요청(기업)과 운영자 심사 목록·상세·승인·반려(API 명세서 §6·§7, ADR-009·ADR-012, ADR
@@ -92,6 +93,8 @@ public class ProductReviewService {
 
 	private final ProductImageRepository images;
 
+	private final ImageStorage imageStorage;
+
 	private final TransactionTemplate transactions;
 
 	private final JdbcTemplate jdbc;
@@ -99,7 +102,7 @@ public class ProductReviewService {
 	public ProductReviewService(ProductDraftRepository drafts, ProductRevisionRepository revisions,
 			ProductReviewRepository reviews, ProductCheckRepository checks, ProductReviewListQuery listQuery,
 			ProductRepository products, CompanyRepository companies, IdempotencyService idempotency,
-			ProductCheckService checkService, ProductImageRepository images,
+			ProductCheckService checkService, ProductImageRepository images, ImageStorage imageStorage,
 			PlatformTransactionManager transactionManager, JdbcTemplate jdbc) {
 		this.drafts = drafts;
 		this.revisions = revisions;
@@ -111,6 +114,7 @@ public class ProductReviewService {
 		this.idempotency = idempotency;
 		this.checkService = checkService;
 		this.images = images;
+		this.imageStorage = imageStorage;
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.jdbc = jdbc;
 	}
@@ -234,7 +238,7 @@ public class ProductReviewService {
 	}
 
 	/**
-	 * 운영자 심사 상세: 심사 대상 수정본 전체, 대표 이미지 메타데이터, 그 수정본의 최신 문구 검사(없으면 {@code null}), 이 등록
+	 * 운영자 심사 상세: 심사 대상 수정본 전체, 대표 이미지 메타데이터와 공개 주소, 그 수정본의 최신 문구 검사(없으면 {@code null}), 이 등록
 	 * 건의 이전 심사 이력(이 심사보다 먼저 제출된 것, 최근 것부터).
 	 * @throws BusinessException 심사가 없으면 404 {@code NOT_FOUND}
 	 */
@@ -246,11 +250,12 @@ public class ProductReviewService {
 		ProductDraft draft = this.drafts.findById(review.getProductDraftId()).orElseThrow();
 		Company company = this.companies.findById(draft.getCompanyId()).orElseThrow();
 		ProductRevision revision = this.revisions.findById(review.getProductRevisionId()).orElseThrow();
-		// 이미지 엔티티는 업로드(ROC-121)에서 바뀌는 중이라 여기서는 필요한 컬럼만 직접 읽는다.
+		// 필요한 컬럼만 직접 읽는다. 공개 주소는 업로드 응답과 같은 규칙(ImageStorage.publicUrl)으로 응답할 때 만든다(ROC-175).
 		ImageInfo image = this.jdbc.queryForObject("""
-				select id, "mimeType", "byteSize" from "productImage" where id = ?
+				select id, "mimeType", "byteSize", "storageKey" from "productImage" where id = ?
 				""", (rs, rowNum) -> new ImageInfo(rs.getObject("id", UUID.class), rs.getString("mimeType"),
-				rs.getInt("byteSize")), revision.getMainProductImageId());
+				rs.getInt("byteSize"), this.imageStorage.publicUrl(rs.getString("storageKey"))),
+				revision.getMainProductImageId());
 		ProductCheck latestCheck = this.checks.findFirstByProductRevisionIdOrderByCheckedAtDescIdDesc(revision.getId())
 			.orElse(null);
 		List<ProductReview> history = this.reviews.findByProductDraftIdOrderBySubmittedAtDescIdDesc(draft.getId())
@@ -468,7 +473,7 @@ public class ProductReviewService {
 	public record ReviewPage(List<Row> items, String nextCursor) {
 	}
 
-	public record ImageInfo(UUID id, String mimeType, int byteSize) {
+	public record ImageInfo(UUID id, String mimeType, int byteSize, String url) {
 	}
 
 	public record ReviewDetail(ProductReview review, Company company, ProductRevision revision, ImageInfo image,
