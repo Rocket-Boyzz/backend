@@ -1,6 +1,6 @@
 # 진열 중 수정·재심사 차단: 수정본 저장·진열 재요청 409 PRODUCT_LISTED
 
-- 상태: 확정
+- 상태: 확정(일부 대체됨 → 2026-11-02-product-review-reject-resubmit.md: 반려된 등록 건 재요청)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
