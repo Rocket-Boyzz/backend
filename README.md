@@ -185,7 +185,7 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 ## DB 스키마
 
-**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (표 16개, 컬럼 131개, 외래 키 25개. ERD, 영역별 표 카드, 표·컬럼 검색)
+**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (V7 기준 표 16개, 컬럼 131개, 외래 키 25개. V8 뒤 컬럼 136개, 저장소의 `docs/db-schema.html`은 V8 반영. ERD, 영역별 표 카드, 표·컬럼 검색)
 
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.

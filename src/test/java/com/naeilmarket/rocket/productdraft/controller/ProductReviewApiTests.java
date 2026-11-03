@@ -767,6 +767,28 @@ class ProductReviewApiTests {
 	}
 
 	@Test
+	@DisplayName("V8 전 수정본(전체 중량 없음)이 심사 대기 중이면 상세는 null로 주고, 승인은 막지 않고 진열 상품의 두 칸을 비운다")
+	void approvesRevisionWithoutTotalAmount() throws Exception {
+		Fixture f = fixture();
+		Draft draft = draftWithRevision(f, "그래놀라바", null);
+		UUID reviewId = submittedReviewId(f, draft);
+		// 진열 요청은 totalAmount를 재확인하므로, V8 전에 대기 중이던 심사를 흉내 내려고 요청 뒤에 비운다.
+		this.jdbc.update("update \"productRevision\" set \"totalAmount\" = null, \"amountUnit\" = null where id = ?",
+				draft.revisionId());
+
+		detail(reviewId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.revision.totalAmount").value(org.hamcrest.Matchers.nullValue()))
+			.andExpect(jsonPath("$.revision.amountUnit").value(org.hamcrest.Matchers.nullValue()));
+		MvcResult result = approve(insertOperator(), reviewId).andExpect(status().isOk()).andReturn();
+
+		UUID productId = UUID.fromString(JsonPath.read(body(result), "$.productId"));
+		Map<String, Object> product = this.jdbc.queryForMap(
+				"select \"totalAmount\", \"amountUnit\" from product where id = ?", productId);
+		assertThat(product.get("totalAmount")).isNull();
+		assertThat(product.get("amountUnit")).isNull();
+	}
+
+	@Test
 	@DisplayName("진열 요청 뒤 수정본이 더 저장돼도 승인은 심사 대상 수정본의 값으로 진열한다")
 	void approveUsesReviewedRevision() throws Exception {
 		Fixture f = fixture();

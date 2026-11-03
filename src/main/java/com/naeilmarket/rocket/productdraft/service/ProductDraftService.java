@@ -255,7 +255,8 @@ public class ProductDraftService {
 		// 전체 중량은 가격과 같은 단계에서 형식만 본다. 0 이하도 여기서 거른다(가격의 INVALID_TEST_PRICE 같은 별도 코드는 없다).
 		Optional<BigDecimal> totalAmount = parseTotalAmount(input.totalAmount());
 		if (totalAmount.isEmpty()) {
-			invalidNumbers.add(field("totalAmount", "전체 중량은 0보다 크고 99999999.99 이하인 숫자(소수 둘째 자리까지)로 입력해 주세요."));
+			invalidNumbers.add(field("totalAmount", "전체 중량은 0보다 크고 " + MAX_TOTAL_AMOUNT.toPlainString()
+					+ " 이하인 숫자(소수 둘째 자리까지)로 입력해 주세요.")); // "둘째"는 TOTAL_AMOUNT_SCALE과 맞춘다
 		}
 		if (!invalidNumbers.isEmpty()) {
 			throw invalidInput(invalidNumbers);

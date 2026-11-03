@@ -23,13 +23,13 @@ ROC-113(직접 입력 초안 저장·조회)을 구현하려면 이 부분을 �
 - 등록 건 생성: `entryPath`가 없거나(본문 없음 포함) `analysis`·`direct`가 아니면 400 `INVALID_ENTRY_PATH`. 대소문자를 바꾼 값도 거부한다.
 - 수정본 저장 검증 순서(앞에서 걸린 하나만 응답)
   1. 등록 건 없음 404 `DRAFT_NOT_FOUND` → 다른 기업 403 `FORBIDDEN_COMPANY`
-  2. 필수값 누락 400 `REQUIRED_FIELD_MISSING`: `name`·`categoryId`·`price`·`unitLabel`·`keyFeatures`·`description`·`mainProductImageId` 중 빠진 것을 **모두** `details.fields`(`field`, `reason`)로 준다. 문자열 필드는 키 없음·null·공백 문자열, `categoryId`·`price`는 키 없음·null이 누락이다. 본문이 없으면 일곱 항목 모두. (처음에는 `companyDescription`이 필수였고 `keyFeatures`·`description`이 없었다. ROC-172에서 바꿈 → `2026-11-03-revision-key-features.md`)
-  3. `price`·`categoryId`가 int 범위의 정수가 아니면 400 `INVALID_INPUT`(둘 다면 두 항목 모두 `details.fields`). 소수(`100.9`, `100.0`), 지수 표기(`1e2`), 문자열(`"100"`, `""`), 불리언·배열·객체, int 범위를 넘는 정수가 여기에 걸린다. 잘라서(100.9 → 100) 저장하지 않는다.
+  2. 필수값 누락 400 `REQUIRED_FIELD_MISSING`: `name`·`categoryId`·`price`·`unitLabel`·`keyFeatures`·`description`·`mainProductImageId` 중 빠진 것을 **모두** `details.fields`(`field`, `reason`)로 준다. 문자열 필드는 키 없음·null·공백 문자열, `categoryId`·`price`는 키 없음·null이 누락이다. 본문이 없으면 일곱 항목 모두. (처음에는 `companyDescription`이 필수였고 `keyFeatures`·`description`이 없었다. ROC-172에서 바꿈 → `2026-11-03-revision-key-features.md`. ROC-180에서 `price` 뒤에 `totalAmount`를 더해 여덟 항목 → `2026-11-03-product-total-amount.md`)
+  3. `price`·`categoryId`가 int 범위의 정수가 아니면 400 `INVALID_INPUT`(둘 다면 두 항목 모두 `details.fields`). 소수(`100.9`, `100.0`), 지수 표기(`1e2`), 문자열(`"100"`, `""`), 불리언·배열·객체, int 범위를 넘는 정수가 여기에 걸린다. 잘라서(100.9 → 100) 저장하지 않는다. (ROC-180: 같은 단계에서 `totalAmount`도 본다. 0보다 크고 99999999.99 이하, 끝의 0을 뺀 소수 둘째 자리까지인 JSON 숫자만 통과하고 지수 표기는 허용 → `2026-11-03-product-total-amount.md`)
      - 두 필드는 JSON 값 그대로(`JsonNode`) 받아 서비스에서 검사한다. 숫자 필드로 받으면 Spring Boot 기본 매퍼가 소수를 잘라 정수로 바꾸고(`ACCEPT_FLOAT_AS_INT`), 문자열은 본문 해석 단계에서 소유 확인보다 먼저 `details` 없는 400이 된다. 전역 Jackson 설정은 바꾸지 않았다.
   4. 테스트 가격 100원 미만 400 `INVALID_TEST_PRICE`
   5. 키워드 11개 이상 400 `TOO_MANY_KEYWORDS`
   6. 카테고리·대표 이미지 400 `INVALID_INPUT`. 둘 다 틀리면 두 항목을 함께 `details.fields`에 담는다.
-- 예외: 본문 자체를 해석할 수 없는 요청(깨진 JSON, 위 두 필드 밖의 필드에 Jackson이 변환하지 못하는 타입. 예: `keywords`에 객체)은 지금처럼 컨트롤러에 닿기 전 400 `INVALID_INPUT`(`details` 없음)으로 응답한다. 등록 건을 읽기 전이라 소유 확인보다 먼저지만, 등록 건 데이터를 읽지도 응답하지도 않아 다른 기업 데이터가 새지 않는다. 대신 프론트는 어느 입력란이 틀렸는지 표시할 수 없다.
+- 예외: 본문 자체를 해석할 수 없는 요청(깨진 JSON, 위 두 필드 밖의 필드에 Jackson이 변환하지 못하는 타입. 예: `keywords`에 객체. ROC-180 뒤에는 BigDecimal 범위를 넘는 지수나 1000자가 넘는 `totalAmount` 숫자도)은 지금처럼 컨트롤러에 닿기 전 400 `INVALID_INPUT`(`details` 없음)으로 응답한다. 등록 건을 읽기 전이라 소유 확인보다 먼저지만, 등록 건 데이터를 읽지도 응답하지도 않아 다른 기업 데이터가 새지 않는다. 대신 프론트는 어느 입력란이 틀렸는지 표시할 수 없다.
 - 명세 오류 표에 없는 입력 오류는 새 코드 없이 400 `INVALID_INPUT` + `details.fields`로 응답한다.
   - `categoryId`: 없는 카테고리 "없는 카테고리입니다.", 세부 카테고리(depth 3)가 아니면 "세부 카테고리를 선택해 주세요."
   - `mainProductImageId`: 형식이 틀린 ID, 없는 이미지, 다른 기업 이미지, 운영 제작 이미지(`companyId` NULL)를 모두 같은 "없는 이미지입니다."로 응답한다. 다른 기업 이미지가 있는지 응답으로 드러내지 않는다. 형식 오류도 같은 안내를 하려고 이 필드만 문자열로 받는다.
