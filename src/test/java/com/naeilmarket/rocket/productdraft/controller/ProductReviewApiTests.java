@@ -336,7 +336,7 @@ class ProductReviewApiTests {
 		assertThat(JsonPath.<Integer>read(body, "$.error.details.length()")).isEqualTo(1);
 		assertThat(JsonPath.<List<String>>read(body, "$.error.details.hits[*].text")).containsExactly("신라면", "농심");
 		assertThat(JsonPath.<List<String>>read(body, "$.error.details.hits[*].field")).containsExactly("name",
-				"companyDescription");
+				"keyFeatures");
 		assertThat(JsonPath.<List<Integer>>read(body, "$.error.details.hits[*].start")).containsExactly(0, 0);
 		assertThat(JsonPath.<List<Integer>>read(body, "$.error.details.hits[*].end")).containsExactly(3, 2);
 		assertThat(reviewsOf(draftId)).isZero();
@@ -416,7 +416,8 @@ class ProductReviewApiTests {
 	void uncheckedRevisionIsCheckedOnSubmit() throws Exception {
 		Fixture f = fixture();
 		UUID draftId = insertDraft(f.companyId(), "draft");
-		UUID revisionId = insertRevisionRow(draftId, 1, "신 라 면 그래놀라", "120g", "기업이 쓴 상품 설명", f.imageId());
+		UUID revisionId = insertRevisionRow(draftId, 1, "신 라 면 그래놀라", "120g", "간편 조리", "상품 상세 설명",
+				f.imageId());
 		assertThat(checksOf(revisionId)).isZero();
 
 		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
@@ -457,7 +458,8 @@ class ProductReviewApiTests {
 		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
 		// 첫 단계(검사 행 남기기)를 건너뛰고 본 단계만 실행해, 두 단계 사이에 API 밖 경로로 최신 수정본이 바뀐 경우를 흉내 낸다.
 		UUID bannedDraft = insertDraft(f.companyId(), "draft");
-		UUID bannedRevision = insertRevisionRow(bannedDraft, 1, "농심 그래놀라", "120g", "기업이 쓴 상품 설명", f.imageId());
+		UUID bannedRevision = insertRevisionRow(bannedDraft, 1, "농심 그래놀라", "120g", "간편 조리", "상품 상세 설명",
+				f.imageId());
 
 		assertThatThrownBy(() -> transaction
 			.execute((status) -> target.doSubmit(account, bannedDraft, () -> "submit-" + UUID.randomUUID())))
@@ -493,8 +495,8 @@ class ProductReviewApiTests {
 	void requiredTextMissingOnSubmit() throws Exception {
 		Fixture f = fixture();
 		UUID draftId = insertDraft(f.companyId(), "draft");
-		// 금지어가 있는 설명도 넣지만 필수값 확인이 먼저다.
-		insertRevisionRow(draftId, 1, "   ", "", "농심 스타일", f.imageId());
+		// 금지어가 있는 핵심 특징도 넣지만 필수값 확인이 먼저다.
+		insertRevisionRow(draftId, 1, "   ", "", "농심 스타일", "상품 상세 설명", f.imageId());
 
 		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
 
@@ -504,12 +506,26 @@ class ProductReviewApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-172: 최신 수정본의 핵심 특징(keyFeatures)·상품 상세 설명(description)이 공백뿐이면 진열 요청은 400 REQUIRED_FIELD_MISSING(둘 다)이다")
+	void keyFeaturesAndDescriptionMissingOnSubmit() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = insertDraft(f.companyId(), "draft");
+		insertRevisionRow(draftId, 1, "그래놀라바", "120g", " \t", "", f.imageId());
+
+		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
+
+		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+		assertThat(fieldNames(result)).containsExactly("keyFeatures", "description");
+		assertThat(reviewsOf(draftId)).isZero();
+	}
+
+	@Test
 	@DisplayName("최신 수정본의 대표 이미지가 다른 기업 이미지면 400 REQUIRED_FIELD_MISSING(mainProductImageId)이다")
 	void otherCompanyImageOnSubmit() throws Exception {
 		Fixture f = fixture();
 		Fixture other = fixture();
 		UUID draftId = insertDraft(f.companyId(), "draft");
-		insertRevisionRow(draftId, 1, "그래놀라바", "120g", "기업이 쓴 상품 설명", other.imageId());
+		insertRevisionRow(draftId, 1, "그래놀라바", "120g", "간편 조리", "상품 상세 설명", other.imageId());
 
 		MvcResult result = submit(f.companyId(), draftId, "submit-" + UUID.randomUUID()).andReturn();
 
@@ -673,17 +689,19 @@ class ProductReviewApiTests {
 	}
 
 	@Test
-	@DisplayName("수정본 소개문(description)이 비어 있으면 기업이 쓴 상품 설명(companyDescription)을 소개문으로 쓴다")
-	void approveUsesCompanyDescriptionWhenEmpty() throws Exception {
+	@DisplayName("ROC-172: 승인하면 product.description은 수정본 description 그대로이고(대체 규칙 없음) 핵심 특징(keyFeatures)은 진열 상품에 옮기지 않는다")
+	void approveCopiesDescriptionOnly() throws Exception {
 		Fixture f = fixture();
-		Draft draft = draftWithRevision(f, "그래놀라바", null);
+		Draft draft = draftWithRevision(f, "그래놀라바", "수정본에 쓴 상품 상세 설명");
 
 		MvcResult result = approve(insertOperator(), submittedReviewId(f, draft)).andExpect(status().isOk())
 			.andReturn();
 
 		UUID productId = UUID.fromString(JsonPath.read(body(result), "$.productId"));
-		assertThat(this.jdbc.queryForObject("select description from product where id = ?", String.class, productId))
-			.isEqualTo("기업이 쓴 상품 설명");
+		Map<String, Object> product = this.jdbc.queryForMap("select * from product where id = ?", productId);
+		assertThat(product).containsEntry("description", "수정본에 쓴 상품 상세 설명")
+			.doesNotContainKey("keyFeatures");
+		assertThat(product.values()).noneMatch((v) -> String.valueOf(v).contains("간편 조리"));
 	}
 
 	@Test
@@ -939,7 +957,8 @@ class ProductReviewApiTests {
 			.andExpect(jsonPath("$.revision.categoryId").value(f.leafCategoryId()))
 			.andExpect(jsonPath("$.revision.price").value(3000))
 			.andExpect(jsonPath("$.revision.unitLabel").value("120g"))
-			.andExpect(jsonPath("$.revision.companyDescription").value("기업이 쓴 상품 설명"))
+			.andExpect(jsonPath("$.revision.keyFeatures").value("간편 조리 / 닭가슴살 사용"))
+			.andExpect(jsonPath("$.revision.companyDescription").doesNotExist())
 			.andExpect(jsonPath("$.revision.keywords[0]").value("그래놀라"))
 			.andExpect(jsonPath("$.revision.description").value("소개문"))
 			.andExpect(jsonPath("$.revision.mainProductImageId").value(f.imageId().toString()))
@@ -990,7 +1009,7 @@ class ProductReviewApiTests {
 		detail(reviewId).andExpect(status().isOk())
 			.andExpect(jsonPath("$.latestProductCheck").isEmpty())
 			.andExpect(jsonPath("$.history").isEmpty())
-			.andExpect(jsonPath("$.revision.description").isEmpty());
+			.andExpect(jsonPath("$.revision.description").value("기업이 쓴 상품 상세 설명"));
 	}
 
 	@Test
@@ -1037,13 +1056,17 @@ class ProductReviewApiTests {
 				""", UUID.class, companyId, status);
 	}
 
-	/** 수정본을 추가하고 등록 건의 최신 수정본으로 둔다. 수정본 저장 API와 같은 값(가격 3000, 120g, 키워드 2개)이다. */
+	/**
+	 * 수정본을 추가하고 등록 건의 최신 수정본으로 둔다. 수정본 저장 API와 같은 값(가격 3000, 120g, 키워드 2개)이다.
+	 * {@code description}이 {@code null}이면 기본 상품 상세 설명을 넣는다(V7부터 NOT NULL, ROC-172).
+	 */
 	private UUID addRevision(UUID draftId, Fixture f, int revisionNo, String name, String description) {
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "companyDescription",
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
 				   keywords, description, "mainProductImageId")
-				values (?, ?, ?, ?, 3000, '120g', '기업이 쓴 상품 설명', array['그래놀라','간식'], ?, ?) returning id
+				values (?, ?, ?, ?, 3000, '120g', '간편 조리 / 닭가슴살 사용', array['그래놀라','간식'],
+				  coalesce(?, '기업이 쓴 상품 상세 설명'), ?) returning id
 				""", UUID.class, draftId, revisionNo, name, f.leafCategoryId(), description, f.imageId());
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
@@ -1054,30 +1077,31 @@ class ProductReviewApiTests {
 	 * 검증을 거치지 않은 수정본 행을 넣고 최신 수정본으로 둔다(ROC-129 이전에 저장됐거나 저장 뒤 바뀐 데이터). 검사 행은 만들지 않는다.
 	 */
 	private UUID insertRevisionRow(UUID draftId, int revisionNo, String name, String unitLabel,
-			String companyDescription, UUID imageId) {
+			String keyFeatures, String description, UUID imageId) {
 		int top = insertCategory(1, null);
 		int leaf = insertCategory(3, insertCategory(2, top));
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
-				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "companyDescription",
-				   keywords, "mainProductImageId")
-				values (?, ?, ?, ?, 3000, ?, ?, array['그래놀라'], ?) returning id
-				""", UUID.class, draftId, revisionNo, name, leaf, unitLabel, companyDescription, imageId);
+				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
+				   keywords, description, "mainProductImageId")
+				values (?, ?, ?, ?, 3000, ?, ?, array['그래놀라'], ?, ?) returning id
+				""", UUID.class, draftId, revisionNo, name, leaf, unitLabel, keyFeatures, description, imageId);
 		this.jdbc.update("update \"productDraft\" set \"latestProductRevisionId\" = ? where id = ?", revisionId,
 				draftId);
 		return revisionId;
 	}
 
-	/** 수정본 저장 API(문구 검사 포함)로 저장한다. */
-	private ResultActions saveRevisionApi(Fixture f, UUID draftId, String name, String companyDescription)
+	/** 수정본 저장 API(문구 검사 포함)로 저장한다. 상품 상세 설명은 금지어 없는 고정 값이다. */
+	private ResultActions saveRevisionApi(Fixture f, UUID draftId, String name, String keyFeatures)
 			throws Exception {
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("name", name);
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
 		body.put("unitLabel", "120g");
-		body.put("companyDescription", companyDescription);
+		body.put("keyFeatures", keyFeatures);
 		body.put("keywords", List.of("그래놀라"));
+		body.put("description", "기업이 쓴 상품 상세 설명");
 		body.put("mainProductImageId", f.imageId().toString());
 		return this.mvc.perform(as(post(DRAFTS + "/" + draftId + "/revisions"), f.companyId(), AccountRole.COMPANY)
 			.contentType(MediaType.APPLICATION_JSON)
