@@ -74,7 +74,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/product-drafts` | 등록 건 생성(기업, `{ entryPath: analysis\|direct }`). 201 `{ id, entryPath, status, latestProductRevisionId, productId, createdAt }` |
 | `GET http://localhost:8080/api/v1/product-drafts?cursor=&size=&status=` | 자사 등록 건 목록(기업). 200 `{ items: [{ id, entryPath, status, name, price, productId, updatedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/product-drafts/{productDraftId}` | 자사 등록 건 상세(기업). 200 `{ id, entryPath, status, productId, latestRevision, latestProductCheck, reviews, updatedAt }` |
-| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행). 201 `{ id, revisionNo, productCheck: { result, hits, checkedAt }, createdAt }`. 저장 때마다 문구 검사(아래 「문구 검사」). 금지어가 있어도 저장은 201(`result: "fail"`). 승인된 등록 건(상품을 내린 것 포함)이면 409 `PRODUCT_LISTED`(확인 순서 404 → 403 → 409 → 입력 검증). 심사 대기(pending) 중 저장은 허용 |
+| `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/revisions` | 수정본 저장(기업, 저장할 때마다 새 행, `{ name, categoryId, price, unitLabel, keyFeatures, keywords, description, mainProductImageId }`). 핵심 특징 `keyFeatures`·상품 상세 설명 `description` 필수(앞뒤 공백 제거, 공백뿐이면 누락, 길이 상한 없음), 빠진 항목은 모두 400 `REQUIRED_FIELD_MISSING`(`details.fields`). `companyDescription`은 없앰(보내면 무시, ROC-172). 201 `{ id, revisionNo, productCheck: { result, hits, checkedAt }, createdAt }`. 저장 때마다 문구 검사(아래 「문구 검사」). 금지어가 있어도 저장은 201(`result: "fail"`). 승인된 등록 건(상품을 내린 것 포함)이면 409 `PRODUCT_LISTED`(확인 순서 404 → 403 → 409 → 입력 검증). 심사 대기(pending) 중 저장은 허용 |
 | `POST http://localhost:8080/api/v1/product-drafts/{productDraftId}/submit` | 진열 요청(기업, 헤더 `Idempotency-Key` 필수). 201 `{ productReviewId, productDraftId, status: "pending", message }`. 필수 정보·대표 이미지가 없으면 400 `REQUIRED_FIELD_MISSING`, 최신 수정본의 최신 문구 검사가 pass가 아니면 400 `CONTENT_CHECK_FAILED`(`details.hits`). 승인된 등록 건이면 409 `PRODUCT_LISTED`(재심사 없음, 같은 키 재요청은 처음 응답 재생). 반려된 등록 건은 반려된 심사의 대상 수정본 이후에 저장한 수정본이 최신이면(심사 대기 중 저장 포함) 새 키로 다시 요청할 수 있음(아니면 409 `CONFLICT`) |
 | `GET http://localhost:8080/api/v1/operator/product-reviews?status=&companyId=&cursor=&size=` | 운영자 심사 목록(운영자). 200 `{ items: [{ id, company: { id, name }, productName, status, submittedAt }], nextCursor }`. size 기본 20·최대 100 |
 | `GET http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}` | 운영자 심사 상세(운영자). 200 `{ id, status, submittedAt, reviewedAt, reason, company, productDraftId, revision, mainProductImage, latestProductCheck, history }` |
@@ -104,7 +104,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 
 | 항목 | 규칙 |
 |---|---|
-| 검사 필드(정렬 순서) | `name` → `companyDescription` → `description`(있으면) → `keywords[0]`, `keywords[1]`, … → `unitLabel` |
+| 검사 필드(정렬 순서) | `name` → `keyFeatures` → `description` → `keywords[0]`, `keywords[1]`, … → `unitLabel`(ROC-172. V7 전 검사 행의 hits에는 `companyDescription`이 남아 있을 수 있음) |
 | 매칭 | 대소문자 무시, 문자열 안의 공백 문자(공백·탭·줄바꿈 등) 무시 부분 일치. "신 라 면"도 "신라면"에 걸림. 단 공백을 건너뛴 일치는 띄어 쓴 덩어리(토큰)를 통째로 덮을 때만 걸림("청정 원료"·"구워진 라면"은 안 걸림) |
 | 짧은 영문 금지어 | 영문·숫자만으로 된 3자 이하(예: `CJ`)는 원문에서 바로 앞뒤가 영문·숫자가 아닐 때만. "CJ 제일"·"CJ제일"은 걸리고 "CJK"·"ABCJ"는 안 걸림 |
 | hit | `{ text, field, start, end }`. 위치는 원문 문자열 기준 UTF-16 인덱스(end 제외), `text`는 원문에서 잘라 낸 부분(사이 공백 포함). 같은 위치 중복은 하나만, 필드 순서 다음 start·end 순 |
@@ -187,8 +187,9 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
-- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178)입니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178), V7은 수정본 핵심 특징 `productRevision.keyFeatures` 추가·`companyDescription` 삭제·`description` 필수(ROC-172)입니다.
 - V6은 `hidden`이면 `hiddenAt`이 있어야 한다는 CHECK를 더합니다. 옛 인스턴스가 V6 뒤에 상품을 내리면 CHECK 위반으로 실패하므로, 배포할 때 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-02-product-hidden-at.md`).
+- V7은 `productRevision.companyDescription` 컬럼을 지웁니다. 옛 인스턴스가 V7 뒤에 수정본을 저장하면 없는 컬럼으로 실패하므로, 같은 방식으로 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-03-revision-key-features.md`).
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
