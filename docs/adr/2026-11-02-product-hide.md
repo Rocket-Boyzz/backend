@@ -1,10 +1,10 @@
 # 상품 내리기: PATCH /company/products/{productId}, 내린 상품의 공개 조회·행동 이벤트·주문 차단
 
-- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내릴 때 `hiddenAt`도 기록, V6 마이그레이션·CHECK 추가)
+- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내릴 때 `hiddenAt`도 기록, V6 마이그레이션·CHECK 추가 / 일부 대체됨 → [2026-11-03-event-duplicate-before-product-check.md](2026-11-03-event-duplicate-before-product-check.md): 이미 저장된 id는 상품 확인보다 중복 판정이 먼저라 내린 뒤 재전송도 202 `duplicates`(공통 ADR-026 결정 1))
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-131, Confluence 백엔드 API 명세서 §7(상품 내리기)·§9(행동 이벤트)·§14 · 데이터 스키마 product · 공통 ADR-006 · FR-048, `2026-10-29-shopping-product-api.md`, `2026-10-29-listed-product-edit-lock.md`, `2026-10-29-role-access-rules.md`
+- 관련: Jira ROC-131, Confluence 백엔드 API 명세서 §7(상품 내리기)·§9(행동 이벤트)·§14 · 데이터 스키마 product · 공통 ADR-006 · 공통 ADR-026(행동 이벤트 중복) · FR-048, `2026-10-29-shopping-product-api.md`, `2026-10-29-listed-product-edit-lock.md`, `2026-10-29-role-access-rules.md`
 
 ## 배경
 FR-048은 "내린 상품은 장보기·검색·상세에서 빠지고 이후 행동 이벤트가 수집되지 않는다. 이미 수집된 데이터는 대시보드에서 계속 조회된다"이고, ADR-006은 행을 지우지 않고 상태로 표현한다고 정했다.
@@ -38,7 +38,7 @@ API 명세서 §7 [초안]은 `PATCH /company/products/{productId}`, 요청 `{ "
 ### 내린 상품의 행동 이벤트 `POST /api/v1/events`
 - 상품 확인 SQL에 `status = 'listed'`를 더했다. 내린 상품을 가리키는 이벤트는 **없는 상품과 같은 방식**으로 400 `INVALID_EVENT` + `details.eventIds`(요청 순서)로 거부하고, 묶음 전체를 저장하지 않는다(기존 동작). 없는 상품과 내린 상품을 구분하지 않는다.
 - 프론트는 이 응답을 받으면 `details.eventIds`의 이벤트만 버리고 나머지를 다시 보낸다.
-- 예외: **이미 저장된 이벤트라도 상품을 내린 뒤 같은 id로 다시 보내면 202 `duplicates`가 아니라 400 `INVALID_EVENT`다.** 상품 확인이 id 중복 판정보다 먼저이기 때문이다. 저장된 행은 그대로 남는다. 코드는 바꾸지 않았고, 프론트는 위와 같이 그 id를 버리면 된다(이미 저장돼 있으므로 잃는 데이터가 없다).
+- (2026-11-03 대체됨 → [2026-11-03-event-duplicate-before-product-check.md](2026-11-03-event-duplicate-before-product-check.md): 이미 저장된 id는 상품 확인보다 중복 판정이 먼저(공통 ADR-026 결정 1)라 202 `duplicates`다. 아래 문장은 당시 기록) 예외: **이미 저장된 이벤트라도 상품을 내린 뒤 같은 id로 다시 보내면 202 `duplicates`가 아니라 400 `INVALID_EVENT`다.** 상품 확인이 id 중복 판정보다 먼저이기 때문이다. 저장된 행은 그대로 남는다. 코드는 바꾸지 않았고, 프론트는 위와 같이 그 id를 버리면 된다(이미 저장돼 있으므로 잃는 데이터가 없다).
 - 이벤트 수집은 상품 행을 잠그지 않는다. 내리기는 상품 행에 행 잠금(PESSIMISTIC_WRITE, PostgreSQL에서는 `FOR NO KEY UPDATE`)을 걸지만, 이벤트의 상품 읽기는 잠금 없는 일반 `SELECT`라 그 잠금을 기다리지 않는다. 그래서 내리기와 같은 순간에 처리된 묶음은 내리기 커밋 전 상태(listed)를 읽고 받아질 수 있다. 가상 주문의 상품 확인(`VirtualOrderStore`)도 같다.
 
 ### 내린 상품의 가상 주문
