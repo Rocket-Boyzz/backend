@@ -7,6 +7,8 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,6 +66,15 @@ class ProductJudgementsApiTests {
 
 	private static final String RISING_BASIS = "첫 주(10-19 주, 4일) 25.0%(18.1~33.4%)보다 마지막 주(11-09 주, 3일) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.";
 
+	/** {@link #rawNumberAfter}에 쓰는 응답 원문 앞부분(정규식). */
+	private static final String CONVERSION_LOWER = "\"conversionInterval\":\\{\"lower\":";
+
+	private static final String CONVERSION_UPPER = CONVERSION_LOWER + "[^,]*,\"upper\":";
+
+	private static final String PREVIOUS_RATE = "\"previous\":\\{\"conversionRate\":";
+
+	private static final String IMPRESSION_VIEW_RATE = "\"impression\":\\{\"uniqueViewers\":[0-9]+,\"viewRate\":";
+
 	@Autowired
 	private MockMvc mvc;
 
@@ -101,17 +112,17 @@ class ProductJudgementsApiTests {
 				"previous", "impression", "sample", "trendIntervals", "segmentIntervals", "keyTargetGroups",
 				"judgements");
 		// 전체 100/270
-		assertThat(raw(body, "$.proposed.conversionInterval.lower")).isEqualTo("0.315");
-		assertThat(raw(body, "$.proposed.conversionInterval.upper")).isEqualTo("0.429");
+		assertThat(rawNumberAfter(body, CONVERSION_LOWER)).isEqualTo("0.315");
+		assertThat(rawNumberAfter(body, CONVERSION_UPPER)).isEqualTo("0.429");
 		assertThat((List<String>) JsonPath.read(body, "$.proposed.trendIntervals[*].period"))
 			.containsExactly("2026-10-19", "2026-10-26", "2026-11-02", "2026-11-09");
-		assertThat(raw(body, "$.proposed.trendIntervals[0].lower")).isEqualTo("0.181");
-		assertThat(raw(body, "$.proposed.trendIntervals[3].upper")).isEqualTo("0.546");
+		assertThat(rawNumberAfter(body, "\"period\":\"2026-10-19\",\"lower\":")).isEqualTo("0.181");
+		assertThat(rawNumberAfter(body, "\"period\":\"2026-11-09\",\"lower\":[^,]*,\"upper\":")).isEqualTo("0.546");
 		assertThat((Object) JsonPath.read(body, "$.proposed.trendIntervals[1].lower")).isNull();
 		assertThat((List<String>) JsonPath.read(body, "$.proposed.segmentIntervals[*].group"))
 			.containsExactly("10대", "20대", "30대", "40대", "50대+", "여", "남");
 		assertThat((Object) JsonPath.read(body, "$.proposed.segmentIntervals[0].lower")).isNull();
-		assertThat(raw(body, "$.proposed.segmentIntervals[2].lower")).isEqualTo("0.682");
+		assertThat(rawNumberAfter(body, "\"group\":\"30대\",\"lower\":")).isEqualTo("0.682");
 		assertThat((List<String>) JsonPath.read(body, "$.proposed.keyTargetGroups")).containsExactly("30대", "30대·여");
 
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.sample")).isEqualTo(Map.of("judgement",
@@ -121,11 +132,11 @@ class ProductJudgementsApiTests {
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.previous")).containsOnlyKeys("conversionRate",
 				"uniqueBuyers", "uniqueViewers", "viewRate");
 		assertThat((Integer) JsonPath.read(body, "$.proposed.previous.uniqueViewers")).isZero();
-		assertThat((Object) JsonPath.read(body, "$.proposed.previous.conversionRate")).isNull();
+		assertThat(rawNumberAfter(body, PREVIOUS_RATE)).isEqualTo("null");
 		assertThat((Object) JsonPath.read(body, "$.proposed.previous.viewRate")).isNull();
 		// 노출 500명, 조회 270명
 		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(500);
-		assertThat(raw(body, "$.proposed.impression.viewRate")).isEqualTo("0.54");
+		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("0.54");
 
 		assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].key")).containsExactly("sample", "trend",
 				"target");
@@ -159,7 +170,7 @@ class ProductJudgementsApiTests {
 		// 일 단위의 직전 칸 = 11-10(마지막 칸 11-11의 전날)
 		assertThat((Integer) JsonPath.read(daily, "$.proposed.previous.uniqueViewers")).isEqualTo(150);
 		assertThat((Integer) JsonPath.read(daily, "$.proposed.previous.uniqueBuyers")).isEqualTo(70);
-		assertThat(raw(daily, "$.proposed.previous.conversionRate")).isEqualTo("0.467");
+		assertThat(rawNumberAfter(daily, PREVIOUS_RATE)).isEqualTo("0.467");
 	}
 
 	@Test
@@ -225,10 +236,10 @@ class ProductJudgementsApiTests {
 		// 노출만 있으면 데이터 없음이지만 고유 노출자는 센다(조회 0명이라 조회율 0)
 		String impressionsBody = okBody(metrics(impressionsOnly));
 		assertThat((Integer) JsonPath.read(impressionsBody, "$.proposed.impression.uniqueViewers")).isEqualTo(3);
-		assertThat(raw(impressionsBody, "$.proposed.impression.viewRate")).isEqualTo("0");
+		assertThat(rawNumberAfter(impressionsBody, IMPRESSION_VIEW_RATE)).isEqualTo("0");
 		String noneBody = okBody(metrics(none));
 		assertThat((Integer) JsonPath.read(noneBody, "$.proposed.impression.uniqueViewers")).isZero();
-		assertThat((Object) JsonPath.read(noneBody, "$.proposed.impression.viewRate")).isNull();
+		assertThat(rawNumberAfter(noneBody, IMPRESSION_VIEW_RATE)).isEqualTo("null");
 	}
 
 	@Test
@@ -246,9 +257,9 @@ class ProductJudgementsApiTests {
 		String outsideBody = okBody(metrics(allImpressed, "from", "2026-10-24", "to", "2026-11-11"));
 
 		assertThat((Integer) JsonPath.read(noImpressionBody, "$.proposed.impression.uniqueViewers")).isZero();
-		assertThat((Object) JsonPath.read(noImpressionBody, "$.proposed.impression.viewRate")).isNull();
+		assertThat(rawNumberAfter(noImpressionBody, IMPRESSION_VIEW_RATE)).isEqualTo("null");
 		assertThat((Integer) JsonPath.read(allImpressedBody, "$.proposed.impression.uniqueViewers")).isEqualTo(40);
-		assertThat(raw(allImpressedBody, "$.proposed.impression.viewRate")).isEqualTo("1");
+		assertThat(rawNumberAfter(allImpressedBody, IMPRESSION_VIEW_RATE)).isEqualTo("1");
 		assertThat((Integer) JsonPath.read(outsideBody, "$.proposed.impression.uniqueViewers")).isZero();
 	}
 
@@ -262,7 +273,7 @@ class ProductJudgementsApiTests {
 		String body = okBody(metrics(owned));
 
 		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(20);
-		assertThat(raw(body, "$.proposed.impression.viewRate")).isEqualTo("2");
+		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("2");
 	}
 
 	@Test
@@ -351,10 +362,16 @@ class ProductJudgementsApiTests {
 		return this.mvc.perform(request).andReturn();
 	}
 
-	/** JSON 숫자의 원문(0.54처럼 끝의 0을 지운 모양인지 본다). */
-	private static String raw(String body, String path) {
-		Object value = JsonPath.read(body, path);
-		return String.valueOf(value);
+	/**
+	 * 응답 원문에서 {@code prefixRegex}(정규식) 바로 뒤에 오는 숫자의 원문. 숫자로 읽지 않고 원문을 보므로 0.54를 기대할 때 0.540·0.5400이
+	 * 통과하지 않는다(기존 {@code ProductMetricsApiTests.assertRawRate}와 같은 방식). 앞부분은 응답에서 한 번만 나와야 한다.
+	 */
+	private static String rawNumberAfter(String body, String prefixRegex) {
+		Matcher matcher = Pattern.compile(prefixRegex + "([^,}\\]]*)[,}\\]]").matcher(body);
+		assertThat(matcher.find()).as(prefixRegex + " / " + body).isTrue();
+		String value = matcher.group(1);
+		assertThat(matcher.find()).as("한 번만 나와야 한다: " + prefixRegex).isFalse();
+		return value;
 	}
 
 	private static Instant kst(LocalDate date, int hour) {

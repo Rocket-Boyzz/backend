@@ -55,7 +55,8 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * {@code unit=day}이고 데이터가 있으면 주 칸 추이 SQL을 한 번 더 부른다.</li>
  * <li>수집 점검(ROC-138): 데이터가 있고 고유 구매자가 있으면 조회 없는 구매자를 세서 비율이 기준({@link CollectionCheckRule})을 넘을 때 WARN
  * 로그만 남긴다. 응답에 넣지 않고, 로그에는 상품 ID·기간·비율·건수만 쓴다(소비자 ID 등 개인 단위 값 없음).</li>
- * <li>쿼리는 최대 5개다(core, trend, 주 칸 trend, segments, 수집 점검). 대시보드 지표 API 3초(NFR-010).</li>
+ * <li>지표 SQL은 최대 5개다(상품 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), segments, 수집 점검(고유 구매자가
+ * 있을 때)). 대시보드 지표 API 3초(NFR-010).</li>
  * </ul>
  */
 @Service

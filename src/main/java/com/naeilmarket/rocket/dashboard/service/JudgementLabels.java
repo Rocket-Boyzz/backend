@@ -14,7 +14,7 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
  *
  * <ul>
  * <li>기준 숫자(30·100명, 1.2배)는 설정값에서 만든다. 문장에 숫자를 직접 쓰지 않는다.</li>
- * <li>퍼센트는 응답의 반올림한 0~1 값 × 100을 소수 첫째 자리로 쓴다(다시 반올림하지 않는다: 0.181 → 18.1%).</li>
+ * <li>퍼센트는 응답의 반올림한 0~1 값 × 100을 소수 첫째 자리로 쓴다(응답 값은 다시 반올림되지 않는다: 0.181 → 18.1%).</li>
  * <li>금지 표현(적정가 확정·구매력 단정·출시 성공 보장·실제 매출)을 쓰지 않는다. 가상 구매 반응이라 "전환율", "후보"처럼 관찰 값만 말한다.</li>
  * </ul>
  */
@@ -127,9 +127,12 @@ final class JudgementLabels {
 				+ "배 이상, 95% 구간 하한이 전체 전환율(" + percent(overallRate) + "%)";
 	}
 
-	/** 반올림한 0~1 값 × 100(소수 첫째 자리). 응답 값이 소수 셋째 자리까지라 다시 반올림할 일이 없다. */
-	static String percent(BigDecimal roundedRatio) {
-		return roundedRatio.movePointRight(2).setScale(1, RoundingMode.UNNECESSARY).toPlainString();
+	/**
+	 * 0~1 값 × 100(소수 첫째 자리). 응답 값(소수 셋째 자리까지)을 넘기면 다시 반올림할 일이 없다. 더 긴 값이 들어와도 예외를 내지 않고 HALF_UP 한
+	 * 번으로 쓴다(문구 때문에 응답 전체가 500이 되지 않게).
+	 */
+	static String percent(BigDecimal ratio) {
+		return ratio.movePointRight(2).setScale(1, RoundingMode.HALF_UP).toPlainString();
 	}
 
 }

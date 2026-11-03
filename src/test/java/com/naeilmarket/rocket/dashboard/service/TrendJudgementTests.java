@@ -69,6 +69,38 @@ class TrendJudgementTests {
 	}
 
 	@Test
+	@DisplayName("ROC-138: 소표본인 주 칸 1개만 있으면 판정 보류보다 비교 불가가 먼저다")
+	void notComparableBeforeInsufficient() {
+		assertThat(TrendJudgement.judge(List.of(week(OCT_19, 7, 5, 1)), SMALL_SAMPLE).code())
+			.isEqualTo(TrendJudgement.Code.NOT_COMPARABLE);
+	}
+
+	@Test
+	@DisplayName("ROC-138: 첫 주·마지막 주 고유 조회자가 정확히 30명이면 소표본이 아니라 구간을 비교한다")
+	void thirtyViewersAreCompared() {
+		TrendJudgement.Result result = TrendJudgement
+			.judge(List.of(week(OCT_19, 7, 30, 5), week(OCT_26, 7, 30, 6)), SMALL_SAMPLE);
+
+		assertThat(result.code()).isEqualTo(TrendJudgement.Code.FLAT);
+		assertThat(result.firstInterval()).isNotNull();
+		assertThat(result.lastInterval()).isNotNull();
+	}
+
+	@Test
+	@DisplayName("ROC-138: 첫 주 상한 = 마지막 주 하한(또는 첫 주 하한 = 마지막 주 상한)으로 맞닿으면 겹친 것으로 보고 flat이다")
+	void touchingIntervalsAreFlat() {
+		assertThat(TrendJudgement.compare(new WilsonInterval(0.1, 0.3), new WilsonInterval(0.3, 0.5)))
+			.isEqualTo(TrendJudgement.Code.FLAT);
+		assertThat(TrendJudgement.compare(new WilsonInterval(0.3, 0.5), new WilsonInterval(0.1, 0.3)))
+			.isEqualTo(TrendJudgement.Code.FLAT);
+		// 조금이라도 떨어지면 상승·하락이다
+		assertThat(TrendJudgement.compare(new WilsonInterval(0.1, 0.2999999), new WilsonInterval(0.3, 0.5)))
+			.isEqualTo(TrendJudgement.Code.RISING);
+		assertThat(TrendJudgement.compare(new WilsonInterval(0.3000001, 0.5), new WilsonInterval(0.1, 0.3)))
+			.isEqualTo(TrendJudgement.Code.FALLING);
+	}
+
+	@Test
 	@DisplayName("ROC-138: 판정마다 code·tone이 정해져 있다")
 	void codesAndTones() {
 		assertThat(TrendJudgement.Code.RISING.code()).isEqualTo("rising");

@@ -37,17 +37,21 @@ final class TrendJudgement {
 		// 소표본이 아니면 고유 조회자가 1명 이상이라(기준값 1 이상) 구간이 있다
 		WilsonInterval firstInterval = WilsonInterval.of(first.uniqueBuyers(), first.uniqueViewers());
 		WilsonInterval lastInterval = WilsonInterval.of(last.uniqueBuyers(), last.uniqueViewers());
-		Code code;
-		if (firstInterval.upper() < lastInterval.lower()) {
-			code = Code.RISING;
+		return new Result(compare(firstInterval, lastInterval), first, last, firstInterval, lastInterval);
+	}
+
+	/**
+	 * 두 구간 비교(반올림 전 값). 맞닿은 경우(첫 주 상한 = 마지막 주 하한, 또는 첫 주 하한 = 마지막 주 상한)는 겹친 것으로 보고 변화 판정 없음이다. 구간을
+	 * 직접 받아 경계를 테스트하려고 따로 둔다.
+	 */
+	static Code compare(WilsonInterval first, WilsonInterval last) {
+		if (first.upper() < last.lower()) {
+			return Code.RISING;
 		}
-		else if (firstInterval.lower() > lastInterval.upper()) {
-			code = Code.FALLING;
+		if (first.lower() > last.upper()) {
+			return Code.FALLING;
 		}
-		else {
-			code = Code.FLAT;
-		}
-		return new Result(code, first, last, firstInterval, lastInterval);
+		return Code.FLAT;
 	}
 
 	/** 판정 코드. 응답 {@code judgement.code}·{@code tone}이다. 문구는 {@link JudgementLabels}(임시)에 있다. */

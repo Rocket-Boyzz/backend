@@ -3,7 +3,9 @@ package com.naeilmarket.rocket.dashboard.controller;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -199,9 +201,15 @@ class ProductMetricsApiTests {
 
 		assertCore(body, 2, 1, 2, 1);
 		assertThat(rate(body)).isEqualByComparingTo("0.5");
-		assertThat(body.toLowerCase()).doesNotContain("cart");
-		// 노출은 ROC-138부터 서버 판정의 노출 대비 조회율(proposed.impression, FR-047)에만 센다. core·전환율에는 쓰지 않는다
-		assertThat((Map<String, Object>) JsonPath.read(body, "$")).doesNotContainKey("impression");
+		// 응답 전체의 키 경로를 훑는다. 장바구니 지표는 어디에도 없고, 노출은 ROC-138부터 서버 판정의 노출 대비 조회율
+		// (proposed.impression, FR-047)에만 쓴다. core·trend·segments에는 쓰지 않는다
+		List<String> paths = new ArrayList<>();
+		collectKeyPaths(JsonPath.parse(body).json(), "", paths);
+		assertThat(paths).as("응답 키 경로").contains("proposed.impression.uniqueViewers");
+		assertThat(paths).noneMatch((path) -> path.toLowerCase(Locale.ROOT).contains("cart"));
+		assertThat(paths).filteredOn((path) -> path.toLowerCase(Locale.ROOT).contains("impression"))
+			.isNotEmpty()
+			.allMatch((path) -> path.startsWith("proposed.impression"));
 		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(2);
 	}
 
@@ -589,6 +597,20 @@ class ProductMetricsApiTests {
 		Matcher matcher = Pattern.compile("\"conversionRate\":([^,}]*)[,}]").matcher(body);
 		assertThat(matcher.find()).as(body).isTrue();
 		assertThat(matcher.group(1)).isEqualTo(expected);
+	}
+
+	/** JSON의 모든 키를 점으로 이은 경로로 모은다(배열 칸은 같은 경로). 예: {@code proposed.impression.viewRate}. */
+	private static void collectKeyPaths(Object node, String prefix, List<String> paths) {
+		if (node instanceof Map<?, ?> map) {
+			map.forEach((key, value) -> {
+				String path = prefix.isEmpty() ? String.valueOf(key) : prefix + "." + key;
+				paths.add(path);
+				collectKeyPaths(value, path, paths);
+			});
+		}
+		else if (node instanceof List<?> list) {
+			list.forEach((item) -> collectKeyPaths(item, prefix, paths));
+		}
 	}
 
 	private static void assertCore(String body, int views, int purchases, int uniqueViewers, int uniqueBuyers) {
