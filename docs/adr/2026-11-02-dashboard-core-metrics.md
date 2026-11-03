@@ -1,6 +1,6 @@
 # 상품·기간별 핵심 지표: GET /company/products/{productId}/metrics의 범위·산식·기간·오류
 
-- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내린 상품의 운영 기간 끝은 `hiddenAt`의 KST 날짜 · [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md): 칸마다 `smallSample` 추가)
+- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내린 상품의 운영 기간 끝은 `hiddenAt`의 KST 날짜 · [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md): 칸마다 `smallSample` 추가 · [`2026-11-03-dashboard-judgements.md`](2026-11-03-dashboard-judgements.md): `impression`을 `proposed.impression`의 고유 노출자에 씀, core SQL이 `impression`도 읽음)
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: 문주현
@@ -19,7 +19,7 @@ API 명세서 §10은 응답 모양(`range`·`collection`·`core`·`conversionRa
 - 장바구니 지표는 응답에 넣지 않는다(BR-008).
 
 ### 산식 (ROC-157 초안 1·2절)
-- 원천은 `behaviorEvent`뿐이다. `product_view`·`virtual_purchase`만 세고 `impression`·`cart_add`는 쓰지 않는다.
+- 원천은 `behaviorEvent`뿐이다. `core`·`trend`·`segments`는 `product_view`·`virtual_purchase`만 세고 `cart_add`는 쓰지 않는다. `impression`은 서버 판정 `proposed.impression`의 고유 노출자에만 쓴다(ROC-138, [`2026-11-03-dashboard-judgements.md`](2026-11-03-dashboard-judgements.md)).
 - `views` = 기간 안 `product_view` 행 수. `purchases` = `virtual_purchase` 행 수(주문 항목 수, `quantity` 합이 아님).
 - `uniqueViewers`·`uniqueBuyers` = 각각 서로 다른 `consumerId` 수. `consumer` 표와 조인하지 않아 탈퇴 소비자의 이벤트도 센다.
 - 집계는 SQL 한 번(`count(*) filter`·`count(distinct) filter`)이다. 조건은 상품 같음·이벤트 종류 두 개·`occurredAt` 범위로 V1 인덱스 `("productId","eventType","occurredAt")`를 탄다(`ProductMetricsQueryTests`가 계획에서 확인).

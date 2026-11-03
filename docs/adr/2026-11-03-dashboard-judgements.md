@@ -1,9 +1,9 @@
 # 상품 지표의 서버 판정 묶음 proposed: 윌슨 구간·표본 단계·핵심 타깃·기간 추이·판정 카드·수집 점검
 
-- 상태: 확정
+- 상태: 확정 (저장소 결정. 공통 ADR-029·040은 아직 제안이고, 두 ADR이 정하지 않은 필드 이름·`code` 추가·문구(임시)·임시 규칙·기준값 설정은 이 ADR에서 정했다)
 - 날짜: 2026-11-03
 - 범위: backend
-- 결정한 사람: 문주현(범위·위치·문구·주 칸 판정·수집 점검 방식, 2026-11-03)
+- 결정한 사람: 문주현
 - 관련: Jira ROC-138(선행 ROC-134~137), 공통 ADR-029(ADR 2026-10-30, 제안: 서버 판정 규칙)·ADR-040(ADR 2026-11-03, 제안: `proposed` 묶음·판정 형식)·ADR-037(판정 카드 key)·ADR-039(소표본 판정은 고른 기간 기준), 지표 정의 ROC-157(ai PR #57 초안) 2.3·3.4절, frontend `design/ROC-57` `src/pages/dashboard/dashboardTypes.ts`의 `ProposedDashboardMetrics`, [`2026-11-02-dashboard-core-metrics.md`](2026-11-02-dashboard-core-metrics.md), [`2026-11-02-dashboard-trend.md`](2026-11-02-dashboard-trend.md), [`2026-11-02-dashboard-segments.md`](2026-11-02-dashboard-segments.md), [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)
 
 ## 배경
@@ -31,7 +31,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - 비율·구간 값은 모두 0~1이고 `conversionRate`와 같은 반올림이다: 소수 셋째 자리 HALF_UP 한 번, 끝의 0 제거, 지수 표기 없음(`ConversionRate.rounded`).
 - **판정 비교는 반올림 전 값으로 한다.** 응답에 낸 반올림 값으로 다시 비교하지 않는다(예: 구간 하한 0.3004와 전체 전환율 0.3은 응답에서 둘 다 0.3이지만 하한이 높다고 본다).
 - 판정 형식 `judgement`는 frontend 형식(`tone`·`label`)에 코드 값 `code`를 더한 `{ code, tone, label }`이다(사용자 결정 3). 화면은 `code`로 분기하고 `label`을 그대로 보일 수 있다.
-- 문구는 모두 **임시**다(사용자 결정 3). `dashboard/service/JudgementLabels` 한 곳에 모았다. 문장의 기준 숫자(30·100명, 1.2배)는 설정값에서 만든다. 퍼센트는 반올림한 0~1 값 × 100을 소수 첫째 자리로 쓴다(다시 반올림하지 않는다: 0.181 → 18.1%). 금지 표현(적정가 확정·구매력 단정·출시 성공 보장·실제 매출)을 쓰지 않는다.
+- 문구는 모두 **임시**다(사용자 결정 3). `dashboard/service/JudgementLabels` 한 곳에 모았다. 문장의 기준 숫자(30·100명, 1.2배)는 설정값에서 만든다. 퍼센트는 반올림한 0~1 값 × 100을 소수 첫째 자리로 쓴다(응답 값은 소수 셋째 자리까지라 다시 반올림되지 않는다: 0.181 → 18.1%. 더 긴 값이 들어와도 예외 없이 HALF_UP 한 번). 금지 표현(적정가 확정·구매력 단정·출시 성공 보장·실제 매출)을 쓰지 않는다.
 
 ### 윌슨 95% 구간 (`WilsonInterval`)
 - z = 1.96. p = x ÷ n, 중심 = (p + z²/2n) ÷ (1 + z²/n), 반폭 = z·√(p(1−p)/n + z²/4n²) ÷ (1 + z²/n), [0, 1]로 자른다.
@@ -65,7 +65,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 ### 기간 추이 판정 (`TrendJudgement`, 사용자 결정 4)
 - 요청 `unit`과 관계없이 **늘 주 칸**(월요일 시작, Asia/Seoul)으로 판정한다. `unit=week`면 이미 센 `trend`를 쓰고, `unit=day`면 데이터가 있을 때만 같은 기간으로 추이 SQL을 주 단위로 한 번 더 부른다.
 - 기간 경계에 일부만 걸친 주와 끝나지 않은 주도 그대로 쓴다(지표 정의 초안 3.4절).
-- 순서: 주 칸 1개 이하 → `not_comparable`/neutral/"비교 불가", 첫 주·마지막 주 중 하나라도 소표본 → `insufficient`/neutral/"판정 보류", 첫 주 상한 < 마지막 주 하한 → `rising`/positive/"상승", 첫 주 하한 > 마지막 주 상한 → `falling`/caution/"하락", 그 밖 → `flat`/neutral/"변화 판정 없음". 데이터 없음이면 `insufficient`. 가운데 주는 보지 않는다.
+- 순서: 주 칸 1개 이하 → `not_comparable`/neutral/"비교 불가", 첫 주·마지막 주 중 하나라도 소표본 → `insufficient`/neutral/"판정 보류", 첫 주 상한 < 마지막 주 하한 → `rising`/positive/"상승", 첫 주 하한 > 마지막 주 상한 → `falling`/caution/"하락", 그 밖 → `flat`/neutral/"변화 판정 없음"(첫 주 상한 = 마지막 주 하한처럼 맞닿으면 겹친 것으로 본다). 데이터 없음이면 `insufficient`. 가운데 주는 보지 않는다.
 
 ### 판정 카드 (`judgements`)
 - 늘 3장, 순서 `sample`("표본 충분도") → `trend`("기간 추이") → `target`("핵심 타깃"). `basis`는 서버 문장(임시).
@@ -88,8 +88,28 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 모두 ADR-029 제안값이라 코드에 상수로 두지 않는다. 기존 `SmallSampleRule`과 같이 생성자에서 검사한다.
 
 ### 쿼리와 응답 시간
-- 쿼리는 최대 5개다: core(고유 노출자 포함), trend, 주 칸 trend(`unit=day`이고 데이터가 있을 때만), segments, 수집 점검(고유 구매자가 있을 때만). 추가 쿼리는 2개다. 모두 V1 인덱스를 탄다. 계산은 이미 센 값으로 앱에서 한다(행을 읽어 오지 않는다). 대시보드 3초(NFR-010).
+- 지표 SQL은 최대 5개다(상품 조회 제외): core(고유 노출자 포함), trend, 주 칸 trend(`unit=day`이고 데이터가 있을 때만), segments, 수집 점검(고유 구매자가 있을 때만). 추가 쿼리는 2개다. 모두 V1 인덱스를 탄다. 계산은 이미 센 값으로 앱에서 한다(행을 읽어 오지 않는다). 대시보드 3초(NFR-010).
 - 계산 로직은 Spring과 분리된 작은 클래스(`WilsonInterval`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `CollectionCheckRule`, `JudgementLabels`)에 두고, `ProposedMetricsBuilder`가 묶는다.
+
+### 응답 시간 측정 (2026-11-03, 대시보드 3초 확인)
+측정용 테스트는 커밋하지 않았다(기본 빌드에서 50만 행을 넣으면 빌드가 10초 넘게 느려지고, 태그로 빼려면 `build.gradle` 테스트 설정을 바꿔야 해서). 같은 방법으로 다시 잴 수 있게 아래에 조건을 적는다.
+
+- 환경: Testcontainers PostgreSQL 17(`postgres:17`, 기본 설정), 개발 PC(Windows, Docker Desktop). 데이터를 넣은 뒤 `analyze`. 한 번 실행해 캐시가 찬 상태(모든 버퍼 `shared hit`)다.
+- 데이터: 4주(2026-10-12 ~ 11-08). 대상 상품 `impression` 50,000행(고유 20,000명)·`product_view` 5,000행(고유 4,000명)·`virtual_purchase` 1,000행(고유 1,000명, 그중 150명은 조회 없음). 다른 상품 50개에 10,000행씩 500,000행(impression 80%·product_view 15%·cart_add 5%). `behaviorEvent` 전체 561,380행(같이 실행된 Cucumber 시나리오 행 포함). 소비자 30,000명.
+- SQL별 `EXPLAIN (ANALYZE, BUFFERS)` 실행 시간(두 번째 실행, 첫 실행은 괄호). 모두 V1 인덱스 `behaviorEvent_productId_eventType_occurredAt_idx`를 쓰고(Bitmap Index Scan) `Seq Scan`이 없다.
+
+| SQL | 실행 시간 | 인덱스 사용 | 읽은 행 |
+|---|---|---|---|
+| core(고유 노출자 포함) | 22.9 ms (23.1) | 1곳 | 56,000 |
+| trend(day) | 5.5 ms (11.9) | 2곳(조회·구매) | 6,000 |
+| 주 칸 trend(week) | 5.7 ms (5.2) | 2곳 | 6,000 |
+| segments | 4.7 ms (4.6) | 1곳 | 6,000 |
+| 수집 점검 | 1.4 ms (1.2) | 2곳(구매·조회, Hash Anti Join) | 6,000 |
+
+- metrics API 전체(MockMvc, 토큰 검증·상품 조회·JSON 직렬화 포함): `unit=day`(SQL 5개) 59~69 ms, `unit=week`(SQL 4개) 56~59 ms. 3초보다 훨씬 짧다.
+- 해석과 남은 위험(고치지 않음):
+  - core가 가장 무겁다. `impression`을 더해 읽는 행이 약 6,000행에서 56,000행으로 늘었고, `count(distinct)` 정렬(메모리 quicksort 약 4MB)이 대부분이다. 노출이 상품당 수십만 행으로 늘면 이 SQL이 먼저 느려진다.
+  - 테스트 데이터는 상품별로 한꺼번에 넣어 한 상품의 행이 디스크에 모여 있다(core의 heap 블록 927개). 실제로는 여러 상품 이벤트가 시간순으로 섞여 들어오므로 같은 행 수라도 읽는 블록이 많고, 캐시가 비어 있으면(cold) 더 느리다. 이번에는 cold 측정과 운영 DB 사양 측정을 하지 않았다.
 
 ### 임시 규칙 (정해지면 고친다)
 1. **x > n 자르기**: 상품 전체·고객군의 고유 구매자에는 기간 안에 조회하지 않은 구매자도 들어가 x > n일 수 있다. 윌슨 구간은 x를 n으로 잘라 계산한다(비율이 1을 넘으면 식이 성립하지 않는다). 핵심 타깃의 상대 반응(b)은 자르지 않은 고유 수로 비교한다.
