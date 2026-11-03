@@ -28,6 +28,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -48,11 +49,15 @@ import com.naeilmarket.rocket.common.web.RequestIdFilter;
 import com.naeilmarket.rocket.productdraft.service.ProductReviewService;
 import com.naeilmarket.rocket.productdraft.service.ProductReviewService.Approved;
 import com.naeilmarket.rocket.productdraft.service.ProductReviewService.Submitted;
+import com.naeilmarket.rocket.productimage.TestImages;
+import com.naeilmarket.rocket.productimage.service.ImageFormat;
+import com.naeilmarket.rocket.productimage.storage.ImageStorage;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -90,6 +95,9 @@ class ProductReviewApiTests {
 
 	@Autowired
 	private PlatformTransactionManager transactionManager;
+
+	@Autowired
+	private ImageStorage imageStorage;
 
 	// ===== 진열 요청 =====
 
@@ -943,10 +951,11 @@ class ProductReviewApiTests {
 			.andExpect(jsonPath("$.revision.keywords[0]").value("그래놀라"))
 			.andExpect(jsonPath("$.revision.description").value("소개문"))
 			.andExpect(jsonPath("$.revision.mainProductImageId").value(f.imageId().toString()))
-			.andExpect(jsonPath("$.mainProductImage.length()").value(3))
+			.andExpect(jsonPath("$.mainProductImage.length()").value(4))
 			.andExpect(jsonPath("$.mainProductImage.id").value(f.imageId().toString()))
 			.andExpect(jsonPath("$.mainProductImage.mimeType").value("image/png"))
 			.andExpect(jsonPath("$.mainProductImage.byteSize").value(1024))
+			.andExpect(jsonPath("$.mainProductImage.url").value(this.imageStorage.publicUrl(storageKeyOf(f.imageId()))))
 			.andExpect(jsonPath("$.latestProductCheck.result").value("pass"))
 			.andExpect(jsonPath("$.history.length()").value(1))
 			.andExpect(jsonPath("$.history[0].length()").value(5))
@@ -956,6 +965,28 @@ class ProductReviewApiTests {
 			.andReturn();
 
 		assertThat(body(result)).doesNotContain("bizRegNo").doesNotContain("storageKey");
+	}
+
+	@Test
+	@DisplayName("ROC-175: 상세 mainProductImage.url은 같은 이미지의 업로드(POST /product-images) 201 응답 url과 같다")
+	void detailImageUrlMatchesUploadResponse() throws Exception {
+		Fixture f = fixture();
+		MvcResult uploaded = this.mvc
+			.perform(multipart("/api/v1/product-images")
+				.file(new MockMultipartFile("file", "photo.png", "image/png", TestImages.of(ImageFormat.PNG)))
+				.header(HttpHeaders.AUTHORIZATION,
+						"Bearer " + this.tokens.issueAccessToken(f.companyId(), AccountRole.COMPANY)))
+			.andExpect(status().isCreated())
+			.andReturn();
+		UUID uploadedImageId = UUID.fromString(JsonPath.read(body(uploaded), "$.id"));
+		String uploadedUrl = JsonPath.read(body(uploaded), "$.url");
+		Fixture withUploaded = new Fixture(f.companyId(), f.companyName(), f.leafCategoryId(), uploadedImageId);
+		Draft draft = draftWithRevision(withUploaded, "그래놀라바", null);
+		UUID reviewId = insertReview(draft, "pending", Instant.now());
+
+		detail(reviewId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.mainProductImage.id").value(uploadedImageId.toString()))
+			.andExpect(jsonPath("$.mainProductImage.url").value(uploadedUrl));
 	}
 
 	@Test
@@ -1017,6 +1048,11 @@ class ProductReviewApiTests {
 				values (?, 'upload', ?, 'image/png', 1024) returning id
 				""", UUID.class, companyId, "images/" + UUID.randomUUID() + ".png");
 		return new Fixture(companyId, companyName, leaf, imageId);
+	}
+
+	private String storageKeyOf(UUID imageId) {
+		return this.jdbc.queryForObject("select \"storageKey\" from \"productImage\" where id = ?", String.class,
+				imageId);
 	}
 
 	private int insertCategory(int depth, Integer parentId) {
