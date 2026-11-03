@@ -32,14 +32,19 @@ public record KstDateRange(LocalDate from, LocalDate to) {
 
 	/**
 	 * 운영 기간 = 진열 시각의 KST 날짜 ~ 끝(초안 3.1절, ADR 2026-11-02-product-hidden-at). 끝은 진열 중이면 오늘(KST), 내린 상품이면 내린
-	 * 시각의 KST 날짜다.
+	 * 시각의 KST 날짜다. 내린 날은 오늘을 넘지 않는다({@code min(내린 날, 오늘)}). 내린 시각은 DB 시계, 오늘은 앱 시계라 DB 시계가 앞서면
+	 * 자정 근처에 내린 날이 앱의 오늘보다 하루 뒤일 수 있기 때문이다.
 	 * @param hiddenAt 내린 시각({@code product.hiddenAt}). 진열 중이면 {@code null}. 내렸는데 값이 없는 행(V6 CHECK로 생기지 않음)도
 	 * {@code null}로 받아 끝을 오늘로 본다
 	 * @param now 지금. 끝(오늘 또는 내린 날)이 시계 차이로 진열일보다 앞서면 진열일 하루로 본다
 	 */
 	public static KstDateRange operatingPeriod(Instant listedAt, Instant hiddenAt, Instant now) {
 		LocalDate start = kstDate(listedAt);
-		LocalDate end = kstDate((hiddenAt != null) ? hiddenAt : now);
+		LocalDate today = kstDate(now);
+		LocalDate end = today;
+		if (hiddenAt != null && kstDate(hiddenAt).isBefore(today)) {
+			end = kstDate(hiddenAt);
+		}
 		return new KstDateRange(start, end.isBefore(start) ? start : end);
 	}
 
