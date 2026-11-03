@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132·173·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132·172·173·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -30,6 +30,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | virtualOrderItem 컬럼 | `virtualOrderId`·`productId`·`quantity`·`presentedPrice`·`productName`(순서 컬럼 없음) | `"position" integer not null`(0부터, 요청 items 순서) 추가(V5), `check (>= 0)`, `unique ("virtualOrderId", "position")`. 기존 행은 주문마다 `productName, productId` 순서로 채움 → 컬럼 130개. 데이터 스키마 문서 반영 필요 | 2026-11-02-virtual-order-lookup.md · ROC-128 |
 | consumer·behaviorEvent `ageGroup` 허용 값 | 6구간 `'10대','20대','30대','40대','50대','60세 이상'` | 5구간 `'10대','20대','30대','40대','50대+'`(V4). 이미 저장된 `50대`·`60세 이상`은 두 표 모두 `50대+`로 옮김(behaviorEvent는 이 마이그레이션만 예외로 고침) | 공통 ADR-027 · ROC-165 |
 | product 컬럼 | `status`(listed·hidden), `listedAt`·`createdAt`·`updatedAt`(내린 시각 컬럼 없음) | `"hiddenAt" timestamptz` NULL 허용 추가(V6). 내릴 때 `updatedAt`과 같은 시각으로 채우고 진열 중이면 NULL, CHECK `(status = 'hidden') = ("hiddenAt" is not null)`. V6 전에 내린 행은 `updatedAt`으로 채움. 상품 지표의 운영 기간 끝 = 내린 상품이면 `hiddenAt`의 Asia/Seoul 날짜(지표 정의 ROC-157 3.1절) → 컬럼 131개 | 2026-11-02-product-hidden-at.md · ROC-178 |
+| productRevision 컬럼 | `companyDescription` text NOT NULL(기업이 쓴 설명), `description` text NULL 허용(비면 승인 때 companyDescription) | 공통 ADR-033 [제안]대로 `"keyFeatures"` text NOT NULL 추가, `companyDescription` 삭제, `description` NOT NULL(V7). 기존 행은 description이 NULL·공백뿐이면 companyDescription으로, keyFeatures는 companyDescription으로 채움(사용자 결정). 기존 `productCheck.hits`의 field `companyDescription`은 이력으로 둠 → 컬럼 131개 그대로 | 2026-11-03-revision-key-features.md · ROC-172 |
 
 ### 백엔드 API 명세서 (3440715, 초안)
 
@@ -49,6 +50,8 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §4 가입·로그인 오류 | 일부 경우 코드 없음 | 재가입 409 `CONFLICT`, 닉네임 공백 `INVALID_INPUT`, 해시 대기 초과 429 `TOO_MANY_REQUESTS` | signup-validation-rules · jwt-auth |
 | §5 `GET /categories` | 응답 `{ items: [{ id, parentCategoryId, depth, name, isOpen, sortOrder, naverCategoryCode }] }`, depth 1 대분류·2 중분류·3 소분류, sortOrder 순서, "isOpen이 false면 메뉴에 '준비 중'". 같은 sortOrder·depth가 다른 행 사이의 순서, isOpen=false 행 포함 여부, 페이지네이션, naverCategoryCode NULL 처리 없음 | 3단계 전체를 평평한 목록으로, `depth` → `sortOrder` → `id` 오름차순(부모가 자식보다 먼저, 같은 부모의 자식끼리는 sortOrder → id). `isOpen = false`도 포함(표시는 화면). 페이지네이션·`nextCursor` 없음(목록 공통 규칙의 예외). 대분류 `parentCategoryId`·코드 없는 `naverCategoryCode`는 키를 빼지 않고 `null`. `name`은 저장값 그대로(표시용 이름은 ADR-032 미정). 빈 표 200 `{ items: [] }`. 비회원·가입용 토큰 401 `UNAUTHORIZED`, 소비자·기업·운영자 200(#9) | 2026-11-03-category-list-api.md · ROC-173 |
 | §6 수정본 저장 | 명세 밖 입력 오류 코드 없음 | 없는·세부 아닌 카테고리, 없는·다른 기업 이미지 → 400 `INVALID_INPUT` + fields | product-draft-api · #47 |
+| §6 수정본 저장·상세 — keyFeatures | 요청 `companyDescription`(필수)·`description`(선택), `latestRevision.companyDescription` | 공통 ADR-033대로 요청 `{ name, categoryId, price, unitLabel, keyFeatures, keywords, description, mainProductImageId }`, 400 `REQUIRED_FIELD_MISSING` 대상 name·categoryId·price·unitLabel·keyFeatures·description·mainProductImageId(빠진 것 모두). keyFeatures·description은 앞뒤 공백 제거, 공백뿐이면 누락, 길이 상한 없음. 보낸 `companyDescription`은 무시(400 아님). 상세 `latestRevision`·운영자 심사 상세 `revision`은 `companyDescription` 대신 `keyFeatures`. 문구 검사 순서 name → keyFeatures → description → keywords[i] → unitLabel. 진열 요청 필수 재확인도 keyFeatures·description | 2026-11-03-revision-key-features.md · ROC-172 |
+| §7 승인 — 소개문 | `product.description` = 수정본 description, 비어 있으면 companyDescription(08) | 대체 규칙 없음(description 필수). `keyFeatures`는 product에 옮기지 않음(소비자 노출 미정) | 2026-11-03-revision-key-features.md · ROC-172 |
 | §6 문구 검사 | 규칙 미정 | 대상 필드·대소문자·공백 무시 매칭, `hits[{text, field, start, end}]`, 저장은 201·차단은 진열 요청 | content-check |
 | §6 이미지 업로드 | 파트 이름·판정 방식 없음 | 파트 `file`, 파일 내용으로 형식 판정, `details.allowedTypes`·`maxBytes`, 비 multipart 415 | product-image-upload · #48 |
 | §6 진열 요청 | 확인 순서·재요청 규칙 없음 | 404→403→헤더→재생→상태 409→`NO_REVISION`→`REQUIRED_FIELD_MISSING`→`CONTENT_CHECK_FAILED`, 반려된 등록 건 409 `CONFLICT`(승인된 등록 건은 아래 `PRODUCT_LISTED`, 반려된 등록 건 재요청은 아래 ROC-130 행) | product-review-submit-approve · content-check |
@@ -75,6 +78,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 - ADR-011: 405·406·415 처리와 새 오류 코드들(모두 제안 이름)이 생겼다. 공통 오류 코드 목록은 ROC-14에서 확정한다.
 - ADR-020: 형식 판정 방식·storageKey·저장소 추상화가 정해졌다(product-image-upload).
 - ADR-027(제안): 연령대 5구간(`50대+`)을 구현했다. 미정이던 기존 데이터 처리(consumer·behaviorEvent 모두 `50대+`로 옮김)와 담당 Jira(ROC-165)를 정했다.
+- ADR-033(제안): 수정본 핵심 특징 `keyFeatures`를 구현했다(ROC-172). 미정이던 keyFeatures 형식(문자열 하나, 프론트 ROC-43과 같음)과 기존 데이터 처리(V7에서 companyDescription으로 채움)를 정했다(2026-11-03-revision-key-features).
 
 ## 고려한 대안
 - Confluence 원문을 직접 고침: 팀이 보는 문서가 리뷰 전에 바뀌어 고르지 않았다.
