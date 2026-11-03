@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·109·110·113·114·119·121·125·126·129·130·131·132·173·178, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -47,6 +47,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §4 `GET /consumers/me` | `PUT /consumers/me/profile` 성공 응답과 같음 | 200 `{ id, nickname, ageGroup, gender, profileComplete: true }`(토큰 없음). 401 `UNAUTHORIZED`(토큰 없음·계정 없음, signupToken도 401), 403 `FORBIDDEN`(기업·운영자), 403 `ACCOUNT_WITHDRAWN` | oauth-social-login · #54 |
 | §4 JWT | 만료·갱신 미정 | access 30분, refresh 14일 HttpOnly 쿠키(`Path=/api/v1/auth`), **새 경로** `POST /auth/refresh`, `POST /auth/logout` 204 + 쿠키 삭제 | jwt-auth · #43 |
 | §4 가입·로그인 오류 | 일부 경우 코드 없음 | 재가입 409 `CONFLICT`, 닉네임 공백 `INVALID_INPUT`, 해시 대기 초과 429 `TOO_MANY_REQUESTS` | signup-validation-rules · jwt-auth |
+| §5 `GET /categories` | 응답 `{ items: [{ id, parentCategoryId, depth, name, isOpen, sortOrder, naverCategoryCode }] }`, depth 1 대분류·2 중분류·3 소분류, sortOrder 순서, "isOpen이 false면 메뉴에 '준비 중'". 같은 sortOrder·depth가 다른 행 사이의 순서, isOpen=false 행 포함 여부, 페이지네이션, naverCategoryCode NULL 처리 없음 | 3단계 전체를 평평한 목록으로, `depth` → `sortOrder` → `id` 오름차순(부모가 자식보다 먼저, 같은 부모의 자식끼리는 sortOrder → id). `isOpen = false`도 포함(표시는 화면). 페이지네이션·`nextCursor` 없음(목록 공통 규칙의 예외). 대분류 `parentCategoryId`·코드 없는 `naverCategoryCode`는 키를 빼지 않고 `null`. `name`은 저장값 그대로(표시용 이름은 ADR-032 미정). 빈 표 200 `{ items: [] }`. 비회원·가입용 토큰 401 `UNAUTHORIZED`, 소비자·기업·운영자 200(#9) | 2026-11-03-category-list-api.md · ROC-173 |
 | §6 수정본 저장 | 명세 밖 입력 오류 코드 없음 | 없는·세부 아닌 카테고리, 없는·다른 기업 이미지 → 400 `INVALID_INPUT` + fields | product-draft-api · #47 |
 | §6 문구 검사 | 규칙 미정 | 대상 필드·대소문자·공백 무시 매칭, `hits[{text, field, start, end}]`, 저장은 201·차단은 진열 요청 | content-check |
 | §6 이미지 업로드 | 파트 이름·판정 방식 없음 | 파트 `file`, 파일 내용으로 형식 판정, `details.allowedTypes`·`maxBytes`, 비 multipart 415 | product-image-upload · #48 |
