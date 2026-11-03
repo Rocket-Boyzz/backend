@@ -234,6 +234,18 @@ public class ProductReviewService {
 	}
 
 	/**
+	 * 운영자 심사 상태별 건수(ROC-176). 목록과 같은 기준(productReview.status)으로 세고, 심사가 없는 상태는 0이다.
+	 */
+	@Transactional(readOnly = true)
+	public ReviewCounts counts(AuthenticatedAccount account) {
+		Ownership.requireOperator(account);
+		Map<String, Long> counts = this.listQuery.countByStatus();
+		return new ReviewCounts(counts.getOrDefault(ProductReview.STATUS_PENDING, 0L),
+				counts.getOrDefault(ProductReview.STATUS_APPROVED, 0L),
+				counts.getOrDefault(ProductReview.STATUS_REJECTED, 0L));
+	}
+
+	/**
 	 * 운영자 심사 상세: 심사 대상 수정본 전체, 대표 이미지 메타데이터, 그 수정본의 최신 문구 검사(없으면 {@code null}), 이 등록
 	 * 건의 이전 심사 이력(이 심사보다 먼저 제출된 것, 최근 것부터).
 	 * @throws BusinessException 심사가 없으면 404 {@code NOT_FOUND}
@@ -464,6 +476,9 @@ public class ProductReviewService {
 	}
 
 	public record ReviewPage(List<Row> items, String nextCursor) {
+	}
+
+	public record ReviewCounts(long pending, long approved, long rejected) {
 	}
 
 	public record ImageInfo(UUID id, String mimeType, int byteSize) {
