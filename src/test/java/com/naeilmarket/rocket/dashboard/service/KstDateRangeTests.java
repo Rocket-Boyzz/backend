@@ -66,6 +66,21 @@ class KstDateRangeTests {
 	}
 
 	@Test
+	@DisplayName("ROC-178: 내린 날이 오늘(앱 시계)보다 뒤면 끝은 오늘이다. DB 시계가 앱 시계보다 앞서 자정 근처에 내린 경우")
+	void hiddenDayNeverAfterToday() {
+		Instant listedAt = Instant.parse("2026-10-25T16:00:00Z");
+
+		// 앱 시계는 11-01 23:59:59 KST, DB 시계로 기록한 내린 시각은 11-02 00:00:01 KST
+		assertThat(KstDateRange.operatingPeriod(listedAt, Instant.parse("2026-11-01T15:00:01Z"),
+				Instant.parse("2026-11-01T14:59:59Z")))
+			.isEqualTo(new KstDateRange(LocalDate.of(2026, 10, 26), NOV_1));
+		// 내린 날과 오늘이 같으면 그 날이다
+		assertThat(KstDateRange.operatingPeriod(listedAt, Instant.parse("2026-11-01T03:00:00Z"),
+				Instant.parse("2026-11-01T14:00:00Z")))
+			.isEqualTo(new KstDateRange(LocalDate.of(2026, 10, 26), NOV_1));
+	}
+
+	@Test
 	@DisplayName("ROC-178: 진열한 날 바로 내렸으면 운영 기간은 진열일 하루다. 시계 차이로 내린 날이 진열일보다 앞이어도 같다")
 	void hiddenOnListedDayIsOneDay() {
 		Instant now = Instant.parse("2026-11-08T03:00:00Z");

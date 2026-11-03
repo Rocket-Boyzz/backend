@@ -343,6 +343,24 @@ class ProductTrendApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-178: 내린 상품(11-04 수요일에 내림)의 추이는 내린 날에서 끝난다. 일 단위 마지막 칸은 11-04, 주 단위 마지막 칸은 11-02 주이고 days는 3이다")
+	void hiddenProductTrendEndsOnHiddenDay() throws Exception {
+		Owned owned = ownedProduct();
+		this.data.view(owned.product(), this.data.insertConsumer(), kst(day(27), 12));
+		this.data.view(owned.product(), this.data.insertConsumer(), kst(LocalDate.of(2026, 11, 3), 12));
+		this.data.hide(owned.product(), kst(LocalDate.of(2026, 11, 4), 10));
+
+		List<Map<String, Object>> byDay = trend(
+				okBody(metrics(owned, "from", "2026-10-20", "to", "2026-11-15", "unit", "day")));
+		List<Map<String, Object>> byWeek = trend(okBody(metrics(owned, "unit", "week")));
+
+		assertThat(byDay).hasSize(10);
+		assertThat(byDay.get(0).get("period")).isEqualTo("2026-10-26");
+		assertThat(byDay.get(byDay.size() - 1)).isEqualTo(cell(LocalDate.of(2026, 11, 4), 1, 0, 0, 0, 0, null));
+		assertThat(byWeek).containsExactly(cell(OCT_26, 7, 1, 0, 1, 0, "0"), cell(NOV_2, 3, 1, 0, 1, 0, "0"));
+	}
+
+	@Test
 	@DisplayName("ROC-135: 조회 없이 구매만 있는 범위도 데이터 없음이 아니다. 그 칸은 purchases 1, uniqueViewers 0, conversionRate null이다")
 	void purchaseOnlyIsNotNoData() throws Exception {
 		Owned owned = ownedProduct();
