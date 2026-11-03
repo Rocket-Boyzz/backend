@@ -1,6 +1,6 @@
 # 수정본 핵심 특징(keyFeatures) 추가, companyDescription 제거, 상품 상세 설명(description) 필수
 
-- 상태: 확정
+- 상태: 확정 (저장소 결정. 공통 ADR-033은 아직 제안이고, ADR-033이 정하지 않은 keyFeatures 형식(문자열 하나)과 기존 데이터 처리는 이 ADR에서 정했다)
 - 날짜: 2026-11-03
 - 범위: backend
 - 결정한 사람: Jh A
@@ -35,6 +35,7 @@ ADR-033은 keyFeatures의 형식과 기존 데이터 처리를 정하지 않았�
   1. `description`이 NULL이거나 공백뿐이면 `companyDescription`으로 채운다. 지금까지 승인 때 쓰던 대체 규칙과 같은 값이 되어, 이미 진열된 상품의 `product.description`과 수정본의 설명이 맞는다.
   2. `keyFeatures`를 `companyDescription`으로 채운다. 기업이 직접 쓴 설명이 핵심 특징에 가장 가까운 값이다.
   3. `keyFeatures`·`description`을 NOT NULL로 바꾸고 `companyDescription` 컬럼을 지운다.
+- V7은 옮긴 값의 앞뒤 공백을 정리하지 않는다. 공백 제거는 저장 API가 새로 저장할 때만 한다(결정 3). V7 전 행은 기업이 다시 저장하면 정리된다.
 - 컬럼 수는 그대로다(추가 1, 삭제 1). `SchemaMigrationTests`의 131개 그대로.
 - 이미 저장된 `productCheck.hits` 안의 `"field": "companyDescription"`은 고치지 않고 이력으로 둔다. 검사 행은 그 시점 수정본에 대한 기록이고, 그 수정본의 `keyFeatures`는 V7에서 같은 값으로 채워진다. 프론트는 오래된 검사 결과에 `companyDescription` 필드가 나올 수 있다(진열 요청은 최신 수정본의 최신 검사만 보므로, 새로 저장하면 사라진다).
 - 번호: `git fetch` 뒤 origin/develop(9ab9f9b)과 모든 원격 브랜치, 열린 PR(없음)에 V7 이상이 없음을 확인하고 V7을 썼다.

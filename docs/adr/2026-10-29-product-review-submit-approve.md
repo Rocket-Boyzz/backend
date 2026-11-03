@@ -74,7 +74,7 @@ API 명세서 §7은 운영자 목록의 항목 모양과 승인 응답·진열 
     "id": "…", "status": "pending", "submittedAt": "…Z", "reviewedAt": null, "reason": null,
     "company": { "id": "…", "name": "가온식품" },
     "productDraftId": "…",
-    "revision": { "id", "revisionNo", "name", "categoryId", "price", "unitLabel", "companyDescription", "keywords", "description", "mainProductImageId", "createdAt" },
+    "revision": { "id", "revisionNo", "name", "categoryId", "price", "unitLabel", "keyFeatures", "keywords", "description", "mainProductImageId", "createdAt" },
     "mainProductImage": { "id": "…", "mimeType": "image/png", "byteSize": 1024 },
     "latestProductCheck": { "result", "hits", "checkedAt" } | null,
     "history": [ { "id", "status", "reason", "submittedAt", "reviewedAt" } ]
