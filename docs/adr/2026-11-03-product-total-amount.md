@@ -4,7 +4,7 @@
 - 날짜: 2026-11-03
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-180, ROC-159(조승현 댓글 2026-11-02, 가격 통계 산식), ROC-123(가격 통계 API), ai 저장소 PR #60 `docs/data/category-price-stat.md` 5절, 공통 ADR-035, `2026-10-29-product-draft-api.md`, `2026-11-03-revision-key-features.md`, `2026-10-29-product-review-submit-approve.md`, `2026-11-03-category-list-api.md`, `2026-10-29-confluence-spec-gaps.md`
+- 관련: Jira ROC-180, ROC-159(조승현 댓글 2026-11-02, 가격 통계 산식), ROC-123(가격 통계 API), ai 저장소 PR #60 `docs/data/category-price-stat.md` 5절, 공통 ADR-041 [제안](Confluence「ADR 2026-11-03」 https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/9207810, 이 결정을 다른 파트에 알리는 공통 기록)·ADR-035, `2026-10-29-product-draft-api.md`, `2026-11-03-revision-key-features.md`, `2026-10-29-product-review-submit-approve.md`, `2026-11-03-category-list-api.md`, `2026-10-29-confluence-spec-gaps.md`
 
 ## 배경
 카테고리 가격 참고 통계(ROC-159·ROC-123)는 같은 세부 카테고리의 상품을 **100g(ml)당 가격**으로 비교한다.
