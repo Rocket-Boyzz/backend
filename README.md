@@ -416,12 +416,12 @@ src/main/java/com/naeilmarket/rocket/
 │   ├── controller/ · dto/                   VirtualOrderController, VirtualOrderRequest·VirtualOrderResponse·VirtualOrderListResponse
 │   ├── persistence/                         엔티티 없이 JDBC로 저장·조회(VirtualOrderStore), 목록 커서(VirtualOrderCursor), orderNo 일별 순번(VirtualOrderNumberGenerator)
 │   └── service/                             VirtualOrderService, 요청 검사(VirtualOrderRequestValidator), 요청 해시 정규화(VirtualOrderRequestHash)
-├── dashboard/                               기업 대시보드 상품 지표·추이·고객군(ROC-134·135·136, docs/adr/2026-11-02-dashboard-core-metrics.md·dashboard-trend.md·dashboard-segments.md). 원천은 behaviorEvent뿐
-│   ├── controller/ · dto/                   ProductMetricsController, ProductMetricsResponse(range·collection·core·conversionRate·trend·segments, core·trend·segments 칸의 smallSample), SmallSampleRule(소표본 판정)
+├── dashboard/                               기업 대시보드 상품 지표·추이·고객군·소표본(ROC-134·135·136·137, docs/adr/2026-11-02-dashboard-core-metrics.md·dashboard-trend.md·dashboard-segments.md·dashboard-small-sample.md). 원천은 behaviorEvent뿐
+│   ├── controller/ · dto/                   ProductMetricsController, ProductMetricsResponse(range·collection·core·conversionRate·trend·segments, core·trend·segments 칸의 smallSample)
 │   ├── persistence/                         집계 SQL(ProductMetricsQuery: core는 count·count(distinct) 한 번, trend는 KST 칸·칸별 첫 조회·전환까지 SQL에서,
 │   │                                        segments는 grouping sets로 세 축을 한 번에, 인덱스 productId·eventType·occurredAt)
 │   └── service/                             소유 확인·기간 해석(ProductMetricsService), KST 날짜 기간·운영 기간(KstDateRange),
-│                                            전환율 HALF_UP·null(ConversionRate), 단위 day·week와 주 월요일(MetricsUnit), 추이 빈 칸·days(TrendCells),
+│                                            전환율 HALF_UP·null(ConversionRate), 소표본 판정(SmallSampleRule), 단위 day·week와 주 월요일(MetricsUnit), 추이 빈 칸·days(TrendCells),
 │                                            고객군 0 칸·enum 순서·교차 이름(SegmentCells)
 └── common/
     ├── config/SecurityConfig.java           Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
