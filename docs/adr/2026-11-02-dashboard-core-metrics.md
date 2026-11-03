@@ -1,6 +1,6 @@
 # 상품·기간별 핵심 지표: GET /company/products/{productId}/metrics의 범위·산식·기간·오류
 
-- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내린 상품의 운영 기간 끝은 `hiddenAt`의 KST 날짜)
+- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내린 상품의 운영 기간 끝은 `hiddenAt`의 KST 날짜 · [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md): 칸마다 `smallSample` 추가)
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: 문주현
@@ -31,7 +31,7 @@ API 명세서 §10은 응답 모양(`range`·`collection`·`core`·`conversionRa
 
 ### 기간 (초안 3.1~3.3절)
 - `from`·`to`는 `YYYY-MM-DD`이고 Asia/Seoul 날짜로 양 끝을 포함한다. 날짜 D = `occurredAt`이 D 00:00 KST 이상 D+1 00:00 KST 미만(예: `2026-11-01T14:59:59Z`는 11-01, `15:00:00Z`는 11-02).
-- 운영 기간 = `product.listedAt`의 KST 날짜 ~ 오늘(KST). 날짜 단위라 진열일의 진열 시각 전 이벤트도 진열일에 든다. 내린 상품도 끝은 오늘이다(`hiddenAt` 컬럼 없음, 만들지 않았다). 서버 시계가 늦어 오늘이 진열일보다 앞서면 진열일 하루로 본다.
+- 운영 기간 = `product.listedAt`의 KST 날짜 ~ 오늘(KST). 날짜 단위라 진열일의 진열 시각 전 이벤트도 진열일에 든다. ~~내린 상품도 끝은 오늘이다(`hiddenAt` 컬럼 없음, 만들지 않았다).~~ ROC-178에서 바뀜: 내린 상품의 끝은 `hiddenAt`의 KST 날짜(오늘을 넘지 않음, [`2026-11-02-product-hidden-at.md`](2026-11-02-product-hidden-at.md)). 서버 시계가 늦어 오늘이 진열일보다 앞서면 진열일 하루로 본다.
 - 생략한 쪽은 운영 기간으로 채운다: `from` 없으면 진열일, `to` 없으면 오늘. 둘 다 없으면 운영 기간 전체.
 - 채운 뒤 `from > to`면 400 `INVALID_RANGE`다. 둘 다 보낸 경우뿐 아니라 한쪽만 보내 뒤집힌 경우(오늘 뒤의 `from`만, 진열일 앞의 `to`만)도 같다.
 - 요청 기간은 운영 기간과 겹치는 부분만 계산하고, `range`에 그 기간을 돌려준다(예: 운영 10-26~11-08, 요청 10-20~11-15 → 10-26~11-08).
@@ -77,7 +77,7 @@ API 명세서 §10은 응답 모양(`range`·`collection`·`core`·`conversionRa
 
 ## 확인 필요
 - ROC-157 초안(ai PR #57)이 병합 전에 바뀌면(산식·반올림·null·기간 규칙) 이 API와 테스트를 맞춘다.
-- `product."hiddenAt"`이 없다. 초안 3.1절은 내린 상품의 운영 기간 끝을 내린 날로 두자고 하지만, 컬럼이 생길 때까지 끝은 오늘이다. 내린 뒤에는 이벤트가 없어 `core`는 같고, 추이(ROC-135)의 날짜 축만 길어진다. 컬럼 추가(마이그레이션·내리기 API)는 담당 확인이 필요하다.
+- ~~`product."hiddenAt"`이 없다. 초안 3.1절은 내린 상품의 운영 기간 끝을 내린 날로 두자고 하지만, 컬럼이 생길 때까지 끝은 오늘이다. 내린 뒤에는 이벤트가 없어 `core`는 같고, 추이(ROC-135)의 날짜 축만 길어진다. 컬럼 추가(마이그레이션·내리기 API)는 담당 확인이 필요하다.~~ ROC-178에서 해결(V6 `hiddenAt`, [`2026-11-02-product-hidden-at.md`](2026-11-02-product-hidden-at.md)).
 - 초안 8절: 운영 기간 중간부터 고른 기간에서는 기간 전에 조회하고 기간 안에 산 소비자 때문에 전환율이 1을 넘을 수 있다. 지금은 그대로 계산한다(값이 1을 넘어도 자르지 않음).
 - `listedAt`은 스키마에서 NOT NULL이라 "진열된 적 없는 상품"은 `product` 행이 없다(승인 전 등록 건은 상품 ID가 없어 404). 따로 처리하지 않았다.
 - 오류 코드 `INVALID_RANGE`의 메시지와 `unit` 오류 코드(`INVALID_INPUT`)는 제안이다. ROC-14에서 확정한다.

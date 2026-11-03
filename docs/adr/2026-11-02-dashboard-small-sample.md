@@ -4,7 +4,7 @@
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-137(에픽 ROC-9, 선행 ROC-134·135), 지표 정의 ROC-157(ai PR #57 초안) 2.2·4·5.1~5.3·7절, Confluence 백엔드 API 명세서 §10·§13 · 요구사항정의서 BR-009 · 공통 ADR-016·029, [`2026-11-02-dashboard-core-metrics.md`](2026-11-02-dashboard-core-metrics.md), [`2026-11-02-dashboard-trend.md`](2026-11-02-dashboard-trend.md), TC-DASH-004·010(backend PR #90, 병합 전)
+- 관련: Jira ROC-137(에픽 ROC-9, 선행 ROC-134·135), 지표 정의 ROC-157(ai PR #57 초안) 2.2·4·5.1~5.3·7절, Confluence 백엔드 API 명세서 §10·§13 · 요구사항정의서 BR-009 · 공통 ADR-016·029·039(소표본 판정은 고른 기간 기준, 2026-11-03), [`2026-11-02-dashboard-core-metrics.md`](2026-11-02-dashboard-core-metrics.md), [`2026-11-02-dashboard-trend.md`](2026-11-02-dashboard-trend.md), TC-DASH-004·010(backend PR #90, 병합 전)
 
 ## 배경
 ROC-137 완료 기준은 "기준값에 따라 소표본·데이터 없음이 구분된다"이다. 할 일은 합의한 고유 조회자 기준으로 소표본 여부를 판단하고, 데이터 없음 상태를 구분하는 것이다.

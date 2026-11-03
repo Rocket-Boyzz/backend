@@ -68,7 +68,8 @@ public enum ErrorCode {
 	// 상품 이미지 업로드 (API 명세서 §6, ADR-020). 허용 형식·최대 크기는 details(allowedTypes·maxBytes)와 메시지로 함께 안내한다.
 	UNSUPPORTED_IMAGE_TYPE(HttpStatus.BAD_REQUEST, "JPG·PNG·WebP 형식의 이미지만 올릴 수 있습니다."),
 	IMAGE_TOO_LARGE(HttpStatus.BAD_REQUEST, "이미지 파일이 최대 크기를 넘었습니다."),
-	// 공통 502 코드가 없어 fromStatus(502)도 이 코드를 돌려준다. 502를 직접 내는 Spring MVC 예외는 지금 없다.
+	// 공통 502 코드가 없어 fromStatus(502)는 이 코드를 찾지만, 상태를 가진 Spring MVC 예외의 5xx는 GlobalExceptionHandler가
+	// 500 INTERNAL_ERROR로 돌려주므로(docs/adr/2026-10-28-unlisted-http-status.md) 이 코드는 업로드 실패에만 쓰인다.
 	UPLOAD_FAILED(HttpStatus.BAD_GATEWAY, "이미지를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 
 	// 자사 상품 내리기 (API 명세서 §7, FR-048). 내린 상품을 다시 진열하는 요청(listed)도 이 코드다(재진열 없음, ROC-131).

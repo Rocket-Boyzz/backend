@@ -1,6 +1,6 @@
 # 상품 지표의 일·주 추이: GET /company/products/{productId}/metrics의 trend 산식·칸·빈 칸 규칙
 
-- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내린 상품의 운영 기간 끝은 `hiddenAt`의 KST 날짜)
+- 상태: 확정(일부 대체됨 → [2026-11-02-product-hidden-at.md](2026-11-02-product-hidden-at.md): 내린 상품의 운영 기간 끝은 `hiddenAt`의 KST 날짜 · [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md): 칸마다 `smallSample` 추가)
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: 문주현

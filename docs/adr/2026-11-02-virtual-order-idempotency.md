@@ -4,7 +4,7 @@
 - 날짜: 2026-11-02
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-126(선행 ROC-112·ROC-114·ROC-117), Confluence 백엔드 API 명세서 §3·§8(초안) · 공통 ADR-011·ADR-012·ADR-028(제안) · AC-09 · BR-007, [2026-10-29-virtual-order-api.md](2026-10-29-virtual-order-api.md)(일부 대체) · [2026-10-29-virtual-order-purchase-event.md](2026-10-29-virtual-order-purchase-event.md)(일부 대체) · [2026-10-30-virtual-order-limits.md](2026-10-30-virtual-order-limits.md) · [2026-10-29-product-review-submit-approve.md](2026-10-29-product-review-submit-approve.md)(공용 멱등 기록)
+- 관련: Jira ROC-126(선행 ROC-112·ROC-114·ROC-117), Confluence 백엔드 API 명세서 §3·§8(초안) · 공통 ADR-011·ADR-012·ADR-028(제안) · AC-09 · BR-007, [2026-10-29-virtual-order-api.md](2026-10-29-virtual-order-api.md)(일부 대체) · [2026-10-29-virtual-order-purchase-event.md](2026-10-29-virtual-order-purchase-event.md)(일부 대체) · [2026-10-30-virtual-order-limits.md](2026-10-30-virtual-order-limits.md)(일부 대체: 검사 순서) · [2026-10-29-product-review-submit-approve.md](2026-10-29-product-review-submit-approve.md)(공용 멱등 기록)
 
 ## 배경
 API 명세서 §8은 "같은 Idempotency-Key로 다시 요청하면 새 주문을 만들지 않고 기존 결과를 돌려준다"고 했고, 공통 ADR-028(제안)은 "같은 키로 다시 요청하면 기존 주문을 돌려주고 이벤트를 새로 만들지 않는다"고 했다.
@@ -90,7 +90,7 @@ ROC-112는 헤더를 읽지 않았고, 본문·상품 검사를 먼저 해서 �
   - frontend: 주문마다 새 키(예: `order-{uuid}`, ASCII)를 만들고, 응답을 못 받아 다시 보낼 때만 같은 키를 쓴다. 400 `PRODUCT_NOT_LISTED`는 `details.productIds`로 장바구니에서 해당 상품을 표시한다. 409 `CONFLICT`는 키를 다른 본문에 다시 쓴 오류다.
   - ROC-128(주문 조회): `VirtualOrderStore.findOrder`를 쓸 수 있다. 항목 순서를 정해야 한다. → [2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md)에서 `position`으로 정함
   - ROC-131(상품 내리기, [2026-11-02-product-hide.md](2026-11-02-product-hide.md)): 위 "다시 볼 조건"에 해당하면 주문에 상품 행 잠금을 넣는다.
-- 테스트: `VirtualOrderApiTests`(ROC-126 묶음)·`VirtualOrderRollbackTests`·`VirtualOrderRequestHashTests`로 확인한다. `shopping.feature` TC-SHOP-016 연결 코드는 주문마다 새 키를 보낸다.
+- 테스트: `VirtualOrderApiTests`(ROC-126 묶음)·`VirtualOrderRollbackTests`·`VirtualOrderRequestHashTests`로 확인한다. `shopping.feature` TC-SHOP-016 연결 코드는 주문마다 새 키를 보낸다. `event.feature` TC-EVT-003 "같은 Idempotency-Key로 주문을 다시 요청해도 가상 구매 이벤트는 다시 저장되지 않는다"는 같은 키·같은 본문 재요청이 201이고 주문·`virtual_purchase` 이벤트가 1건인지 확인한다(`EventSteps`).
 
 ## 확인 필요
 - Idempotency-Key 유효 기간: 지금은 만료·삭제하지 않는다(진열 요청과 같음). 기간을 정하면 만료 뒤 같은 키를 새 요청으로 볼지, 오래된 기록을 지울지 함께 정한다.

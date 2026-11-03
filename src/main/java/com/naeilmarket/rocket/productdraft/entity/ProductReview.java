@@ -25,9 +25,9 @@ public class ProductReview {
 
 	public static final String STATUS_PENDING = "pending";
 
-	static final String STATUS_APPROVED = "approved";
+	public static final String STATUS_APPROVED = "approved";
 
-	static final String STATUS_REJECTED = "rejected";
+	public static final String STATUS_REJECTED = "rejected";
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
