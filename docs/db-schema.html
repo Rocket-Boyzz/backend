@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V8</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V9</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>)을 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -253,6 +253,7 @@ erDiagram
     uuid id PK
     integer categoryId FK
     integer sampleCount
+    integer medianPrice
     integer avgPrice
     integer refLowPrice
     integer refHighPrice
@@ -397,7 +398,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -476,18 +477,19 @@ const DOMAINS = [
       { n: "hiddenAt", t: "timestamptz", d: "내린 시각. 진열 중이면 NULL. 지표 운영 기간의 끝(Asia/Seoul 날짜)이다. V6 전에 내린 상품은 updatedAt으로 채웠다" },
     ], checks: ["테스트 상품(upcoming)만 companyId가 있다", "테스트 상품은 publishedProductRevisionId가 있어야 한다", "(status = hidden) = (hiddenAt is not null) — 내린 상품만 내린 시각이 있다", "(totalAmount is null) = (amountUnit is null) — 전체 중량과 단위는 함께 있다"],
        indexes: ["(categoryId, status)", "companyId", "keywords (GIN)", "mainProductImageId", "publishedProductRevisionId"] },
-    { n: "categoryPriceStat", ko: "세부 카테고리 가격 통계", d: "서버가 계산한 낱개 가격 기준 평균가·참고 범위 스냅샷. 1차 분석 화면에서 카테고리로 찾아 보여 준다. 표본 상품 목록을 함께 저장해 같은 표본으로 재계산·대조한다.", cols: [
+    { n: "categoryPriceStat", ko: "세부 카테고리 가격 통계", d: "서버가 계산한 100g(ml)당 가격 기준 중앙값·25~75% 분위수 스냅샷. 상품 등록 가격 참고와 대시보드 가격 위치에 쓴다. 조회할 때 백엔드가 계산해 가장 최근 행과 결과가 다르면 새 행을 넣고 이전 행은 지우지 않는다(가장 최근 computedAt, 같으면 id가 큰 행이 현재 값). 표본 상품 목록을 함께 저장해 같은 표본으로 재계산·대조한다(V9·ROC-123).", cols: [
       ID("통계 ID"),
       { n: "categoryId", t: "integer", nn: 1, fk: "category", d: "세부 카테고리" },
-      { n: "sampleCount", t: "integer", nn: 1, ck: ">= 0", d: "산출 상품 수" },
-      { n: "avgPrice", t: "integer", d: "평균가. 표본 부족(insufficient)이면 NULL" },
-      { n: "refLowPrice", t: "integer", d: "참고 범위 하한. 표본 부족이면 NULL" },
-      { n: "refHighPrice", t: "integer", d: "참고 범위 상한. 표본 부족이면 NULL" },
-      { n: "sampleProductIds", t: "uuid[]", nn: 1, d: "계산에 쓴 상품 ID 목록" },
-      { n: "methodVersion", t: "text", nn: 1, d: "산식 버전(범위 산식 확정 전 잠정)" },
-      { n: "status", t: "text", nn: 1, vals: ["ok","insufficient"], d: "정상 / 표본 부족" },
-      { n: "computedAt", t: "timestamptz", nn: 1, df: "now()", d: "갱신 시점(화면 표시)" },
-    ], checks: ["status = ok 일 때만 avgPrice가 있다"], indexes: ["(categoryId, computedAt)"] },
+      { n: "sampleCount", t: "integer", nn: 1, ck: ">= 0", d: "표본 상품 수(진열 중인 기존 상품 중 전체 중량이 있고 단위가 카테고리 단위와 같은 것). 0일 수 있다" },
+      { n: "medianPrice", t: "integer", d: "100g(ml)당 가격의 중앙값(50% 분위수, 원 단위 반올림). 기준값. 표본 부족(insufficient)이면 NULL (V9)" },
+      { n: "avgPrice", t: "integer", d: "100g(ml)당 가격의 평균(원 단위 반올림). 참고용으로 저장만 하고 화면·계산에는 쓰지 않는다. 표본 부족이면 NULL" },
+      { n: "refLowPrice", t: "integer", d: "100g(ml)당 가격의 25% 분위수(원 단위 반올림). 참고 범위 아래쪽, API 응답 p25Price. 표본 부족이면 NULL" },
+      { n: "refHighPrice", t: "integer", d: "100g(ml)당 가격의 75% 분위수(원 단위 반올림). 참고 범위 위쪽, API 응답 p75Price. 표본 부족이면 NULL" },
+      { n: "sampleProductIds", t: "uuid[]", nn: 1, d: "계산에 쓴 상품 ID 목록(id 순서). 표본 부족이어도 채운다" },
+      { n: "methodVersion", t: "text", nn: 1, d: "산식 버전. v1-per100-median-iqr = 100g(ml)당 가격의 중앙값·25%·75% 분위수(선형 보간)와 평균, 표본 5개 미만이면 insufficient" },
+      { n: "status", t: "text", nn: 1, vals: ["ok","insufficient"], d: "정상(ok, 표본 5개 이상) / 표본 부족(insufficient)" },
+      { n: "computedAt", t: "timestamptz", nn: 1, df: "now()", d: "이 결과를 처음 계산해 저장한 시각(통계 기준 시점, 화면 표시). 다음 조회에서 결과가 같으면 이 행과 시각을 그대로 쓴다" },
+    ], checks: ["ok면 medianPrice·refLowPrice·refHighPrice·avgPrice가 모두 있고, insufficient면 모두 NULL (V9)", "refLowPrice ≤ medianPrice ≤ refHighPrice (V9)"], indexes: ["(categoryId, computedAt)"] },
     { n: "productImage", ko: "상품 이미지", d: "상품 이미지 파일. 파일은 오브젝트 저장소에 두고 DB에는 경로와 메타데이터만 둔다. 기업은 정해진 크기(px)로 올리므로 가로·세로는 저장하지 않는다.", cols: [
       ID("파일 ID"),
       { n: "companyId", t: "uuid", fk: "company", d: "올린 기업. 운영자 제작 이미지는 NULL" },

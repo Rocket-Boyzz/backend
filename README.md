@@ -83,6 +83,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/operator/product-reviews/{productReviewId}/reject` | 반려(운영자, `{ reason }`). 200 `{ productReviewId, status: "rejected", productDraftStatus: "rejected" }`. 사유는 앞뒤 공백을 지워 저장하고 기업 등록 건 상세 `reviews[].reason`에 그대로 보임. 사유 없음·공백뿐 400 `REASON_REQUIRED`, 500자 초과 400 `INVALID_INPUT`(`fields` reason), 없는 심사 404 `NOT_FOUND`, 이미 처리된 심사 409 `REVIEW_ALREADY_DECIDED` |
 | `POST http://localhost:8080/api/v1/product-images` | 대표 이미지 업로드(기업, `multipart/form-data` 파트 `file` 1개). 201 `{ id, imageType: upload, mimeType, byteSize, url, createdAt }`. JPG·PNG·WebP(내용·최소 구조로 판정), 최대 5MB |
 | `GET http://localhost:8080/api/v1/categories` | 카테고리 목록(소비자·기업·운영자, ROC-173). 200 `{ items: [{ id, parentCategoryId, depth, name, isOpen, sortOrder, naverCategoryCode, amountUnit }] }`. `amountUnit`은 세부 카테고리의 전체 중량 단위 `g`·`ml`(아이스크림만 `ml`, ROC-180). 3단계(depth 1 대분류·2 중분류·3 소분류) 전체를 평평한 목록으로, `depth`·`sortOrder`·`id` 오름차순(부모가 자식보다 먼저). 페이지네이션 없음. `isOpen = false`도 포함(화면이 "준비 중" 표시), 대분류의 `parentCategoryId`와 코드가 없는 `naverCategoryCode`는 `null`, `name`은 저장값 그대로. 비어 있으면 `items: []`. 비회원 401 `UNAUTHORIZED` |
+| `GET http://localhost:8080/api/v1/categories/{categoryId}/price-stats` | 세부 카테고리 가격 참고 통계(기업, ROC-123·124). 200 `{ categoryId, status, sampleCount, medianPrice, p25Price, p75Price, methodVersion, computedAt, amountUnit }`. 가격은 100g(ml)당 원 단위 정수(중앙값·25%·75% 분위수, 진열 중인 기존 상품 중 전체 중량이 있고 단위가 카테고리 단위와 같은 것). `status`는 표본 5개 이상 `ok`, 미만 `insufficient`(가격 세 개 `null`, `sampleCount`는 0 포함 채움). `amountUnit`은 `g`·`ml`. 조회할 때마다 계산해 최근 행과 비교: 행이 없거나 산식 버전·결과(상태·표본 수·네 가격·표본 상품 ID)가 다르면 새 행을 넣고, 같으면 최근 행(그 `computedAt`)을 줌. ASCII 10진 정수가 아니면 400 `INVALID_INPUT`(`details.fields` categoryId), 세부 카테고리가 아니면 400 `NOT_LEAF_CATEGORY`, 없는 카테고리 404 `NOT_FOUND`, 소비자·운영자 403 `FORBIDDEN`, 비회원 401 (`docs/adr/2026-11-03-category-price-stats.md`) |
 | `GET http://localhost:8080/api/v1/products?categoryId=&keyword=&cursor=&size=` | 장보기 상품 목록(소비자·운영자). 200 `{ items: [{ id, productType, categoryId, name, price, unitLabel, imageUrl }], nextCursor }`. `status = listed`만, `listedAt`·`id` 내림차순, `size` 기본 20(1~100). `categoryId`는 하위 카테고리 상품 포함(없는 카테고리는 빈 목록), `keyword`는 상품명 또는 `keywords` 부분 일치(대소문자 무시, 앞뒤 공백 제거 뒤 50자 이하, 51자 이상 400 `INVALID_INPUT`(fields keyword), ROC-125). `imageUrl` = `rocket.storage.public-base-url` + "/" + 대표 이미지 storageKey. 기업 토큰은 403 `FORBIDDEN` |
 | `GET http://localhost:8080/api/v1/products/{productId}` | 장보기 상품 상세(소비자·운영자). 200 목록 항목 + `description`. 없거나 진열 중이 아니면 404 `PRODUCT_NOT_FOUND` |
 | `PATCH http://localhost:8080/api/v1/company/products/{productId}` | 자사 상품 내리기(기업, `{ "status": "hidden" }`, 승인 없음). 200 `{ id, name, price, status: "hidden", listedAt, productDraftId }`. 이미 내린 상품도 200(바꾸지 않음). 확인 순서 기업 아님 403 `FORBIDDEN` → 없는 상품 404 `PRODUCT_NOT_FOUND` → 다른 기업·기업과 연결되지 않은 기존 상품 403 `FORBIDDEN_COMPANY` → `status`가 `hidden`이 아니거나 없음·본문 없음 400 `INVALID_STATUS`(다시 진열 `listed`도 400). 본문이 JSON이 아니면 400 `INVALID_INPUT`. 본문이 있는데 `Content-Type`이 없거나 `text/plain` 등이면 컨트롤러 전에 415 `UNSUPPORTED_MEDIA_TYPE`(404·403보다 먼저) |
@@ -185,15 +186,16 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 ## DB 스키마
 
-**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (V7 기준 표 16개, 컬럼 131개, 외래 키 25개. V8 뒤 컬럼 136개, 저장소의 `docs/db-schema.html`은 V8 반영. ERD, 영역별 표 카드, 표·컬럼 검색)
+**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (V7 기준 표 16개, 컬럼 131개, 외래 키 25개. V8 뒤 컬럼 136개, V9 뒤 137개, 저장소의 `docs/db-schema.html`은 V9 반영. ERD, 영역별 표 카드, 표·컬럼 검색)
 
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
-- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178), V7은 수정본 핵심 특징 `productRevision.keyFeatures` 추가·`companyDescription` 삭제·`description` 필수(ROC-172), V8은 상품 전체 중량 `productRevision`·`product`의 `totalAmount`·`amountUnit`과 카테고리 단위 `category.amountUnit`(ROC-180)입니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178), V7은 수정본 핵심 특징 `productRevision.keyFeatures` 추가·`companyDescription` 삭제·`description` 필수(ROC-172), V8은 상품 전체 중량 `productRevision`·`product`의 `totalAmount`·`amountUnit`과 카테고리 단위 `category.amountUnit`(ROC-180), V9는 카테고리 가격 통계 중앙값 `categoryPriceStat.medianPrice`와 상태·가격 CHECK, 가격 칸 설명을 100g(ml)당 기준으로 바꾼 것(ROC-123)입니다.
 - V6은 `hidden`이면 `hiddenAt`이 있어야 한다는 CHECK를 더합니다. 옛 인스턴스가 V6 뒤에 상품을 내리면 CHECK 위반으로 실패하므로, 배포할 때 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-02-product-hidden-at.md`).
 - V7은 `productRevision.companyDescription` 컬럼을 지웁니다. 옛 인스턴스가 V7 뒤에 수정본을 저장하면 없는 컬럼으로 실패하므로, 같은 방식으로 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-03-revision-key-features.md`).
 - V8은 NULL 허용 컬럼만 더해 옛 인스턴스가 실패하지는 않습니다. 다만 옛 인스턴스가 그 사이 저장한 수정본은 전체 중량이 없어 진열 요청 전에 다시 저장해야 하고, 옛 인스턴스가 승인한 상품은 `totalAmount`가 NULL로 남으므로 같은 방식으로 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-03-product-total-amount.md`).
+- V9는 `categoryPriceStat`만 바꾸고 옛 인스턴스는 이 표를 쓰지 않아 함께 떠 있어도 실패하지 않습니다. V9 전에 사람이 넣은 행은 가격 칸이 모두 NULL인 `insufficient` 행만 통과합니다. `ok` 행이나 가격 칸이 하나라도 든 `insufficient` 행이 있으면 새 CHECK 때문에 V9가 실패하고 V8에 머물므로, 행을 지우지 말고 출처를 확인합니다(`docs/adr/2026-11-03-category-price-stats.md`).
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -358,7 +360,8 @@ src/main/resources/db/migration/
 ├── V5__virtual_order_item_position.sql      가상 주문 항목 순서 "virtualOrderItem"."position"(요청 items 순서). 기존 행은 productName, productId 순으로 채움
 ├── V6__product_hidden_at.sql                상품 내린 시각 product."hiddenAt"(지표 운영 기간 끝). 기존 hidden 행은 updatedAt으로 채움, status와 함께 CHECK
 ├── V7__product_revision_key_features.sql    수정본 핵심 특징 "keyFeatures" 추가, companyDescription 삭제, description NOT NULL
-└── V8__product_total_amount.sql             상품 전체 중량 "totalAmount"·"amountUnit"(수정본·상품, NULL 허용·짝 CHECK), 카테고리 단위 category."amountUnit"(아이스크림만 ml)
+├── V8__product_total_amount.sql             상품 전체 중량 "totalAmount"·"amountUnit"(수정본·상품, NULL 허용·짝 CHECK), 카테고리 단위 category."amountUnit"(아이스크림만 ml)
+└── V9__category_price_stat_median.sql      가격 통계 중앙값 "categoryPriceStat"."medianPrice", ok면 네 가격 NOT NULL·insufficient면 모두 NULL, 25%≤중앙값≤75% CHECK, 100g(ml)당 설명
 
 src/main/resources/content-check/
 └── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)
@@ -386,7 +389,8 @@ src/main/java/com/naeilmarket/rocket/
 ├── operator/                                운영자: 로그인 API(OperatorController)·서비스, Operator 엔티티
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(service/TokenRefreshService)
 ├── category/                                카테고리 엔티티(읽기 전용)·Repository, 목록 API(controller/CategoryController,
-│                                            service/CategoryService: depth·sortOrder·id 순서, ROC-173)
+│                                            service/CategoryService: depth·sortOrder·id 순서, ROC-173), 가격 참고 통계 API(같은 컨트롤러,
+│                                            service/CategoryPriceStatService·persistence/CategoryPriceStatQuery: 조회 때 계산, ROC-123)
 ├── product/                                 진열 상품 엔티티(Product, 승인 때 생성, hide로 내리기)·Repository,
 │                                            자사 상품 내리기 API(controller/CompanyProductController, service/CompanyProductService)
 ├── productimage/                            대표 이미지 업로드

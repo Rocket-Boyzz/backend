@@ -53,11 +53,13 @@ class SchemaMigrationTests {
 	// Confluence 데이터 스키마 머리말의 "표 15개 · 관계 25개 · 컬럼 121개"에 idempotencyRecord(V2, ROC-114)의
 	// 컬럼 8개, virtualOrderItem.position(V5, ROC-128) 1개, product.hiddenAt(V6, ROC-178) 1개를 더한 값이다. V7(ROC-172)은
 	// productRevision에 keyFeatures를 더하고 companyDescription을 지워 수가 같다. V8(ROC-180)은 category.amountUnit과
-	// productRevision·product의 totalAmount·amountUnit 5개를 더한다. 모두 외래 키가 없어 관계 수는 같다.
+	// productRevision·product의 totalAmount·amountUnit 5개를, V9(ROC-123)는 categoryPriceStat.medianPrice 1개를 더한다.
+	// 모두 외래 키가 없어 관계 수는 같다.
 	// 데이터 스키마 문서 갱신 필요(ADR 2026-10-29-product-review-submit-approve, 2026-11-02-virtual-order-lookup,
-	// 2026-11-02-product-hidden-at, 2026-11-03-revision-key-features, 2026-11-03-product-total-amount).
+	// 2026-11-02-product-hidden-at, 2026-11-03-revision-key-features, 2026-11-03-product-total-amount,
+	// 2026-11-03-category-price-stats).
 	@Test
-	@DisplayName("관계 25개와 컬럼 136개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt + 전체 중량 5개)다")
+	@DisplayName("관계 25개와 컬럼 137개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt + 전체 중량 5개 + categoryPriceStat.medianPrice)다")
 	void matchesDocumentedRelationAndColumnCounts() {
 		Integer foreignKeys = this.jdbc.queryForObject("""
 				select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
@@ -69,7 +71,7 @@ class SchemaMigrationTests {
 				""", Integer.class);
 
 		assertThat(foreignKeys).isEqualTo(25);
-		assertThat(columns).isEqualTo(121 + 8 + 1 + 1 + 5);
+		assertThat(columns).isEqualTo(121 + 8 + 1 + 1 + 5 + 1);
 	}
 
 	@Test
