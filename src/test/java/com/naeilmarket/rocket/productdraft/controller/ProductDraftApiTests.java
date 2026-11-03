@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.productdraft.controller;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -21,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -297,8 +299,8 @@ class ProductDraftApiTests {
 
 		MvcResult empty = saveRevision(f.companyId(), draftId, new HashMap<>()).andReturn();
 		assertError(empty, 400, ErrorCode.REQUIRED_FIELD_MISSING);
-		assertThat(fieldNames(empty)).containsExactly("name", "categoryId", "price", "unitLabel", "keyFeatures",
-				"description", "mainProductImageId");
+		assertThat(fieldNames(empty)).containsExactly("name", "categoryId", "price", "totalAmount", "unitLabel",
+				"keyFeatures", "description", "mainProductImageId");
 
 		Map<String, Object> blanks = validRevision(f);
 		blanks.put("name", "   ");
@@ -324,7 +326,7 @@ class ProductDraftApiTests {
 			.andReturn();
 
 		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
-		assertThat(fieldNames(result)).hasSize(7);
+		assertThat(fieldNames(result)).hasSize(8);
 	}
 
 	@Test
@@ -604,6 +606,131 @@ class ProductDraftApiTests {
 				""", String.class)).contains("keyFeatures").doesNotContain("companyDescription");
 	}
 
+	// ===== 전체 중량 totalAmount·amountUnit (ROC-180) =====
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "absent", "null" })
+	@DisplayName("ROC-180: 전체 중량(totalAmount)이 없거나 null이면 400 REQUIRED_FIELD_MISSING(totalAmount만)이고 저장되지 않는다")
+	void totalAmountIsRequired(String value) throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+		Map<String, Object> body = validRevision(f);
+		if ("absent".equals(value)) {
+			body.remove("totalAmount");
+		}
+		else {
+			body.put("totalAmount", null);
+		}
+
+		MvcResult result = saveRevision(f.companyId(), draftId, body).andReturn();
+
+		assertError(result, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+		assertThat(fieldNames(result)).containsExactly("totalAmount");
+		assertThat(countRevisions(draftId)).isZero();
+	}
+
+	@ParameterizedTest(name = "totalAmount={0}")
+	@ValueSource(strings = { "\"600\"", "\"\"", "true", "[600]", "{\"v\":600}", "0", "0.00", "-1", "-0.5", "600.001",
+			"0.005", "1e-3", "100000000", "99999999.991", "1e400", "1.0000000000000000001" })
+	@DisplayName("ROC-180: 전체 중량이 숫자가 아니거나 0 이하, 소수 셋째 자리 이상, 99999999.99 초과면 400 INVALID_INPUT(totalAmount)이고 저장되지 않는다")
+	void totalAmountMustBePositiveWithTwoDecimals(String rawTotalAmount) throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+
+		MvcResult result = saveRevisionRaw(f.companyId(), draftId, rawRevision(f, "totalAmount", rawTotalAmount))
+			.andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_INPUT);
+		assertThat(fieldNames(result)).containsExactly("totalAmount");
+		assertThat(countRevisions(draftId)).isZero();
+	}
+
+	@ParameterizedTest(name = "totalAmount={0} → {1}")
+	@CsvSource({ "600, 600", "600.5, 600.5", "600.50, 600.5", "600.00, 600", "0.01, 0.01", "99999999.99, 99999999.99",
+			"6e2, 600", "1.5E1, 15", "100000, 100000" })
+	@DisplayName("ROC-180: 전체 중량은 소수 둘째 자리까지 저장하고, 상세 latestRevision.totalAmount는 뒤쪽 0과 지수 표기 없는 JSON 숫자다")
+	void totalAmountIsStoredAndShownAsPlainNumber(String rawTotalAmount, String expectedJson) throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+
+		saveRevisionRaw(f.companyId(), draftId, rawRevision(f, "totalAmount", rawTotalAmount))
+			.andExpect(status().isCreated());
+
+		BigDecimal stored = this.jdbc.queryForObject(
+				"select \"totalAmount\" from \"productRevision\" where \"productDraftId\" = ?", BigDecimal.class, draftId);
+		assertThat(stored).isEqualByComparingTo(expectedJson);
+		String detail = body(detail(f.companyId(), draftId).andExpect(status().isOk()).andReturn());
+		assertThat(detail).contains("\"totalAmount\":" + expectedJson + ",\"amountUnit\":\"g\"");
+	}
+
+	@Test
+	@DisplayName("ROC-180: 수정본의 amountUnit은 고른 세부 카테고리의 단위(ml)를 복사하고, 요청에 온 amountUnit은 무시한다")
+	void amountUnitIsCopiedFromCategory() throws Exception {
+		Fixture f = fixture();
+		this.jdbc.update("update category set \"amountUnit\" = 'ml' where id = ?", f.leafCategoryId());
+		UUID draftId = createDraft(f.companyId());
+		Map<String, Object> body = validRevision(f);
+		body.put("totalAmount", 450);
+		body.put("amountUnit", "g");
+
+		saveRevision(f.companyId(), draftId, body).andExpect(status().isCreated());
+
+		Map<String, Object> row = this.jdbc.queryForMap(
+				"select \"totalAmount\", \"amountUnit\" from \"productRevision\" where \"productDraftId\" = ?", draftId);
+		assertThat((BigDecimal) row.get("totalAmount")).isEqualByComparingTo("450");
+		assertThat(row).containsEntry("amountUnit", "ml");
+		detail(f.companyId(), draftId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.latestRevision.totalAmount").value(450))
+			.andExpect(jsonPath("$.latestRevision.amountUnit").value("ml"));
+	}
+
+	@Test
+	@DisplayName("ROC-180: 카테고리·가격·전체 중량 형식이 모두 틀리면 categoryId·price·totalAmount 순서로 함께 준다")
+	void invalidCategoryPriceAndTotalAmountTogether() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+
+		String all = rawRevision(f, "totalAmount", "0")
+			.replace("\"price\":3000", "\"price\":99.5")
+			.replace("\"categoryId\":" + f.leafCategoryId(), "\"categoryId\":\"" + f.leafCategoryId() + "\"");
+		MvcResult result = saveRevisionRaw(f.companyId(), draftId, all).andReturn();
+
+		assertError(result, 400, ErrorCode.INVALID_INPUT);
+		assertThat(fieldNames(result)).containsExactly("categoryId", "price", "totalAmount");
+	}
+
+	@Test
+	@DisplayName("ROC-180: 필수값 누락이 전체 중량 형식 오류보다 먼저이고, 전체 중량 형식 오류는 테스트 가격(INVALID_TEST_PRICE)보다 먼저다")
+	void totalAmountFormatCheckOrder() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+
+		Map<String, Object> missingName = validRevision(f);
+		missingName.remove("name");
+		missingName.put("totalAmount", -1);
+		MvcResult missing = saveRevision(f.companyId(), draftId, missingName).andReturn();
+		assertError(missing, 400, ErrorCode.REQUIRED_FIELD_MISSING);
+		assertThat(fieldNames(missing)).containsExactly("name");
+
+		Map<String, Object> lowPrice = validRevision(f);
+		lowPrice.put("price", 99);
+		lowPrice.put("totalAmount", 0);
+		MvcResult invalid = saveRevision(f.companyId(), draftId, lowPrice).andReturn();
+		assertError(invalid, 400, ErrorCode.INVALID_INPUT);
+		assertThat(fieldNames(invalid)).containsExactly("totalAmount");
+	}
+
+	@Test
+	@DisplayName("ROC-180: 다른 기업 등록 건에 형식이 틀린 전체 중량을 보내도 소유 확인이 먼저라 403 FORBIDDEN_COMPANY다")
+	void ownershipBeforeTotalAmountCheck() throws Exception {
+		Fixture a = fixture();
+		UUID draftOfA = createDraft(a.companyId());
+		Fixture b = fixture();
+
+		assertError(saveRevisionRaw(b.companyId(), draftOfA, rawRevision(b, "totalAmount", "\"abc\"")).andReturn(),
+				403, ErrorCode.FORBIDDEN_COMPANY);
+	}
+
 	@Test
 	@DisplayName("같은 등록 건에 수정본을 동시에 저장해도 revisionNo가 겹치지 않는다")
 	void concurrentSavesGetDistinctRevisionNos() throws Exception {
@@ -611,7 +738,7 @@ class ProductDraftApiTests {
 		UUID draftId = createDraft(f.companyId());
 		AuthenticatedAccount account = new AuthenticatedAccount(f.companyId(), AccountRole.COMPANY);
 		RevisionInput input = new RevisionInput("동시 저장", IntNode.valueOf(f.leafCategoryId()), IntNode.valueOf(1500),
-				"100g", "핵심 특징", List.of(), "상세 설명", f.imageId().toString());
+				IntNode.valueOf(100), "100g", "핵심 특징", List.of(), "상세 설명", f.imageId().toString());
 
 		int threads = 8;
 		CountDownLatch start = new CountDownLatch(1);
@@ -903,12 +1030,14 @@ class ProductDraftApiTests {
 			.andExpect(jsonPath("$.status").value("rejected"))
 			.andExpect(jsonPath("$.productId").isEmpty())
 			.andExpect(jsonPath("$.updatedAt").value(org.hamcrest.Matchers.matchesPattern(ISO_UTC)))
-			.andExpect(jsonPath("$.latestRevision.length()").value(11))
+			.andExpect(jsonPath("$.latestRevision.length()").value(13))
 			.andExpect(jsonPath("$.latestRevision.id").value(revision2.toString()))
 			.andExpect(jsonPath("$.latestRevision.revisionNo").value(2))
 			.andExpect(jsonPath("$.latestRevision.name").value("마라 떡볶이"))
 			.andExpect(jsonPath("$.latestRevision.categoryId").value(f.leafCategoryId()))
 			.andExpect(jsonPath("$.latestRevision.price").value(4500))
+			.andExpect(jsonPath("$.latestRevision.totalAmount").value(600))
+			.andExpect(jsonPath("$.latestRevision.amountUnit").value("g"))
 			.andExpect(jsonPath("$.latestRevision.unitLabel").value("130g×4"))
 			.andExpect(jsonPath("$.latestRevision.keyFeatures").value("간편 조리 / 닭가슴살 사용 / 매콤한 맛"))
 			.andExpect(jsonPath("$.latestRevision.companyDescription").doesNotExist())
@@ -1062,6 +1191,7 @@ class ProductDraftApiTests {
 		body.put("name", "테스트 그래놀라바");
 		body.put("categoryId", f.leafCategoryId());
 		body.put("price", 3000);
+		body.put("totalAmount", 600);
 		body.put("unitLabel", "120g");
 		body.put("keyFeatures", "간편 조리 / 닭가슴살 사용 / 매콤한 맛");
 		body.put("keywords", List.of("그래놀라", "간식"));

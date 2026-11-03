@@ -182,6 +182,7 @@ public class ProductRegisterSteps {
 		revision.put("name", this.productName);
 		revision.put("categoryId", this.categoryId);
 		revision.put("price", 2_900);
+		revision.put("totalAmount", 500);
 		revision.put("unitLabel", "500g");
 		revision.put("keyFeatures", "산지 직송 / 아삭한 식감");
 		revision.put("keywords", List.of("사과"));

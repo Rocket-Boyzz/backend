@@ -1,6 +1,6 @@
 # 수정본 핵심 특징(keyFeatures) 추가, companyDescription 제거, 상품 상세 설명(description) 필수
 
-- 상태: 확정 (저장소 결정. 공통 ADR-033은 아직 제안이고, ADR-033이 정하지 않은 keyFeatures 형식(문자열 하나)과 기존 데이터 처리는 이 ADR에서 정했다)
+- 상태: 확정 (저장소 결정. 공통 ADR-033은 아직 제안이고, ADR-033이 정하지 않은 keyFeatures 형식(문자열 하나)과 기존 데이터 처리는 이 ADR에서 정했다). 일부 대체됨(→ 2026-11-03-product-total-amount.md: 결정 2 필수값 순서에 totalAmount 추가, 결정 5 latestRevision·revision 필드 11개 → 13개, 결정 6 진열 요청 재확인에 totalAmount 추가)
 - 날짜: 2026-11-03
 - 범위: backend
 - 결정한 사람: Jh A
