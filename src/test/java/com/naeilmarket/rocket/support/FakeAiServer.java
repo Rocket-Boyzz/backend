@@ -34,6 +34,9 @@ public final class FakeAiServer {
 
 	private final Map<String, Stub> stubs = new ConcurrentHashMap<>();
 
+	/** 요청 본문에 특정 글자가 있을 때만 쓰는 응답. 일반 응답보다 먼저 맞춰 본다. */
+	private final List<BodyStub> bodyStubs = new CopyOnWriteArrayList<>();
+
 	private final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
 
 	private FakeAiServer(HttpServer server) {
@@ -92,19 +95,34 @@ public final class FakeAiServer {
 				new Stub(status, body, "application/json;charset=UTF-8", 0, 0, false, Map.copyOf(headers)));
 	}
 
+	/** 요청 본문에 {@code bodyContains}가 들어 있을 때만 이 응답을 주고(지연 포함), 아니면 일반 응답을 준다. */
+	public void respondWhenBodyContains(String method, String path, String bodyContains, int status, String body,
+			long delayMillis) {
+		this.bodyStubs.add(new BodyStub(key(method, path), bodyContains,
+				new Stub(status, body, "application/json;charset=UTF-8", delayMillis, 0, false, Map.of())));
+	}
+
 	/** 요청을 받고도 응답을 쓰지 않은 채 연결을 끊는다. */
 	public void dropConnection(String method, String path) {
 		this.stubs.put(key(method, path), new Stub(0, "", "", 0, 0, true, Map.of()));
 	}
 
-	/** 정한 응답과 받은 요청 기록을 모두 지운다. 서버 하나를 여러 테스트가 함께 쓸 때 테스트마다 부른다. */
+	public List<RecordedRequest> requests() {
+		return List.copyOf(this.requests);
+	}
+
+	/** 정해 둔 응답과 기록한 요청을 모두 비운다. 여러 테스트가 서버 하나를 함께 쓸 때 테스트마다 부른다. */
 	public void reset() {
 		this.stubs.clear();
+		this.bodyStubs.clear();
 		this.requests.clear();
 	}
 
-	public List<RecordedRequest> requests() {
-		return List.copyOf(this.requests);
+	/** 받은 요청 중 이 메서드·경로인 것. */
+	public List<RecordedRequest> requests(String method, String path) {
+		return this.requests.stream()
+			.filter((request) -> request.method().equals(method) && request.path().equals(path))
+			.toList();
 	}
 
 	private void handle(HttpExchange exchange) throws IOException {
@@ -121,8 +139,12 @@ public final class FakeAiServer {
 			.collect(Collectors.toMap((entry) -> entry.getKey().toLowerCase(Locale.ROOT),
 					(entry) -> entry.getValue().get(0), (first, second) -> first));
 		this.requests.add(new RecordedRequest(method, path, headers, body));
-		Stub stub = this.stubs.getOrDefault(key(method, path),
-				new Stub(500, "{\"unstubbed\":true}", "application/json", 0, 0, false, Map.of()));
+		Stub stub = this.bodyStubs.stream()
+			.filter((candidate) -> candidate.key().equals(key(method, path)) && body.contains(candidate.bodyContains()))
+			.map(BodyStub::stub)
+			.findFirst()
+			.orElseGet(() -> this.stubs.getOrDefault(key(method, path),
+					new Stub(500, "{\"unstubbed\":true}", "application/json", 0, 0, false, Map.of())));
 		if (stub.drop()) {
 			exchange.close();
 			return;
@@ -163,6 +185,10 @@ public final class FakeAiServer {
 
 	private static String key(String method, String path) {
 		return method + " " + path;
+	}
+
+	private record BodyStub(String key, String bodyContains, Stub stub) {
+
 	}
 
 	private record Stub(int status, String body, String contentType, long delayMillis, long bodyDelayMillis,

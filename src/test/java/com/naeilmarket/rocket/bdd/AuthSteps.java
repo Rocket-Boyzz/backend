@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.cucumber.java.Before;
 import io.cucumber.java.ParameterType;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
@@ -26,10 +27,12 @@ import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.dashboard.MetricsTestData;
 import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
+import com.naeilmarket.rocket.support.FakeAiServer;
 import com.naeilmarket.rocket.support.MutableClock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
  * 권한 분리(features/auth.feature) 문장의 연결 코드. 기업 계정 로그인 문장은 다른 영역(진열 요청의 기업 K)도 함께 쓴다.
@@ -43,6 +46,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * <li>역할 문장(TC-AUTH-006)의 "기업 대시보드 조회"는 지표 API, "운영자 요청 목록 조회"는 {@code GET /operator/product-reviews}다(API
  * 명세서 §7·§10). 기업이면 feature 메모대로 자사 상품으로, 소비자·운영자면 새 기업의 진열 상품으로 요청해 없는 상품이 아니라 역할 때문에
  * 거부되는지 본다.</li>
+ * <li>"AI 인사이트"는 접수 API {@code POST /company/products/{productId}/insights}, "작업"은 작업 조회 API
+ * {@code GET /ai-jobs/{jobId}}다(ROC-186, TC-AUTH-009). AI 서버는 가짜 서버({@link FakeAiServer})이고 시나리오마다 비운다. 작업 J1은
+ * 기업 B가 접수해 만든 것이고, AI가 이미 끝낸 결과를 줄 수 있게 해 두어 권한 확인이 빠지면 결과가 새는지 볼 수 있게 한다.</li>
  * </ul>
  */
 public class AuthSteps {
@@ -52,6 +58,11 @@ public class AuthSteps {
 	private static final String OPERATOR_PRODUCT_REVIEWS = "/api/v1/operator/product-reviews";
 
 	private static final Duration LISTED_BEFORE_NOW = Duration.ofDays(1);
+
+	private static final String AI_INSIGHTS_PATH = "/ai/v1/insights";
+
+	/** 기업 B의 작업 J1을 AI가 끝낸 것으로 보이게 할 결과 문구. 작업 조회 거부 응답에 이 내용이 없어야 한다. */
+	private static final String AI_RESULT_MARKER = "다른 기업에 보이면 안 되는 분석 결과";
 
 	/** 공통 오류 형식의 최상위 키({@link ErrorResponse}의 필드, 지금은 {@code error} 하나). 거부 응답의 최상위 키는 정확히 이것뿐이어야 한다. */
 	private static final List<String> ERROR_KEYS = componentNames(ErrorResponse.class);
@@ -77,17 +88,29 @@ public class AuthSteps {
 	@Autowired
 	private ResponseSteps response;
 
+	@Autowired
+	private FakeAiServer ai;
+
 	private final Map<String, UUID> companies = new HashMap<>();
 
 	private final Map<String, TestProduct> products = new HashMap<>();
 
 	private final Map<String, String> companyTokens = new HashMap<>();
 
+	/** 작업 별칭(J1 등) → AI 서버가 만든 작업 ID. */
+	private final Map<String, String> jobs = new HashMap<>();
+
 	private UUID loggedInAccountId;
 
 	private AccountRole loggedInRole;
 
 	private String loggedInToken;
+
+	/** 가짜 AI 서버는 JVM 하나를 모든 시나리오가 함께 쓰므로 시나리오마다 정해 둔 응답과 받은 요청을 비운다. */
+	@Before
+	public void resetFakeAiServer() {
+		this.ai.reset();
+	}
 
 	/** 문장의 계정 유형. 다른 낱말은 문장에 맞지 않는다. */
 	@ParameterType("소비자|기업|운영자")
@@ -156,6 +179,69 @@ public class AuthSteps {
 			.andReturn());
 	}
 
+	/** 로그인한 계정으로 그 상품의 AI 인사이트를 요청한다(기간은 생략, 운영 기간). AI 서버는 접수하겠다고 답하게 해 둔다. */
+	@When("상품 {word}의 AI 인사이트를 요청하면")
+	public void requestInsight(String product) throws Exception {
+		TestProduct target = product(product);
+		aiAcceptsNewJob();
+		this.response.remember(this.mvc
+			.perform(post(insightPath(target)).header(HttpHeaders.AUTHORIZATION, "Bearer " + loggedInToken()))
+			.andReturn());
+	}
+
+	@Then("AI 서버에 인사이트 요청이 가지 않는다")
+	public void noInsightRequestReachedAi() {
+		assertThat(this.ai.requests("POST", AI_INSIGHTS_PATH)).as("AI 서버가 받은 인사이트 요청").isEmpty();
+	}
+
+	/**
+	 * 그 기업이 그 상품의 인사이트를 접수해 작업이 만들어진 상태를 준비한다. 앞 문장이 준비하지 않은 기업·상품이면 새로 만든다(상품은 조회자가
+	 * 있는 진열 상품). 요청한 기업의 로그인 상태는 바꾸지 않는다. AI 서버는 이 작업을 이미 끝낸 것으로 답하게 해 둔다.
+	 */
+	@Given("기업 {word}가 상품 {word}의 AI 인사이트를 요청해 작업 {word}이 만들어졌고")
+	public void companyRequestedInsight(String company, String product, String job) throws Exception {
+		MetricsTestData data = data();
+		UUID companyId = this.companies.computeIfAbsent(company, (alias) -> data.insertCompany());
+		if (!this.products.containsKey(product)) {
+			TestProduct listed = data.insertListedProduct(companyId, this.clock.instant().minus(LISTED_BEFORE_NOW));
+			data.view(listed, data.insertConsumer(), this.clock.instant().minus(Duration.ofHours(1)));
+			this.products.put(product, listed);
+		}
+		String jobId = aiAcceptsNewJob();
+		String token = this.tokens.issueAccessToken(companyId, AccountRole.COMPANY);
+		this.response.remember(this.mvc
+			.perform(post(insightPath(product(product))).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+			.andReturn());
+		assertThat(this.response.last().getResponse().getStatus()).as(this.response.lastBody()).isEqualTo(202);
+		this.ai.respond("GET", "/ai/v1/jobs/" + jobId, 200,
+				"{\"jobId\":\"" + jobId + "\",\"type\":\"insight\",\"status\":\"COMPLETED\",\"traceId\":\"run-1\","
+						+ "\"result\":{\"insight\":{\"summary\":\"" + AI_RESULT_MARKER + "\"}}}");
+		this.jobs.put(job, jobId);
+	}
+
+	@When("작업 {word}의 상태를 조회하면")
+	public void requestJob(String job) throws Exception {
+		this.response.remember(this.mvc
+			.perform(
+					get("/api/v1/ai-jobs/" + jobId(job)).header(HttpHeaders.AUTHORIZATION, "Bearer " + loggedInToken()))
+			.andReturn());
+	}
+
+	/** 거부 응답이 공통 오류 형식뿐인지, 작업의 결과·상태·ID가 어디에도 없는지 본다. */
+	@Then("응답에 작업 {word}의 결과가 없다")
+	public void noResultOf(String job) throws Exception {
+		String jobId = jobId(job);
+		String body = this.response.lastBody();
+		Object json = JsonPath.parse(body).json();
+		assertThat(json).as("응답 본문: " + body).isInstanceOf(Map.class);
+		List<String> topLevelKeys = ((Map<?, ?>) json).keySet().stream().map(String::valueOf).toList();
+		assertThat(topLevelKeys).as("응답 최상위 키: " + body).containsExactlyInAnyOrderElementsOf(ERROR_KEYS);
+		List<String> keys = new ArrayList<>();
+		collectKeys(json, keys);
+		assertThat(keys).as("응답 키: " + body).doesNotContain("result", "status", "jobId", "traceId");
+		assertThat(body).doesNotContain(jobId).doesNotContain(AI_RESULT_MARKER);
+	}
+
 	/**
 	 * 세 가지를 본다. 응답의 최상위 키가 정확히 공통 오류 형식의 키({@link #ERROR_KEYS})인지, 응답 JSON의 모든 깊이의 키에 지표 응답의 키
 	 * ({@link #METRICS_KEYS})가 하나도 없는지, 본문 어디에도 그 상품의 ID와 상품명이 없는지. 상품 ID는 uuid라 다른 값(requestId 등)에 우연히
@@ -209,6 +295,23 @@ public class AuthSteps {
 		return this.jdbc.queryForObject("""
 				insert into operator ("loginId", "passwordHash") values (?, 'not-a-real-hash') returning id""",
 				UUID.class, "op_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+	}
+
+	/** AI 서버가 다음 인사이트 접수에 새 작업 ID로 202를 주게 한다. */
+	private String aiAcceptsNewJob() {
+		String jobId = "job-" + UUID.randomUUID();
+		this.ai.respond("POST", AI_INSIGHTS_PATH, 202,
+				"{\"jobId\":\"" + jobId + "\",\"type\":\"insight\",\"status\":\"CREATED\"}");
+		return jobId;
+	}
+
+	private String jobId(String alias) {
+		assertThat(this.jobs).as("앞 문장이 준비한 작업 " + alias).containsKey(alias);
+		return this.jobs.get(alias);
+	}
+
+	private static String insightPath(TestProduct product) {
+		return COMPANY_PRODUCTS + "/" + product.id() + "/insights";
 	}
 
 	private static String metricsPath(TestProduct product) {

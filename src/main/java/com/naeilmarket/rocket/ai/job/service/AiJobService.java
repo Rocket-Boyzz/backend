@@ -1,0 +1,146 @@
+package com.naeilmarket.rocket.ai.job.service;
+
+import java.time.Clock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.springframework.stereotype.Service;
+
+import com.naeilmarket.rocket.ai.client.AiJob;
+import com.naeilmarket.rocket.ai.client.AiJobError;
+import com.naeilmarket.rocket.ai.client.AiServerClient;
+import com.naeilmarket.rocket.ai.job.store.AiJobStore;
+import com.naeilmarket.rocket.ai.job.store.AiJobStore.Update;
+import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.common.error.ForwardedErrorException;
+import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
+import com.naeilmarket.rocket.common.security.Ownership;
+
+/**
+ * AI 작업 조회 {@code GET /ai-jobs/{jobId}}(API 명세서 §12, 공통 ADR-043, docs/adr/2026-11-04-insight-jobs.md).
+ *
+ * <p>
+ * 지킬 것:
+ * <ul>
+ * <li>확인 순서: 기업 아님 403 {@code FORBIDDEN}(경로 규칙이 먼저 거른다) → 작업 없음·보관 기간 지남 404 {@code JOB_NOT_FOUND} → 다른 기업의
+ * 작업 403 {@code FORBIDDEN_COMPANY}. 소유 확인은 저장된 작업의 기업 ID와 토큰의 계정 ID로 하고, AI 서버를 부르기 전에 끝낸다.</li>
+ * <li><b>갱신은 조회할 때만 한다</b>(스케줄러 없음). 저장된 작업이 {@code CREATED}·{@code RUNNING}일 때만 {@link AiServerClient#getJob}으로
+ * AI에 물어 메모리를 갱신하고, {@code COMPLETED}·{@code FAILED}는 AI를 다시 부르지 않고 메모리 값을 준다.</li>
+ * <li>AI 조회가 실패하면(연결·시간 초과·오류 응답) 그 오류를 그대로 전달하고 작업은 바꾸지 않는다. 다음 폴링이 다시 시도한다. 단 AI가 404
+ * {@code JOB_NOT_FOUND}(AI 쪽에서 작업이 사라짐)를 주면 메모리의 작업도 지워 404 {@code JOB_NOT_FOUND}를 준다. 지우지 않으면 같은 작업이 진행 중으로
+ * 남아 같은 기업·상품·기간의 다시 접수가 계속 이 죽은 작업으로 돌아간다.</li>
+ * <li>작업이 {@code FAILED}가 된 것을 처음 본 호출만 운영자 알림({@link AiJobFailureNotifier})을 보낸다. 알림이 실패해도 응답은 준다.</li>
+ * </ul>
+ */
+@Service
+public class AiJobService {
+
+	private static final Logger logger = LoggerFactory.getLogger(AiJobService.class);
+
+	private static final String AI_JOB_NOT_FOUND = "JOB_NOT_FOUND";
+
+	private final AiJobStore store;
+
+	private final AiServerClient client;
+
+	private final AiJobFailureNotifier notifier;
+
+	private final Clock clock;
+
+	public AiJobService(AiJobStore store, AiServerClient client, AiJobFailureNotifier notifier, Clock clock) {
+		this.store = store;
+		this.client = client;
+		this.notifier = notifier;
+		this.clock = clock;
+	}
+
+	/**
+	 * 자사 작업의 상태·결과.
+	 * @param requestId 이 요청의 requestId. AI 호출의 {@code X-Request-Id}와 운영자 알림에 쓴다
+	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code JOB_NOT_FOUND}, 403
+	 * {@code FORBIDDEN_COMPANY}, AI 호출 실패 시 503 {@code AI_UNAVAILABLE}·504 {@code AI_TIMEOUT}
+	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 준 오류(404 {@code JOB_NOT_FOUND} 제외)
+	 */
+	public StoredAiJob get(AuthenticatedAccount account, String jobId, String requestId) {
+		Ownership.requireCompany(account);
+		StoredAiJob job = this.store.find(jobId).orElseThrow(AiJobService::notFound);
+		Ownership.requireOwnedBy(account, job.companyId());
+		return job.isActive() ? refresh(job, requestId) : job;
+	}
+
+	/**
+	 * 진행 중인 작업을 AI에 물어 갱신한다(작업 조회 때와 인사이트 재접수 때 같은 규칙을 쓴다). 진행 중에서 {@code FAILED}가 된 것을
+	 * 처음 본 호출만 운영자 알림을 보낸다.
+	 * @param job 보관소에서 읽은 진행 중 작업
+	 * @param requestId 이 요청의 requestId
+	 * @return 갱신한 뒤의 작업(아직 진행 중이거나 끝남)
+	 * @throws BusinessException 404 {@code JOB_NOT_FOUND}(AI가 작업을 모르거나 그사이 보관소에서 사라짐, 보관소에서도 지움), AI 호출
+	 * 실패 시 503 {@code AI_UNAVAILABLE}·504 {@code AI_TIMEOUT}
+	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 준 오류(404 {@code JOB_NOT_FOUND} 제외)
+	 */
+	public StoredAiJob refresh(StoredAiJob job, String requestId) {
+		AiJob ai;
+		try {
+			ai = this.client.getJob(job.jobId(), requestId);
+		}
+		catch (ForwardedErrorException ex) {
+			if (ex.getStatus().value() == 404 && AI_JOB_NOT_FOUND.equals(ex.getCode())) {
+				this.store.remove(job.jobId());
+				logger.warn("AI no longer knows the job; dropped it from memory: jobId={} requestId={}", job.jobId(),
+						requestId);
+				throw notFound();
+			}
+			throw ex;
+		}
+		Update update = this.store.apply(job.jobId(), ai).orElseThrow(AiJobService::notFound);
+		if (update.newlyFailed()) {
+			notifyFailed(update.job(), requestId);
+		}
+		return update.job();
+	}
+
+	private void notifyFailed(StoredAiJob job, String requestId) {
+		AiJobError error = job.error();
+		AiJobFailure failure = new AiJobFailure(job.jobId(), traceId(job, error), job.type(),
+				(error != null) ? error.code() : null, attempts(job, error), this.clock.instant(), requestId);
+		try {
+			this.notifier.notifyFailed(failure);
+		}
+		catch (RuntimeException ex) {
+			// 알림 채널의 오류가 작업 조회 응답을 막지 않는다. 이 작업은 이미 FAILED로 바뀌어 다시 알리지 않으므로 오류를 남긴다.
+			logger.error("failed to notify the failed AI job: jobId={} requestId={} reason={}", job.jobId(), requestId,
+					ex.getClass().getSimpleName());
+		}
+	}
+
+	/** 작업의 traceId, 없으면 오류 details의 traceId. */
+	private static String traceId(StoredAiJob job, AiJobError error) {
+		if (job.traceId() != null) {
+			return job.traceId();
+		}
+		return (detail(error, "traceId") instanceof String traceId) ? traceId : null;
+	}
+
+	/** AI가 알려 준 시도 횟수, 없으면 오류 details의 attempts. */
+	private static Integer attempts(StoredAiJob job, AiJobError error) {
+		if (job.attempts() != null) {
+			return job.attempts();
+		}
+		return (detail(error, "attempts") instanceof Integer attempts) ? attempts : null;
+	}
+
+	private static Object detail(AiJobError error, String key) {
+		if (error == null || error.details() == null) {
+			return null;
+		}
+		return error.details().get(key);
+	}
+
+	private static BusinessException notFound() {
+		return new BusinessException(ErrorCode.JOB_NOT_FOUND);
+	}
+
+}

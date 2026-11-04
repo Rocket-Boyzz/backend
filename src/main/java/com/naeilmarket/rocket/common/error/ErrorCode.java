@@ -91,16 +91,20 @@ public enum ErrorCode {
 	// 대시보드 지표 (API 명세서 §10 "기간이 잘못됨"). 날짜 형식 오류·시작일이 종료일보다 늦음. 틀린 항목은 details.fields(from·to).
 	INVALID_RANGE(HttpStatus.BAD_REQUEST, "조회 기간이 올바르지 않습니다. 날짜는 YYYY-MM-DD로, 시작일은 종료일보다 늦지 않게 입력해 주세요."),
 
+	// AI 인사이트 접수·작업 조회 (API 명세서 §11·§12, 공통 ADR-040·043, ROC-186).
+	// NO_DATA: 고른 기간에 고유 조회자가 0명이라 AI에 요청하지 않는다(소표본은 거절하지 않는다, ADR-039). 코드 이름·문구는 명세서 §11이 정했다.
+	// 공통 422 코드가 없어 fromStatus(422)가 이 코드를 찾으면 상태를 가진 Spring MVC 예외의 422가 NO_DATA로 나가므로 fromStatus가 건너뛴다.
+	NO_DATA(HttpStatus.UNPROCESSABLE_ENTITY, "아직 수집된 반응이 없습니다."),
+	// JOB_NOT_FOUND: backend가 보관하는 AI 작업이 없거나 보관 기간(rocket.ai.jobs.ttl)이 지났거나 서버가 재시작됐다(공통 ADR-043).
+	// AI 서버가 같은 code로 보내는 404도 있어, 이 enum을 거치지 않고 ForwardedErrorException으로 나가는 경우와 code가 같다.
+	JOB_NOT_FOUND(HttpStatus.NOT_FOUND, "작업이 없거나 보관 기간이 지났습니다."),
+
 	// AI 서버 호출 (AI 서버 API 명세서 §3, 공통 ADR-011·014, docs/adr/2026-11-04-ai-server-client.md). AI가 공통 오류 형식으로 돌려준
 	// 오류(JOB_NOT_FOUND·AI_BUDGET_EXCEEDED 등)는 이 enum을 거치지 않고 ForwardedErrorException으로 code 그대로 나간다.
 	// 연결 실패·주소 미설정·형식을 알 수 없는 응답·서비스 간 인증 실패(AI의 401·403)는 모두 이 코드다. 원인은 서버 로그에만 남긴다.
 	AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 	// AI 서버가 읽기 제한 시간(rocket.ai.read-timeout) 안에 응답하지 않았다. 코드 이름은 제안이다(명세에 504 코드 이름이 없음).
-	AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 서버 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요."),
-
-	// AI 작업 조회 (API 명세서 §12, 공통 ADR-043, docs/adr/2026-11-04-intro-draft-and-ai-jobs.md). backend 메모리에 없거나 보관 기간이
-	// 지난 작업, 모양이 틀린 jobId. 다른 기업의 작업은 FORBIDDEN_COMPANY. AI 서버가 같은 code로 준 404는 ForwardedErrorException으로 나간다.
-	JOB_NOT_FOUND(HttpStatus.NOT_FOUND, "AI 작업을 찾을 수 없습니다. 보관 기간이 지났을 수 있으니 다시 요청해 주세요.");
+	AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 서버 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;
 
@@ -124,7 +128,7 @@ public enum ErrorCode {
 	 */
 	public static ErrorCode fromStatus(int status) {
 		for (ErrorCode code : values()) {
-			if (code.status.value() == status) {
+			if (code.status.value() == status && code != NO_DATA) {
 				return code;
 			}
 		}

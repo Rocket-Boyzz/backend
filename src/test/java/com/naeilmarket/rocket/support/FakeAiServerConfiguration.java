@@ -1,0 +1,40 @@
+package com.naeilmarket.rocket.support;
+
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.test.context.DynamicPropertyRegistrar;
+
+/**
+ * 가짜 AI 서버({@link FakeAiServer})를 쓰는 Spring 테스트용 설정. {@code rocket.ai.base-url}을 가짜 서버 주소로 바꾸고, 같은 서버를
+ * 빈으로 내어 테스트가 응답을 정하고 받은 요청을 확인하게 한다.
+ *
+ * <p>
+ * 서버는 JVM 하나에 하나만 띄워 이 설정을 쓰는 모든 컨텍스트(API 테스트·Cucumber)가 함께 쓴다. 컨텍스트가 캐시돼 닫히는 시점이 제각각이라
+ * 컨텍스트 종료와 묶지 않고 JVM이 끝날 때 멈춘다. 테스트는 시작 전에 {@link FakeAiServer#reset()}을 부른다.
+ */
+@TestConfiguration(proxyBeanMethods = false)
+public class FakeAiServerConfiguration {
+
+	private static final class Holder {
+
+		static final FakeAiServer INSTANCE = start();
+
+		private static FakeAiServer start() {
+			FakeAiServer server = FakeAiServer.start();
+			Runtime.getRuntime().addShutdownHook(new Thread(server::stop));
+			return server;
+		}
+
+	}
+
+	@Bean
+	FakeAiServer fakeAiServer() {
+		return Holder.INSTANCE;
+	}
+
+	@Bean
+	DynamicPropertyRegistrar fakeAiServerProperties() {
+		return (registry) -> registry.add("rocket.ai.base-url", Holder.INSTANCE::baseUrl);
+	}
+
+}
