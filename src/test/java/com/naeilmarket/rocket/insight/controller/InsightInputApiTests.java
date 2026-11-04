@@ -1,0 +1,420 @@
+package com.naeilmarket.rocket.insight.controller;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import com.jayway.jsonpath.JsonPath;
+import com.naeilmarket.rocket.ai.client.AiServerClient;
+import com.naeilmarket.rocket.common.security.AccountRole;
+import com.naeilmarket.rocket.consumer.entity.AgeGroup;
+import com.naeilmarket.rocket.consumer.entity.Gender;
+import com.naeilmarket.rocket.dashboard.MetricsTestData;
+import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+
+/**
+ * ROC-187 AI 인사이트 접수가 AI 서버로 보내는 본문의 {@code input}(ai#67 {@code docs/api/insight-input.md}, ADR
+ * 2026-11-04-insight-input)을 PostgreSQL 17과 가짜 AI 서버까지 거쳐 확인한다. 같은 상품·기간의 대시보드 API 응답과 값이 같은지(완료 기준 1),
+ * 본문에 개인·기업 값이 없는지(완료 기준 2)를 본다. 이름·값 규칙의 세부는 {@code AiInsightInputMapperTests}가 본다.
+ *
+ * <p>
+ * 이 동작의 TC 시나리오는 아직 {@code .feature}에 없다.
+ *
+ * <p>
+ * 장면(진열 2026-10-26, 오늘 2026-11-08, 기간 10-26 ~ 11-08의 두 주): 20대·여 60명(첫 주, 6명 구매), 30대·여 40명(둘째 주, 24명 구매 = 핵심 타깃),
+ * 20대·남 30명(둘째 주, 3명 구매), 10대·남 5명(둘째 주, 구매 없음). 노출은 이 135명과 따로 100명이 더 있다. 테스트 상품은 5,000원·240g이고 카테고리는
+ * 파이/케익 표본 13개(중앙값 1,863원)다.
+ */
+class InsightInputApiTests extends InsightApiTestBase {
+
+	private static final String PERIOD = "{\"from\":\"2026-10-26\",\"to\":\"2026-11-08\"}";
+
+	private static final LocalDate OCT_28 = LocalDate.of(2026, 10, 28);
+
+	private static final LocalDate NOV_3 = LocalDate.of(2026, 11, 3);
+
+	private static final LocalDate NOV_4 = LocalDate.of(2026, 11, 4);
+
+	/** ai 문서 4절 파이/케익 표본 13개의 판매 가격·전체 중량(g). */
+	private static final int[][] PIE_CAKE = { { 5590, 300 }, { 9720, 1053 }, { 4320, 171 }, { 5590, 408 },
+			{ 3590, 192 }, { 4590, 468 }, { 5280, 240 }, { 3990, 324 }, { 5590, 408 }, { 4380, 232 }, { 5490, 336 },
+			{ 3590, 192 }, { 5090, 215 } };
+
+	/** 지표 SQL을 몇 번 부르는지 센다(실제 동작은 그대로). 인사이트 접수가 대시보드와 같은 계산을 한 번만 하는지 본다. */
+	@MockitoSpyBean
+	ProductMetricsQuery metricsQuery;
+
+	/** AI를 부르는 순간 트랜잭션이 열려 있는지 본다(실제 동작은 그대로). */
+	@MockitoSpyBean
+	AiServerClient aiClient;
+
+	// ===== 완료 기준 1: 대시보드와 같은 값 =====
+
+	@Test
+	@DisplayName("ROC-187: input의 지표 값은 같은 상품·기간의 대시보드 API(unit=week) 응답 값과 같다(이름 규칙·×100·키 생략 포함)")
+	void inputMetricsMatchDashboardResponse() throws Exception {
+		Scenario scenario = scenario();
+		aiAccepts(newJobId());
+
+		MvcResult submitted = submit(scenario.owned(), PERIOD);
+		String dashboard = dashboard(scenario.owned(), "2026-10-26", "2026-11-08");
+
+		assertThat(submitted.getResponse().getStatus()).as(bodyOf(submitted)).isEqualTo(202);
+		String sent = lastAiPost().body();
+		Map<String, BigDecimal> expected = expectedMetrics(dashboard);
+		Map<String, Object> actual = JsonPath.read(sent, "$.input.metrics");
+		assertThat(actual.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());
+		expected.forEach((name, value) -> assertThat(decimal(actual.get(name))).as(name).isEqualByComparingTo(value));
+		// 눈으로 확인한 몇 개: 전체 135명 중 33명 구매, 30대 40명 중 24명 구매
+		assertThat(decimal(actual.get("고유 조회자 수"))).isEqualByComparingTo("135");
+		assertThat(decimal(actual.get("고유 가상 구매자 수"))).isEqualByComparingTo("33");
+		assertThat(decimal(actual.get("연령대 30대 가상 구매 전환율(%)"))).isEqualByComparingTo("60");
+		assertThat(decimal(actual.get("카테고리 중앙값 대비 가격 차이(%)"))).isEqualByComparingTo("11.8");
+		assertThat(actual).containsKey("테스트 상품 100g당 가격(원)").containsKey("고유 노출자 수");
+		assertThat(actual.keySet()).noneMatch((name) -> name.contains("기존 상품"));
+	}
+
+	@Test
+	@DisplayName("ROC-187: input의 서버 판정(judgements)·소표본 고객군·핵심 타깃 후보·수집 기준·기간은 대시보드 응답과 같다")
+	void inputJudgementsAndGroupsMatchDashboardResponse() throws Exception {
+		Scenario scenario = scenario();
+		aiAccepts(newJobId());
+
+		submit(scenario.owned(), PERIOD);
+		String dashboard = dashboard(scenario.owned(), "2026-10-26", "2026-11-08");
+
+		String sent = lastAiPost().body();
+		assertThat((Object) JsonPath.read(sent, "$.input.judgements"))
+			.isEqualTo((Object) JsonPath.read(dashboard, "$.proposed.judgements"));
+		assertThat((List<String>) JsonPath.read(sent, "$.input.judgements[*].key")).containsExactly("sample", "trend",
+				"target");
+		assertThat((List<String>) JsonPath.read(sent, "$.input.keyTargetGroups"))
+			.containsExactly("연령대 30대", "연령대·성별 30대·여");
+		assertThat((List<String>) JsonPath.read(dashboard, "$.proposed.keyTargetGroups")).containsExactly("30대",
+				"30대·여");
+		List<String> small = JsonPath.read(sent, "$.input.smallSampleGroups");
+		assertThat(small).containsExactlyElementsOf(expectedSmallSampleGroups(dashboard));
+		assertThat(small).contains("연령대 10대", "연령대 40대", "연령대 50대+", "연령대·성별 10대·남", "연령대·성별 10대·여")
+			.doesNotContain("연령대 20대", "연령대 30대", "성별 여", "성별 남");
+		assertThat((Object) JsonPath.read(sent, "$.input.range"))
+			.isEqualTo(Map.of("from", "2026-10-26", "to", "2026-11-08", "unitLabel", "주", "timezone", "Asia/Seoul"));
+		assertThat((String) JsonPath.read(sent, "$.input.collectionBasis"))
+			.isEqualTo(JsonPath.read(dashboard, "$.collection.basis"));
+		assertThat((Boolean) JsonPath.read(sent, "$.input.smallSample"))
+			.isEqualTo(JsonPath.read(dashboard, "$.core.smallSample"));
+		assertThat((String) JsonPath.read(sent, "$.input.smallSampleRule")).isEqualTo("고유 조회자 30명 미만");
+	}
+
+	@Test
+	@DisplayName("ROC-187: AI 본문은 { productId, from, to, unit, input }이다. from·to는 요청 기간 그대로이고 input.range는 운영 기간과 겹치는 대시보드 range다")
+	void bodyShapeAndRangeFollowDashboard() throws Exception {
+		Scenario scenario = scenario();
+		aiAccepts(newJobId());
+
+		// 요청 기간이 진열 전까지 넓다(10-01 ~ 11-08). 대시보드는 운영 기간과 겹치는 부분(10-26 ~ 11-08)을 range로 돌려준다.
+		MvcResult result = submit(scenario.owned(), "{\"from\":\"2026-10-01\",\"to\":\"2026-11-08\"}");
+
+		assertThat(result.getResponse().getStatus()).as(bodyOf(result)).isEqualTo(202);
+		String sent = lastAiPost().body();
+		assertThat((Map<String, Object>) JsonPath.read(sent, "$")).containsOnlyKeys("productId", "from", "to", "unit",
+				"input");
+		assertThat((String) JsonPath.read(sent, "$.productId")).isEqualTo(scenario.owned().product().id().toString());
+		assertThat((String) JsonPath.read(sent, "$.from")).isEqualTo("2026-10-01");
+		assertThat((String) JsonPath.read(sent, "$.to")).isEqualTo("2026-11-08");
+		assertThat((String) JsonPath.read(sent, "$.unit")).isEqualTo("week");
+		String dashboard = dashboard(scenario.owned(), "2026-10-01", "2026-11-08");
+		assertThat((String) JsonPath.read(dashboard, "$.range.from")).isEqualTo("2026-10-26");
+		assertThat((String) JsonPath.read(sent, "$.input.range.from")).isEqualTo("2026-10-26");
+		assertThat((String) JsonPath.read(sent, "$.input.range.to")).isEqualTo("2026-11-08");
+		assertThat((Map<String, Object>) JsonPath.read(sent, "$.input")).containsOnlyKeys("range", "collectionBasis",
+				"smallSampleRule", "smallSample", "metrics", "smallSampleGroups", "keyTargetGroups", "judgements");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 비율은 AI 본문 원문에서 지수 표기 없는 일반 숫자다(15.3 · 60 · 100 같은 모양)")
+	void percentsAreWrittenWithoutExponent() throws Exception {
+		Scenario scenario = scenario();
+		aiAccepts(newJobId());
+
+		submit(scenario.owned(), PERIOD);
+
+		String sent = lastAiPost().body();
+		// UUID 안의 16진수 e와 헷갈리지 않게 값 자리(콜론 뒤 숫자)만 본다.
+		assertThat(sent).doesNotContainPattern(":-?[0-9.]+[eE][+-]?[0-9]");
+		assertThat(sent).containsPattern("\"연령대 30대 가상 구매 전환율\\(%\\)\":60[,}]");
+	}
+
+	// ===== 완료 기준 2: 개인·기업 값 없음 =====
+
+	@Test
+	@DisplayName("ROC-187: AI 본문에는 소비자 ID·기업 ID·상품명·기업이 쓴 문장이 없다")
+	void bodyHasNoPersonalOrCompanyValues() throws Exception {
+		Scenario scenario = scenario();
+		aiAccepts(newJobId());
+
+		submit(scenario.owned(), PERIOD);
+
+		String sent = lastAiPost().body();
+		assertThat(sent).doesNotContain(scenario.owned().companyId().toString())
+			.doesNotContain(scenario.owned().product().name())
+			.doesNotContain("기업이 쓴 상품 설명")
+			.doesNotContain("간편 조리");
+		for (UUID consumer : scenario.consumers()) {
+			assertThat(sent).doesNotContain(consumer.toString());
+		}
+		assertThat(sent).doesNotContain("consumerId").doesNotContain("companyId").doesNotContain("nickname");
+	}
+
+	// ===== 한 번만 계산 =====
+
+	@Test
+	@DisplayName("ROC-187: 접수 한 번에 지표 계산(core 쿼리)은 한 번이다 - NO_DATA 판단과 input이 같은 계산을 쓴다")
+	void computesMetricsOncePerSubmit() throws Exception {
+		Scenario scenario = scenario();
+		aiAccepts(newJobId());
+
+		submit(scenario.owned(), PERIOD);
+
+		verify(this.metricsQuery, times(1)).countCore(any(), any(), any());
+		assertThat(aiPostCount()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("ROC-187: 중복 접수(진행 중 작업 재사용)는 같은 jobId를 주고 AI 접수는 한 번만 부른다(지표 계산 횟수는 현재 허용한 동작이라 고정하지 않는다)")
+	void duplicateCallsAiOnce() throws Exception {
+		Scenario scenario = scenario();
+		String jobId = newJobId();
+		aiAccepts(jobId);
+		submit(scenario.owned(), PERIOD);
+		aiJobIs(jobId, "RUNNING", "");
+
+		MvcResult second = submit(scenario.owned(), PERIOD);
+
+		assertThat(acceptedJobId(second)).isEqualTo(jobId);
+		assertThat(aiPostCount()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("ROC-187: 지표 계산은 트랜잭션 안에서, AI 호출은 트랜잭션 밖에서 한다(AI 호출 동안 DB 연결·트랜잭션을 잡지 않는다)")
+	void callsAiOutsideTransaction() throws Exception {
+		Scenario scenario = scenario();
+		aiAccepts(newJobId());
+		AtomicReference<Boolean> metricsInTransaction = new AtomicReference<>();
+		AtomicReference<Boolean> aiInTransaction = new AtomicReference<>();
+		doAnswer((invocation) -> {
+			metricsInTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
+			return invocation.callRealMethod();
+		}).when(this.metricsQuery).countCore(any(), any(), any());
+		doAnswer((invocation) -> {
+			aiInTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
+			return invocation.callRealMethod();
+		}).when(this.aiClient).submit(any(), any(), any());
+
+		MvcResult result = submit(scenario.owned(), PERIOD);
+
+		assertThat(result.getResponse().getStatus()).as(bodyOf(result)).isEqualTo(202);
+		// 지표 계산이 트랜잭션 안이라는 것이 확인돼야 "AI 호출은 밖"이라는 확인이 의미가 있다.
+		assertThat(metricsInTransaction.get()).isTrue();
+		assertThat(aiInTransaction.get()).isNotNull().isFalse();
+	}
+
+	// ===== 권한·NO_DATA: AI를 부르지 않는다 =====
+
+	@Test
+	@DisplayName("ROC-187: 다른 기업·기업이 아닌 계정·토큰 없음은 지표 계산도 AI 호출도 하지 않는다")
+	void permissionFailuresNeverReachAiOrMetrics() throws Exception {
+		Scenario scenario = scenario();
+		TestProduct product = scenario.owned().product();
+
+		MvcResult otherCompany = submit(product, token(this.data.insertCompany()), PERIOD);
+		MvcResult consumer = submit(product,
+				this.tokens.issueAccessToken(this.data.insertConsumer(), AccountRole.CONSUMER), PERIOD);
+
+		assertThat(otherCompany.getResponse().getStatus()).isEqualTo(403);
+		assertThat(errorCode(otherCompany)).isEqualTo("FORBIDDEN_COMPANY");
+		assertThat(consumer.getResponse().getStatus()).isEqualTo(403);
+		assertThat(errorCode(consumer)).isEqualTo("FORBIDDEN");
+		assertThat(this.ai.requests()).isEmpty();
+		verify(this.metricsQuery, times(0)).countCore(any(), any(), any());
+	}
+
+	@Test
+	@DisplayName("ROC-187: 고른 기간에 고유 조회자가 0명이면 여전히 422 NO_DATA이고 AI를 부르지 않는다")
+	void noDataStillReturns422WithoutCallingAi() throws Exception {
+		Owned owned = ownedProduct();
+		aiAccepts(newJobId());
+
+		MvcResult result = submit(owned, PERIOD);
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(422);
+		assertThat(errorCode(result)).isEqualTo("NO_DATA");
+		assertThat(this.ai.requests()).isEmpty();
+	}
+
+	// ===== 기대값(대시보드 응답 JSON에서 이름 규칙대로 펼친다) =====
+
+	/** 대시보드 응답({@code unit=week})에서 명세 4·5절대로 기대 지표를 만든다. 값이 없는(null) 지표는 키를 두지 않는다. */
+	private static Map<String, BigDecimal> expectedMetrics(String dashboard) {
+		Map<String, BigDecimal> expected = new LinkedHashMap<>();
+		expected.put("조회 수", decimal(JsonPath.read(dashboard, "$.core.views")));
+		expected.put("가상 구매 수", decimal(JsonPath.read(dashboard, "$.core.purchases")));
+		expected.put("고유 조회자 수", decimal(JsonPath.read(dashboard, "$.core.uniqueViewers")));
+		expected.put("고유 가상 구매자 수", decimal(JsonPath.read(dashboard, "$.core.uniqueBuyers")));
+		putPercent(expected, "가상 구매 전환율(%)", JsonPath.read(dashboard, "$.conversionRate"));
+		putPercent(expected, "가상 구매 전환율 95% 구간 하한(%)", JsonPath.read(dashboard, "$.proposed.conversionInterval.lower"));
+		putPercent(expected, "가상 구매 전환율 95% 구간 상한(%)", JsonPath.read(dashboard, "$.proposed.conversionInterval.upper"));
+
+		Object impression = JsonPath.read(dashboard, "$.proposed.impression");
+		if (impression != null) {
+			expected.put("고유 노출자 수", decimal(JsonPath.read(dashboard, "$.proposed.impression.uniqueImpressed")));
+			putPercent(expected, "노출 대비 조회율(%)", JsonPath.read(dashboard, "$.proposed.impression.viewRate"));
+		}
+		Object position = JsonPath.read(dashboard, "$.proposed.pricePosition");
+		if (position != null) {
+			String unit = JsonPath.read(dashboard, "$.proposed.pricePosition.amountUnit");
+			expected.put("테스트 상품 100" + unit + "당 가격(원)", decimal(JsonPath.read(dashboard, "$.proposed.pricePosition.unitPrice")));
+			expected.put("카테고리 100" + unit + "당 가격 중앙값(원)",
+					decimal(JsonPath.read(dashboard, "$.proposed.pricePosition.medianPrice")));
+			expected.put("카테고리 100" + unit + "당 가격 25% 값(원)",
+					decimal(JsonPath.read(dashboard, "$.proposed.pricePosition.p25Price")));
+			expected.put("카테고리 100" + unit + "당 가격 75% 값(원)",
+					decimal(JsonPath.read(dashboard, "$.proposed.pricePosition.p75Price")));
+			putPercent(expected, "카테고리 중앙값 대비 가격 차이(%)", JsonPath.read(dashboard, "$.proposed.pricePosition.diffRate"));
+		}
+
+		List<Map<String, Object>> trend = JsonPath.read(dashboard, "$.trend");
+		List<Map<String, Object>> trendIntervals = JsonPath.read(dashboard, "$.proposed.trendIntervals");
+		for (int i = 0; i < trend.size(); i++) {
+			Map<String, Object> cell = trend.get(i);
+			String prefix = cell.get("period") + " 주 ";
+			expected.put(prefix + "조회 수", decimal(cell.get("views")));
+			expected.put(prefix + "가상 구매 수", decimal(cell.get("purchases")));
+			expected.put(prefix + "고유 조회자 수", decimal(cell.get("uniqueViewers")));
+			expected.put(prefix + "고유 가상 구매자 수", decimal(cell.get("uniqueBuyers")));
+			putPercent(expected, prefix + "가상 구매 전환율(%)", cell.get("conversionRate"));
+			putPercent(expected, prefix + "가상 구매 전환율 95% 구간 하한(%)", trendIntervals.get(i).get("lower"));
+			putPercent(expected, prefix + "가상 구매 전환율 95% 구간 상한(%)", trendIntervals.get(i).get("upper"));
+		}
+
+		Map<String, Map<String, Object>> segmentIntervals = new LinkedHashMap<>();
+		List<Map<String, Object>> intervalList = JsonPath.read(dashboard, "$.proposed.segmentIntervals");
+		intervalList.forEach((interval) -> segmentIntervals.put((String) interval.get("group"), interval));
+		String[][] axes = { { "ageGroup", "연령대 " }, { "gender", "성별 " }, { "ageGroupGender", "연령대·성별 " } };
+		for (String[] axis : axes) {
+			List<Map<String, Object>> cells = JsonPath.read(dashboard, "$.segments." + axis[0]);
+			for (Map<String, Object> cell : cells) {
+				String prefix = axis[1] + cell.get("group") + " ";
+				expected.put(prefix + "고유 조회자 수", decimal(cell.get("uniqueViewers")));
+				expected.put(prefix + "고유 가상 구매자 수", decimal(cell.get("uniqueBuyers")));
+				putPercent(expected, prefix + "가상 구매 전환율(%)", cell.get("rate"));
+				Map<String, Object> interval = segmentIntervals.get((String) cell.get("group"));
+				if (!"ageGroupGender".equals(axis[0]) && interval != null) {
+					putPercent(expected, prefix + "가상 구매 전환율 95% 구간 하한(%)", interval.get("lower"));
+					putPercent(expected, prefix + "가상 구매 전환율 95% 구간 상한(%)", interval.get("upper"));
+				}
+			}
+		}
+		return expected;
+	}
+
+	private static List<String> expectedSmallSampleGroups(String dashboard) {
+		List<String> groups = new ArrayList<>();
+		String[][] axes = { { "ageGroup", "연령대 " }, { "gender", "성별 " }, { "ageGroupGender", "연령대·성별 " } };
+		for (String[] axis : axes) {
+			List<Map<String, Object>> cells = JsonPath.read(dashboard, "$.segments." + axis[0]);
+			for (Map<String, Object> cell : cells) {
+				if (Boolean.TRUE.equals(cell.get("smallSample"))) {
+					groups.add(axis[1] + cell.get("group"));
+				}
+			}
+		}
+		return groups;
+	}
+
+	/** 값이 있을 때만 퍼센트(×100)로 넣는다. JSON 숫자는 글자 그대로 옮겨 부동소수 오차를 피한다. */
+	private static void putPercent(Map<String, BigDecimal> expected, String name, Object ratio) {
+		if (ratio != null) {
+			expected.put(name, decimal(ratio).movePointRight(2));
+		}
+	}
+
+	private static BigDecimal decimal(Object jsonNumber) {
+		return new BigDecimal(String.valueOf(jsonNumber));
+	}
+
+	// ===== 준비 =====
+
+	private String dashboard(Owned owned, String from, String to) throws Exception {
+		MvcResult result = this.mvc
+			.perform(get("/api/v1/company/products/" + owned.product().id() + "/metrics")
+				.param("from", from)
+				.param("to", to)
+				.param("unit", "week")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + owned.token()))
+			.andReturn();
+		String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+		assertThat(result.getResponse().getStatus()).as(body).isEqualTo(200);
+		return body;
+	}
+
+	private Scenario scenario() {
+		int categoryId = this.data.insertLeafCategory("g");
+		for (int[] sample : PIE_CAKE) {
+			this.data.insertExistingProduct(categoryId, sample[0], BigDecimal.valueOf(sample[1]), "g");
+		}
+		UUID companyId = this.data.insertCompany();
+		TestProduct product = this.data.insertListedProduct(companyId, LISTED_AT, categoryId, 5000,
+				new BigDecimal("240"), "g");
+		Owned owned = new Owned(companyId, token(companyId), product);
+
+		List<UUID> consumers = new ArrayList<>();
+		List<UUID> twentiesFemale = viewAndBuy(product, 60, 6, OCT_28, AgeGroup.TWENTIES, Gender.FEMALE);
+		List<UUID> thirtiesFemale = viewAndBuy(product, 40, 24, NOV_3, AgeGroup.THIRTIES, Gender.FEMALE);
+		List<UUID> twentiesMale = viewAndBuy(product, 30, 3, NOV_3, AgeGroup.TWENTIES, Gender.MALE);
+		List<UUID> teensMale = viewAndBuy(product, 5, 0, NOV_4, AgeGroup.TEENS, Gender.MALE);
+		List<UUID> impressionOnly = this.data.insertConsumers(100);
+		for (List<UUID> group : List.of(twentiesFemale, thirtiesFemale, twentiesMale, teensMale, impressionOnly)) {
+			this.data.events(product, group, "impression", MetricsTestData.kst(NOV_3, LocalTime.of(11, 0)));
+			consumers.addAll(group);
+		}
+		return new Scenario(owned, consumers);
+	}
+
+	/** 그 날 12:00 KST에 그 고객군 소비자 viewers명이 조회하고, 그중 buyers명이 13:00에 구매한다. */
+	private List<UUID> viewAndBuy(TestProduct product, int viewers, int buyers, LocalDate date, AgeGroup ageGroup,
+			Gender gender) {
+		List<UUID> consumers = this.data.insertConsumers(viewers, ageGroup, gender);
+		this.data.events(product, consumers, "product_view", MetricsTestData.kst(date, LocalTime.NOON));
+		if (buyers > 0) {
+			this.data.purchases(product, consumers.subList(0, buyers), MetricsTestData.kst(date, LocalTime.of(13, 0)));
+		}
+		return consumers;
+	}
+
+	private record Scenario(Owned owned, List<UUID> consumers) {
+	}
+
+}
