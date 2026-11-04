@@ -49,6 +49,10 @@ public enum ErrorCode {
 	// 카테고리 가격 참고 (API 명세서 §5 #10 오류 표). 없는 카테고리는 공통 NOT_FOUND, categoryId 형식 오류는 공통 INVALID_INPUT.
 	NOT_LEAF_CATEGORY(HttpStatus.BAD_REQUEST, "세부 카테고리(depth 3)가 아닙니다. 가격 참고 정보는 세부 카테고리에서만 볼 수 있습니다."),
 
+	// 1차 아이디어 분석 접수 (API 명세서 §6 POST /idea-analyses, ROC-195). 이름·문구는 AI 서버(ai#72)의 같은 코드와 같다.
+	// 앞뒤 공백을 지운 뒤 비었으면 이 코드, 200자를 넘으면 INVALID_INPUT(fields oneLiner).
+	ONE_LINER_REQUIRED(HttpStatus.BAD_REQUEST, "한 줄 소개를 입력해 주세요."),
+
 	// 상품 등록 건·수정본 (API 명세서 §6). 다른 기업의 등록 건은 FORBIDDEN_COMPANY.
 	INVALID_ENTRY_PATH(HttpStatus.BAD_REQUEST, "등록 경로 값이 올바르지 않습니다."),
 	DRAFT_NOT_FOUND(HttpStatus.NOT_FOUND, "등록 건을 찾을 수 없습니다."),
