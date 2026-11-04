@@ -297,12 +297,14 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 - **호출 전 권한 확인(자사 상품인지 등)은 부르는 쪽 책임입니다.** 클라이언트는 확인하지 않습니다.
 - 모든 요청에 `X-Request-Id`(인자로 받은 requestId, 백그라운드 스레드에서도 쓰도록 요청에서 꺼내 넘깁니다. 비면 새로 만들고 WARN), `Accept: application/json`, 토큰이 있으면 `Authorization: Bearer`를 싣습니다. 토큰 값은 로그·예외에 남지 않습니다.
 - 연결 3초·응답 5초(`rocket.ai.connect-timeout`·`read-timeout`), **재시도하지 않습니다**(ADR-014. 접수 POST를 다시 보내면 같은 작업이 둘 생김).
+- `path`·`jobId`에 사용자 입력을 그대로 넣지 않습니다. `path`는 `/`로 시작하고 `?`·`#`·`..`가 없어야 하고, `jobId`는 `[A-Za-z0-9_-]{1,64}`만 받으며 어기면 `IllegalArgumentException`입니다. `AI_BASE_URL`이 `/ai/v1`로 끝나거나 userinfo·query·fragment가 있으면 기동하지 않습니다.
+- AI 오류의 `message`는 500자, `details`는 8KB·중첩 5단계까지만 전달하고(넘으면 `traceId`·`attempts`만), FAILED 작업의 `error`에도 같습니다.
 
 | AI 서버 응답·상황 | backend 응답 |
 |---|---|
 | 공통 오류 형식의 4xx·5xx(400, 404 `JOB_NOT_FOUND`, 503 `AI_BUDGET_EXCEEDED` 등) | 같은 상태·`code`·`message`·`details`(`requestId`는 backend 값). `ForwardedErrorException` |
 | AI의 401·403(서비스 간 인증 실패) | 503 `AI_UNAVAILABLE`(원래 상태·code는 서버 WARN 로그) |
-| 연결 실패, 주소 미설정, 형식을 알 수 없는 응답(JSON 아님·`error` 없음·모르는 `status`) | 503 `AI_UNAVAILABLE` |
+| 연결 실패, 주소 미설정, 형식을 알 수 없는 응답(JSON 아님·`error` 없음·모르는 `status`·요청과 다른 `jobId`·리다이렉트) | 503 `AI_UNAVAILABLE` |
 | 응답 시간 초과 | 504 `AI_TIMEOUT` |
 
 ## 오류 응답

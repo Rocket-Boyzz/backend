@@ -89,7 +89,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | 호출 주소 | Base `/ai/v1` | 환경변수 `AI_BASE_URL`은 서버 주소만(`/ai/v1` 제외), 경로 접두어 `/ai/v1`은 코드가 붙임. 비어 있어도 기동하고 AI 호출만 503 `AI_UNAVAILABLE` | 〃 |
 | 401(서비스 간 인증 실패) | 오류 표 401에 "서비스 간 인증 실패" 포함, 브라우저에 전달하는지 없음 | AI의 401·403은 503 `AI_UNAVAILABLE`로 바꿔 브라우저에 보냄(사용자 로그인 문제와 구분). 원래 상태·code는 서버 WARN 로그 | 〃 |
 | 504 코드 이름 | 504 "처리 시간 초과"(코드 이름 없음) | 응답 시간 초과는 504 `AI_TIMEOUT`(이름은 제안). 연결 3초·응답 5초(제안값), 재시도 없음 | 〃 |
-| AI 오류 전달 | "AI 서버 오류는 같은 code로 전달" | 공통 오류 형식의 4xx·5xx는 상태·code·message·details 그대로 전달(`requestId`는 backend 값). 형식을 알 수 없는 응답은 503 `AI_UNAVAILABLE`. `code`는 대문자·숫자·밑줄 64자 이하만 인정 | 〃 |
+| AI 오류 전달 | "AI 서버 오류는 같은 code로 전달" | 공통 오류 형식의 4xx·5xx는 상태·code·message·details 그대로 전달(`requestId`는 backend 값). 형식을 알 수 없는 응답은 503 `AI_UNAVAILABLE`. `code`는 대문자·숫자·밑줄 64자 이하만 인정. `message`는 500자, `details`는 8KB·중첩 5단계까지(넘으면 `traceId`·`attempts`만). AI의 400 `INVALID_INPUT`은 backend 요청 버그라 ROC-186에서 사용자 오류로 바꿀지 정함 | 〃 |
 | 작업 `status` | `CREATED`·`RUNNING`·`COMPLETED`·`FAILED` | 이 네 값만 받고 모르는 값은 형식 이상(503 `AI_UNAVAILABLE`). `attempts`는 있으면 읽고 없으면 `null`, `statusUrl`은 읽지 않음(ai 구현 a2e71cc와 명세 초안의 필드 차이 확인 필요) | 〃 |
 
 ### 공통 ADR (4390926)
