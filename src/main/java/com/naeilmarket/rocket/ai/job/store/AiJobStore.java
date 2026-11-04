@@ -117,8 +117,10 @@ public class AiJobStore {
 		if (entry == null) {
 			return Optional.empty();
 		}
+		AiJobStatus previousStatus = entry.status;
+		String previousTraceId = entry.traceId;
 		if (!StoredAiJob.isActive(entry.status)) {
-			return Optional.of(new Update(entry.snapshot(), false));
+			return Optional.of(new Update(entry.snapshot(), false, previousStatus, previousTraceId));
 		}
 		entry.status = ai.status();
 		if (ai.traceId() != null) {
@@ -134,7 +136,8 @@ public class AiJobStore {
 			entry.error = ai.error();
 		}
 		// 진행 중에서 FAILED로 바뀌는 것은 작업당 한 번뿐이라, 이 값이 true인 호출이 운영자 알림을 한 번만 보낸다.
-		return Optional.of(new Update(entry.snapshot(), ai.status() == AiJobStatus.FAILED));
+		return Optional.of(new Update(entry.snapshot(), ai.status() == AiJobStatus.FAILED, previousStatus,
+				previousTraceId));
 	}
 
 	/** 작업을 지운다. 없으면 아무것도 하지 않는다. */
@@ -180,8 +183,11 @@ public class AiJobStore {
 	 * {@link #apply}의 결과.
 	 * @param job 갱신한 뒤의 작업
 	 * @param newlyFailed 이 호출에서 진행 중이던 작업이 처음 {@code FAILED}가 됐는지
+	 * @param previousStatus 이 호출이 바꾸기 전 상태. 같은 잠금 안에서 읽어, 동시에 갱신해도 바뀐 것을 처음 반영한 호출만 {@code job}과 다르다
+	 * (ROC-118 {@code AI_JOB_UPDATED})
+	 * @param previousTraceId 이 호출이 바꾸기 전 traceId. 몰랐으면 {@code null}
 	 */
-	public record Update(StoredAiJob job, boolean newlyFailed) {
+	public record Update(StoredAiJob job, boolean newlyFailed, AiJobStatus previousStatus, String previousTraceId) {
 
 	}
 

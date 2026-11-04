@@ -22,6 +22,7 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
 import com.naeilmarket.rocket.ai.client.AiServerClient;
 import com.naeilmarket.rocket.ai.job.service.AiJobFailure;
 import com.naeilmarket.rocket.ai.job.service.AiJobFailureNotifier;
+import com.naeilmarket.rocket.ai.job.service.AiJobLog;
 import com.naeilmarket.rocket.ai.job.store.AiJobStore;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
 import com.naeilmarket.rocket.category.entity.Category;
@@ -53,6 +54,7 @@ import com.naeilmarket.rocket.ideaanalysis.dto.IdeaAnalysisRequest;
  * 같다). 그 밖의 AI 오류는 그대로 전달한다. 실패하면 보관하지 않는다.</li>
  * <li>접수 응답부터 {@code FAILED}면 여기서 운영자 알림을 한 번 보낸다(설명 초안과 같다).</li>
  * <li>한 줄 소개는 결과에 다시 붙이려고 서버 메모리({@link IdeaAnalysisRecords})에만 둔다. 로그에 남기지 않는다.</li>
+ * <li>보관한 직후 {@code AI_JOB_ACCEPTED}를 jobId·requestId·내부 상태({@code WAITING} 그대로)와 함께 남긴다({@link AiJobLog}, ROC-118).</li>
  * </ul>
  */
 @Service
@@ -128,6 +130,7 @@ public class IdeaAnalysisService {
 						requestId);
 				return new BusinessException(ErrorCode.AI_UNAVAILABLE);
 			});
+		AiJobLog.accepted(stored, requestId);
 		this.records.add(stored.jobId(), oneLiner);
 		if (stored.status() == AiJobStatus.FAILED) {
 			notifyFailedAtAcceptance(stored, requestId);

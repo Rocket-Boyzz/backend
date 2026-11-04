@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import com.naeilmarket.rocket.ai.client.AiJobAccepted;
 import com.naeilmarket.rocket.ai.client.AiServerClient;
+import com.naeilmarket.rocket.ai.job.service.AiJobLog;
 import com.naeilmarket.rocket.ai.job.service.AiJobService;
 import com.naeilmarket.rocket.ai.job.store.AiJobStore;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
@@ -61,6 +62,8 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * <li>AI 접수가 실패하면 보관소에 아무것도 남기지 않는다. AI의 오류는 그대로 전달하되(상태·code·message·details), 400 {@code INVALID_INPUT}은
  * backend가 AI에 보낸 요청이 잘못된 것이므로 500 {@code INTERNAL_ERROR}로 바꾸고 AI 원문은 ERROR 로그에만 남긴다.</li>
  * <li>보관소가 진행 중 작업만으로 꽉 찼으면 AI를 부르기 전에 503 {@code AI_UNAVAILABLE}로 거절한다.</li>
+ * <li>보관한 직후 {@code AI_JOB_ACCEPTED}, 진행 중 작업을 돌려줄 때 {@code AI_JOB_REUSED}를 jobId·requestId와 함께 남긴다({@link AiJobLog},
+ * ROC-118).</li>
  * <li>DB 연결을 AI 호출·잠금 대기 동안 잡지 않는다(이 서비스에는 트랜잭션이 없다. 지표 계산은 {@link ProductMetricsService}가 자기 트랜잭션 안에서 끝내고
  * 돌아온 뒤에 잠금·AI 호출을 한다).</li>
  * </ul>
@@ -143,6 +146,7 @@ public class InsightService {
 			if (active.isPresent()) {
 				Optional<StoredAiJob> reusable = reuseIfStillActive(active.get(), requestId);
 				if (reusable.isPresent()) {
+					AiJobLog.reused(reusable.get(), requestId);
 					return response(reusable.get());
 				}
 			}
@@ -159,6 +163,7 @@ public class InsightService {
 							requestId);
 					return new BusinessException(ErrorCode.AI_UNAVAILABLE);
 				});
+			AiJobLog.accepted(stored, requestId);
 			return response(stored);
 		}
 		finally {

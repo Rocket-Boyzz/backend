@@ -373,7 +373,9 @@ API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GE
 | 4xx 오류 응답(Security 단계 401·403 포함) | WARN `GlobalExceptionHandler` | `code=PRODUCT_NOT_FOUND reason=상품을 찾을 수 없습니다.`, 검증 오류는 `code=INVALID_INPUT reason=MethodArgumentNotValidException fields=[name]` |
 | 5xx 오류 응답 | ERROR `GlobalExceptionHandler` + 스택 | `code=INTERNAL_ERROR Unhandled exception`, 업무 오류는 `code=UPLOAD_FAILED reason=…` |
 | 예외 처리기에 닿기 전 필터에서 난 예외 | ERROR `AccessLogFilter` + 스택 | `Request failed outside the exception handler`, 접근 로그는 500 |
-| AI 작업이 `FAILED`가 된 것을 처음 확인했을 때(운영자 알림, ROC-186) | ERROR `LoggingAiJobFailureNotifier`(스택 없음, 작업당 한 번) | `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`. 기업·상품·소비자 ID·지표 값·AI 메시지는 남기지 않음 |
+| AI 작업이 `FAILED`가 된 것을 처음 확인했을 때(운영자 알림, ROC-186) | ERROR `LoggingAiJobFailureNotifier`(스택 없음, 작업당 한 번) | `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`. 기업·상품·소비자 ID·지표 값·AI 메시지는 남기지 않음. 식별자 모양이 아닌 traceId는 `(unrecognized)`(ROC-118) |
+| AI 작업을 접수해 보관한 직후·인사이트가 진행 중 작업을 돌려줄 때(ROC-118) | INFO `AiJobLog` | `AI_JOB_ACCEPTED jobId=… type=… status=… requestId=…`, 재사용은 `AI_JOB_REUSED`(같은 필드) |
+| 작업 조회 갱신으로 상태나 traceId가 바뀌었을 때만(ROC-118, 2초 폴링마다 남기지 않음) | INFO `AiJobLog` | `AI_JOB_UPDATED jobId=… type=… from=RUNNING to=COMPLETED traceId=… requestId=…`(그 조회의 requestId, 내부 상태 `WAITING`도 그대로, FAILED면 traceId가 없을 때 오류 details의 값). 식별자 모양이 아닌 traceId는 `(unrecognized)` |
 | AI가 인사이트 접수를 400 `INVALID_INPUT`으로 거절(backend 요청 버그, ROC-186) | ERROR `InsightService` + 이어서 `GlobalExceptionHandler` 500 | AI의 `message`·`details`는 이 로그에만 남고 응답에는 없음 |
 
 ```
@@ -404,6 +406,16 @@ grep "\[req_25772636bf21\]" app.log
 ```
 
 - 들어온 `X-Request-Id`는 쓰지 않고 요청마다 새로 만듭니다.
+
+**AI 작업 찾기 (requestId → jobId → traceId, ROC-118)** 결정 기록: `docs/adr/2026-11-05-ai-job-request-log.md`.
+1. 접수 응답의 requestId로 `AI_JOB_ACCEPTED`(인사이트 재접수면 `AI_JOB_REUSED`)를 찾아 `jobId`를 얻습니다.
+2. `jobId=<jobId> `로 `AI_JOB_UPDATED`(상태 전이·traceId·각 조회의 requestId)와 `AI_JOB_FAILED`, 1차 분석 네이버 단계 로그를 찾습니다. 조회 requestId는 접수 때와 다른 값입니다.
+3. `traceId`로 LangSmith·AI 서버 로그를 찾습니다. AI 서버에는 같은 requestId가 `X-Request-Id`로 갑니다.
+
+```bash
+grep "AI_JOB_ACCEPTED.*requestId=req_25772636bf21" app.log
+grep "jobId=job-7f3c… " app.log
+```
 
 ## 구조
 
@@ -468,7 +480,7 @@ src/main/java/com/naeilmarket/rocket/
 │                                            응답 AiJobAccepted·AiJob·AiJobError·AiJobStatus. 권한 확인은 부르는 쪽, 재시도 없음
 ├── ai/job/                                  AI 작업 조회 API와 서버 메모리 보관(ROC-186, docs/adr/2026-11-04-insight-jobs.md)
 │   ├── controller/ · dto/                   AiJobController(GET /ai-jobs/{jobId}), AiJobResponse
-│   ├── service/                             소유 확인·진행 중 작업만 AI에 물어 갱신(AiJobService, 종류별 후처리 AiJobProgressHandler), 운영자 알림 지점(AiJobFailureNotifier, 구조화 로그 구현 LoggingAiJobFailureNotifier)
+│   ├── service/                             소유 확인·진행 중 작업만 AI에 물어 갱신(AiJobService, 종류별 후처리 AiJobProgressHandler), 운영자 알림 지점(AiJobFailureNotifier, 구조화 로그 구현 LoggingAiJobFailureNotifier), 접수·재사용·갱신 INFO 로그 형식(AiJobLog, ROC-118)
 │   └── store/                               메모리 보관소(AiJobStore: 접수 기준 TTL·상한·갱신 규칙, StoredAiJob 사본), 설정 AiJobProperties(rocket.ai.jobs.*)
 ├── insight/                                 AI 인사이트 접수(ROC-186)와 AI 입력(ROC-187). controller/InsightController, dto/InsightAcceptedResponse·AiInsightInput,
 │                                            service/InsightService(확인 순서·기간 정규화·대시보드 계산 한 번·NO_DATA·같은 기업·상품·기간 중복 방지·AI 접수),

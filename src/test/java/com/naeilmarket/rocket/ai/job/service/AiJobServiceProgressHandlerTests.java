@@ -113,6 +113,25 @@ class AiJobServiceProgressHandlerTests {
 		assertThat(this.store.find(idea.jobId())).isEmpty();
 	}
 
+	@Test
+	@DisplayName("ROC-118: 갱신으로 상태가 바뀌면(WAITING 포함) AI_JOB_UPDATED를 한 번 남기고, 그대로면 남기지 않는다. 식별자 모양이 아닌 traceId는 (unrecognized)다")
+	void updatedLogOnlyOnChange(CapturedOutput output) {
+		StoredAiJob job = add("idea_analysis");
+		String path = "/ai/v1/jobs/" + job.jobId();
+		this.ai.respond("GET", path, 200, "{\"jobId\":\"" + job.jobId()
+				+ "\",\"type\":\"idea_analysis\",\"status\":\"WAITING\",\"traceId\":\"bad trace\\nAI_JOB_FAKE\",\"result\":{}}");
+
+		this.service.refresh(job, "req_00000000000a");
+		this.service.refresh(this.store.find(job.jobId()).orElseThrow(), "req_00000000000b");
+
+		String all = output.getAll();
+		assertThat(all).contains("AI_JOB_UPDATED jobId=" + job.jobId()
+				+ " type=idea_analysis from=CREATED to=WAITING traceId=(unrecognized) requestId=req_00000000000a");
+		assertThat(all.lines().filter((line) -> line.contains("AI_JOB_UPDATED jobId=" + job.jobId() + " ")))
+			.hasSize(1);
+		assertThat(all).doesNotContain("AI_JOB_FAKE");
+	}
+
 	private StoredAiJob add(String type) {
 		String jobId = "job-" + UUID.randomUUID();
 		return this.store.add(jobId, type, UUID.randomUUID(), "k-" + jobId, AiJobStatus.CREATED).orElseThrow();
