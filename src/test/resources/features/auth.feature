@@ -5,7 +5,7 @@ Feature: 권한 분리
 
   # 서버 확인용으로 나눈 시나리오. 접근 권한 없음 화면은 위 시나리오(@FE @E2E)가 확인한다
   # 메모: API 경로는 API 명세 기준. 기업 대시보드는 그 기업의 상품으로 요청한다
-  @TC-AUTH-006 @P0 @FR-003 @BE @todo
+  @TC-AUTH-006 @P0 @FR-003 @BE
   Scenario Outline: 계정 유형에 맞지 않는 API를 요청하면 거부한다
     Given <역할> 계정으로 로그인해 있고
     When <기능> API를 요청하면
@@ -18,7 +18,7 @@ Feature: 권한 분리
       | 기업   | 운영자 요청 목록 조회 |
       | 운영자 | 기업 대시보드 조회    |
 
-  @TC-AUTH-006 @P0 @FR-003 @BE @todo
+  @TC-AUTH-006 @P0 @FR-003 @BE
   Scenario Outline: 계정 유형에 맞는 API는 요청할 수 있다
     Given <역할> 계정으로 로그인해 있고
     When <기능> API를 요청하면
