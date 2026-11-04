@@ -65,14 +65,48 @@ class ForwardedErrorApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-185: 전달한 오류는 4xx면 WARN, 5xx면 ERROR로 code와 상태를 남긴다(AI가 쓴 message는 남기지 않는다)")
-	void logsCodeAndStatus(CapturedOutput output) throws Exception {
+	@DisplayName("ROC-185: 전달한 오류는 4xx·5xx 모두 WARN 한 줄로 status·code·requestId만 남긴다(스택·AI가 쓴 message는 남기지 않는다)")
+	void logsForwardedErrorsAsOneWarnLine(CapturedOutput output) throws Exception {
 		this.mvc.perform(get("/test/forwarded/404")).andExpect(status().isNotFound());
-		assertThat(output.getAll()).contains("WARN").contains("code=JOB_NOT_FOUND").contains("status=404");
-
 		this.mvc.perform(get("/test/forwarded/503")).andExpect(status().isServiceUnavailable());
-		assertThat(output.getAll()).contains("ERROR").contains("code=AI_BUDGET_EXCEEDED").contains("status=503");
-		assertThat(output.getAll()).doesNotContain("작업이 없거나 보관 기간이 지났습니다.");
+
+		assertThat(output.getAll()).contains("WARN")
+			.contains("code=JOB_NOT_FOUND")
+			.contains("status=404")
+			.contains("code=AI_BUDGET_EXCEEDED")
+			.contains("status=503")
+			.contains("requestId=req_")
+			.doesNotContain("ERROR")
+			.doesNotContain("\tat ")
+			.doesNotContain("작업이 없거나 보관 기간이 지났습니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-185: backend가 만든 AI_UNAVAILABLE·AI_TIMEOUT도 클라이언트가 원인을 남겼으므로 ERROR 스택 없이 WARN 한 줄이다")
+	void logsAiGatewayErrorsAsOneWarnLine(CapturedOutput output) throws Exception {
+		this.mvc.perform(get("/test/business/AI_UNAVAILABLE")).andExpect(status().isServiceUnavailable());
+		this.mvc.perform(get("/test/business/AI_TIMEOUT")).andExpect(status().isGatewayTimeout());
+
+		assertThat(output.getAll()).contains("WARN")
+			.contains("code=AI_UNAVAILABLE")
+			.contains("status=503")
+			.contains("code=AI_TIMEOUT")
+			.contains("status=504")
+			.contains("requestId=req_")
+			.doesNotContain("ERROR")
+			.doesNotContain("\tat ");
+	}
+
+	@Test
+	@DisplayName("ROC-185: 그 밖의 5xx(INTERNAL_ERROR·UPLOAD_FAILED)는 그대로 ERROR와 스택을 남긴다")
+	void otherServerErrorsStillLogErrorWithStack(CapturedOutput output) throws Exception {
+		this.mvc.perform(get("/test/business/INTERNAL_ERROR")).andExpect(status().isInternalServerError());
+		this.mvc.perform(get("/test/business/UPLOAD_FAILED")).andExpect(status().isBadGateway());
+
+		assertThat(output.getAll()).contains("ERROR")
+			.contains("code=INTERNAL_ERROR")
+			.contains("code=UPLOAD_FAILED")
+			.contains("\tat ");
 	}
 
 	@Test

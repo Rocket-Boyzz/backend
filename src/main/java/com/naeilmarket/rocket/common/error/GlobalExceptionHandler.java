@@ -42,7 +42,12 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(BusinessException.class)
 	ResponseEntity<ErrorResponse> handleBusiness(BusinessException ex, HttpServletRequest request) {
 		ErrorCode code = ex.getErrorCode();
-		if (code.status().is5xxServerError()) {
+		if (isUpstreamFailure(code)) {
+			// AI 서버 호출 실패는 클라이언트가 이미 원인(연결·시간 초과·형식 이상)을 WARN으로 남겼다. 스택 없이 한 줄만 남긴다.
+			logger.warn("code={} status={} requestId={}", code.name(), code.status().value(),
+					RequestIdFilter.currentRequestId(request));
+		}
+		else if (code.status().is5xxServerError()) {
 			logger.error("code={} reason={}", code.name(), ex.getMessage(), ex);
 		}
 		else {
@@ -57,13 +62,14 @@ public class GlobalExceptionHandler {
 	 */
 	@ExceptionHandler(ForwardedErrorException.class)
 	ResponseEntity<ErrorResponse> handleForwarded(ForwardedErrorException ex, HttpServletRequest request) {
-		if (ex.getStatus().is5xxServerError()) {
-			logger.error("code={} status={} reason=forwarded from upstream", ex.getCode(), ex.getStatus().value());
-		}
-		else {
-			logger.warn("code={} status={} reason=forwarded from upstream", ex.getCode(), ex.getStatus().value());
-		}
+		// 4xx·5xx 모두 WARN 한 줄이다. 상대 서버가 정한 오류를 그대로 전달하는 것이라 이 서버의 장애가 아니다.
+		logger.warn("code={} status={} requestId={} reason=forwarded from upstream", ex.getCode(),
+				ex.getStatus().value(), RequestIdFilter.currentRequestId(request));
 		return respond(ex.getStatus(), ex.getCode(), ex.getMessage(), ex.getDetails(), request);
+	}
+
+	private static boolean isUpstreamFailure(ErrorCode code) {
+		return code == ErrorCode.AI_UNAVAILABLE || code == ErrorCode.AI_TIMEOUT;
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
