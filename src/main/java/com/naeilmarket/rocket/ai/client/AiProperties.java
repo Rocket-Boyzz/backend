@@ -15,8 +15,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * 둘 다 비어 있어도 애플리케이션은 기동한다. 주소가 비어 있으면 AI 호출 때만 503 {@code AI_UNAVAILABLE}로 실패하고,
  * 토큰이 비어 있으면 {@code Authorization} 헤더를 보내지 않는다. 토큰 값은 이 객체의 문자열 표현·오류 메시지에 넣지 않는다.
  *
- * @param baseUrl AI 서버 주소(예: {@code http://ai.internal:8000}). API 경로 접두어 {@code /ai/v1}은 포함하지 않는다.
- * 앞뒤 공백과 끝의 {@code /}는 지운다. 비어 있으면 AI를 쓰지 않는 환경이다
+ * @param baseUrl AI 서버 주소(예: {@code http://ai.internal:8000}). API 경로 접두어 {@code /ai/v1}은 포함하지 않는다
+ * ({@code /ai/v1}로 끝나면 기동하지 않는다. 프록시 접두 경로 {@code /gateway} 등은 허용). userinfo·query·fragment가 있으면
+ * 기동하지 않는다. 앞뒤 공백과 끝의 {@code /}는 지운다. 비어 있으면 AI를 쓰지 않는 환경이다
  * @param serviceToken 서비스 간 인증 토큰(방식 미정, 명세서 예시는 Bearer). 서버에만 둔다
  * @param connectTimeout 연결 제한 시간
  * @param readTimeout 요청을 보낸 뒤 응답(헤더·본문)을 모두 받기까지의 제한 시간. 넘으면 504 {@code AI_TIMEOUT}
@@ -24,6 +25,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties(prefix = "rocket.ai")
 public record AiProperties(@DefaultValue("") String baseUrl, @DefaultValue("") String serviceToken,
 		@DefaultValue("3s") Duration connectTimeout, @DefaultValue("5s") Duration readTimeout) {
+
+	private static final String ABSOLUTE_URL_MESSAGE = "rocket.ai.base-url must be an absolute http(s) URL such as http://host:8000";
 
 	public AiProperties {
 		requirePositive(connectTimeout, "rocket.ai.connect-timeout");
@@ -50,6 +53,9 @@ public record AiProperties(@DefaultValue("") String baseUrl, @DefaultValue("") S
 		return !this.serviceToken.isEmpty();
 	}
 
+	/**
+	 * 주소 원문은 메시지에 넣지 않는다(userinfo 등 자격증명이 로그에 남지 않게). 어떤 규칙을 어겼는지만 알린다.
+	 */
 	private static String normalizeBaseUrl(String value) {
 		if (value == null || value.isBlank()) {
 			return "";
@@ -58,15 +64,26 @@ public record AiProperties(@DefaultValue("") String baseUrl, @DefaultValue("") S
 		while (normalized.endsWith("/")) {
 			normalized = normalized.substring(0, normalized.length() - 1);
 		}
+		URI uri;
 		try {
-			URI uri = new URI(normalized);
-			String scheme = (uri.getScheme() != null) ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
-			if ((!scheme.equals("http") && !scheme.equals("https")) || uri.getHost() == null) {
-				throw new IllegalStateException("rocket.ai.base-url must be an absolute http(s) URL such as http://host:8000");
-			}
+			uri = new URI(normalized);
 		}
 		catch (URISyntaxException ex) {
-			throw new IllegalStateException("rocket.ai.base-url must be an absolute http(s) URL such as http://host:8000");
+			throw new IllegalStateException(ABSOLUTE_URL_MESSAGE);
+		}
+		String scheme = (uri.getScheme() != null) ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+		if ((!scheme.equals("http") && !scheme.equals("https")) || uri.getHost() == null) {
+			throw new IllegalStateException(ABSOLUTE_URL_MESSAGE);
+		}
+		if (uri.getRawUserInfo() != null || normalized.contains("@") || normalized.contains("?")
+				|| normalized.contains("#")) {
+			throw new IllegalStateException(
+					"rocket.ai.base-url must not contain user info, query or fragment (the value is not shown)");
+		}
+		String path = (uri.getRawPath() != null) ? uri.getRawPath().toLowerCase(Locale.ROOT) : "";
+		if (path.endsWith(AiServerClient.API_PREFIX)) {
+			throw new IllegalStateException(
+					"AI_BASE_URL에는 서버 주소만 쓴다. /ai/v1은 코드가 붙인다(rocket.ai.base-url must not end with /ai/v1)");
 		}
 		return normalized;
 	}

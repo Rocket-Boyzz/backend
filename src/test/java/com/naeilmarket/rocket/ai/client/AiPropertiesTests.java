@@ -1,6 +1,7 @@
 package com.naeilmarket.rocket.ai.client;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -70,6 +71,37 @@ class AiPropertiesTests {
 			.isInstanceOf(IllegalStateException.class);
 		assertThatThrownBy(() -> new AiProperties("http://ai internal", "", Duration.ofSeconds(3), Duration.ofSeconds(5)))
 			.isInstanceOf(IllegalStateException.class);
+	}
+
+	@Test
+	@DisplayName("ROC-185: 주소가 /ai/v1로 끝나면 기동하지 않고, 메시지에 서버 주소만 쓰라고 안내한다(프록시 접두 경로는 허용)")
+	void rejectsAddressEndingWithApiPrefix() {
+		for (String url : List.of("http://ai.internal:8000/ai/v1", "http://ai.internal:8000/ai/v1/",
+				"http://ai.internal:8000/gateway/ai/v1", "http://ai.internal:8000/AI/V1")) {
+			assertThatThrownBy(() -> new AiProperties(url, "", Duration.ofSeconds(3), Duration.ofSeconds(5)))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("AI_BASE_URL")
+				.hasMessageContaining("/ai/v1")
+				.satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("ai.internal"));
+		}
+
+		assertThat(new AiProperties("http://ai.internal:8000/gateway", "", Duration.ofSeconds(3), Duration.ofSeconds(5))
+			.baseUrl()).isEqualTo("http://ai.internal:8000/gateway");
+		assertThat(new AiProperties("http://ai.internal:8000/ai/v10", "", Duration.ofSeconds(3), Duration.ofSeconds(5))
+			.baseUrl()).isEqualTo("http://ai.internal:8000/ai/v10");
+	}
+
+	@Test
+	@DisplayName("ROC-185: 주소에 userinfo·query·fragment가 있으면 기동하지 않고, 메시지에 주소 원문(자격증명)을 넣지 않는다")
+	void rejectsUserInfoQueryAndFragmentWithoutEchoingAddress() {
+		for (String url : List.of("http://user:s3cretpw@ai.internal:8000", "http://s3cretpw@ai.internal:8000/gateway",
+				"http://ai.internal:8000?key=s3cretpw", "http://ai.internal:8000/gateway?",
+				"http://ai.internal:8000#s3cretpw")) {
+			assertThatThrownBy(() -> new AiProperties(url, "", Duration.ofSeconds(3), Duration.ofSeconds(5)))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("rocket.ai.base-url")
+				.satisfies((ex) -> assertThat(ex.getMessage()).doesNotContain("s3cretpw").doesNotContain("ai.internal"));
+		}
 	}
 
 	@Test
