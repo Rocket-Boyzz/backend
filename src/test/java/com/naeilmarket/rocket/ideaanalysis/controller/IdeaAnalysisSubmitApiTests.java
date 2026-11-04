@@ -94,6 +94,20 @@ class IdeaAnalysisSubmitApiTests extends IdeaAnalysisApiTestSupport {
 				+ naverCode(withCode[2]) + "\"}");
 	}
 
+	@Test
+	@DisplayName("ROC-195: AI 접수 응답이 WAITING이어도 작업 조회와 같이 RUNNING으로 보인다")
+	void waitingAtAcceptanceLooksRunning() throws Exception {
+		UUID companyId = insertCompany();
+		insertLeafWithCode("봉지라면-" + UUID.randomUUID());
+		aiAccepts("WAITING");
+
+		this.mvc
+			.perform(as(post(IDEA_ANALYSES), companyId, AccountRole.COMPANY).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"oneLiner\":\"짜장 라면\"}"))
+			.andExpect(status().isAccepted())
+			.andExpect(jsonPath("$.status").value("RUNNING"));
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "{}", "{\"oneLiner\":null}", "{\"oneLiner\":\"\"}", "{\"oneLiner\":\"   \\n \"}" })
 	@DisplayName("ROC-195: 한 줄 소개가 없거나 공백뿐이면 400 ONE_LINER_REQUIRED이고 AI를 부르지 않는다")

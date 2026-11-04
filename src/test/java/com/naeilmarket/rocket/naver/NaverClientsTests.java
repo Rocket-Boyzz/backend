@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.naver;
 
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -213,6 +214,35 @@ class NaverClientsTests {
 		assertThat(sent.header("X-Customer")).isEqualTo(CUSTOMER);
 		assertThat(sent.header("X-Signature")).isEqualTo(hmac(SECRET_KEY, timestamp + ".GET./keywordstool"));
 		assertThat(sent.headers().values()).doesNotContain(SECRET_KEY);
+	}
+
+	@Test
+	@DisplayName("ROC-195: 힌트는 URI 변수로 엄격하게 인코딩한다({·}·+·% 그대로 퍼센트 인코딩, + → %2B). 공백·쉼표는 빼고 예외 없이 보낸다")
+	void hintsAreStrictlyEncoded() {
+		this.naver.respond("GET", NaverSearchAdClient.KEYWORDS_TOOL_PATH, 200, "{\"keywordList\":[]}");
+		NaverSearchAdClient client = new NaverSearchAdClient(properties(Duration.ofSeconds(5), true, true),
+				Clock.fixed(NOW, ZoneOffset.UTC));
+
+		NaverResult<List<KeywordVolume>> result = client
+			.keywordVolumes(List.of("{신상}", "1+1", "a,b", "50%", "트러플 라면"), REQUEST_ID);
+
+		assertThat(result.isOk()).isTrue();
+		RecordedRequest sent = this.naver.requests().get(0);
+		String expected = String.join(",", List.of("{신상}", "1+1", "ab", "50%", "트러플라면")
+			.stream()
+			.map((hint) -> URLEncoder.encode(hint, StandardCharsets.UTF_8))
+			.toList());
+		assertThat(sent.rawQuery()).isEqualTo("hintKeywords=" + expected + "&showDetail=1");
+		assertThat(sent.rawQuery()).contains("1%2B1", "%7B", "50%25");
+		assertThat(sent.queryParam("hintKeywords")).isEqualTo("{신상},1+1,ab,50%,트러플라면");
+	}
+
+	@Test
+	@DisplayName("ROC-195: 힌트 정리는 공백·쉼표만 빼고, 한글 음절·영문·숫자만 남는 낱말만 검색광고에 보낼 수 있다")
+	void hintRules() {
+		assertThat(NaverSearchAdClient.normalizeHint(" 트러플 짜장, 라면 ")).isEqualTo("트러플짜장라면");
+		assertThat(NaverSearchAdClient.isSupportedHint("트러플Bagel123")).isTrue();
+		assertThat(List.of("{신상}", "1+1", "50%", "a&b", "ㅋㅋ", "")).noneMatch(NaverSearchAdClient::isSupportedHint);
 	}
 
 	@Test

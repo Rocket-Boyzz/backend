@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -18,10 +19,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MvcResult;
 
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
+import com.naeilmarket.rocket.ideaanalysis.service.IdeaAnalysisRecords;
+import com.naeilmarket.rocket.ideaanalysis.service.IdeaAnalysisRecords.NaverStage;
 import com.naeilmarket.rocket.support.FakeAiServer;
 import com.naeilmarket.rocket.support.FakeNaverServer;
 
@@ -54,6 +58,9 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 
 	private static final String FOOD = "50000006";
 
+	@Autowired
+	private IdeaAnalysisRecords records;
+
 	private UUID companyId;
 
 	private int[] tree;
@@ -85,6 +92,7 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 		String requestId = poll.getResponse().getHeader(RequestIdFilter.HEADER);
 
 		FakeAiServer.RecordedRequest submitted = await(() -> naverResults(jobId), 1).get(0);
+		awaitStage(jobId, NaverStage.SUBMITTED);
 		assertThat(submitted.header(RequestIdFilter.HEADER)).isEqualTo(requestId);
 		assertThat(JSON.readTree(submitted.body())).isEqualTo(JSON.readTree(expectedNaverResults()));
 
@@ -117,10 +125,10 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 		assertThat(searchAd.get(0).header("X-Signature"))
 			.isEqualTo(hmac("test-searchad-secret", timestamp + ".GET./keywordstool"));
 
-		// 이미 보낸 작업은 다시 조회돼도 네이버·제출을 반복하지 않는다.
+		// 이미 보낸 작업(SUBMITTED)은 다시 조회돼도 단계를 시작하지 않는다. 시작하지 않으므로 기다릴 백그라운드 작업도 없다.
 		this.mvc.perform(as(get(AI_JOBS + jobId), this.companyId, AccountRole.COMPANY))
 			.andExpect(jsonPath("$.status").value("RUNNING"));
-		Thread.sleep(300);
+		assertThat(this.records.stage(jobId)).contains(NaverStage.SUBMITTED);
 		assertThat(naverResults(jobId)).hasSize(1);
 		assertThat(this.naver.requests("POST", DATALAB_KEYWORDS)).hasSize(2);
 
@@ -182,7 +190,7 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 		}
 
 		await(() -> naverResults(jobId), 1);
-		Thread.sleep(300);
+		awaitStage(jobId, NaverStage.SUBMITTED);
 		assertThat(naverResults(jobId)).hasSize(1);
 		// 요소 한 요청 + 합성어 한 요청
 		assertThat(this.naver.requests("POST", DATALAB_KEYWORDS)).hasSize(2);
@@ -203,6 +211,7 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 			.andExpect(jsonPath("$.status").value("RUNNING"));
 
 		JsonNode body = JSON.readTree(await(() -> naverResults(jobId), 1).get(0).body());
+		awaitStage(jobId, NaverStage.SUBMITTED);
 		for (JsonNode item : body.get("groups").get(0).get("items")) {
 			assertThat(item.get("status").stringValue()).isEqualTo("failed");
 			assertThat(item.get("errorCode").stringValue()).isEqualTo("HTTP_ERROR");
@@ -232,15 +241,24 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 		this.mvc.perform(as(get(AI_JOBS + jobId), this.companyId, AccountRole.COMPANY))
 			.andExpect(jsonPath("$.status").value("RUNNING"));
 		String firstBody = await(() -> naverResults(jobId), 1).get(0).body();
+		awaitStage(jobId, NaverStage.NOT_STARTED);
 		int datalabCalls = this.naver.requests().size();
-		Thread.sleep(200);
-
 		this.ai.respond("POST", naverResultsPath(jobId), 202,
 				"{\"jobId\":\"" + jobId + "\",\"type\":\"idea_analysis\",\"status\":\"RUNNING\"}");
+
+		// 첫 실패 뒤 4초 전의 조회는 아무것도 하지 않는다(시작하지 않으므로 기다릴 백그라운드 작업이 없다).
+		this.clock.fixAt(NOW.plusSeconds(3));
+		this.mvc.perform(as(get(AI_JOBS + jobId), this.companyId, AccountRole.COMPANY))
+			.andExpect(jsonPath("$.status").value("RUNNING"));
+		assertThat(this.records.stage(jobId)).contains(NaverStage.NOT_STARTED);
+		assertThat(naverResults(jobId)).hasSize(1);
+
+		this.clock.fixAt(NOW.plusSeconds(4));
 		this.mvc.perform(as(get(AI_JOBS + jobId), this.companyId, AccountRole.COMPANY))
 			.andExpect(jsonPath("$.status").value("RUNNING"));
 
 		List<FakeAiServer.RecordedRequest> sent = await(() -> naverResults(jobId), 2);
+		awaitStage(jobId, NaverStage.SUBMITTED);
 		assertThat(sent.get(1).body()).isEqualTo(firstBody);
 		assertThat(this.naver.requests()).hasSize(datalabCalls);
 	}
@@ -256,11 +274,12 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 		this.mvc.perform(as(get(AI_JOBS + jobId), this.companyId, AccountRole.COMPANY))
 			.andExpect(jsonPath("$.status").value("RUNNING"));
 		await(() -> naverResults(jobId), 1);
+		awaitStage(jobId, NaverStage.SUBMITTED);
 		int naverCalls = this.naver.requests().size();
 
 		this.mvc.perform(as(get(AI_JOBS + jobId), this.companyId, AccountRole.COMPANY))
 			.andExpect(jsonPath("$.status").value("RUNNING"));
-		Thread.sleep(300);
+		assertThat(this.records.stage(jobId)).contains(NaverStage.SUBMITTED);
 		assertThat(naverResults(jobId)).hasSize(1);
 		assertThat(this.naver.requests()).hasSize(naverCalls);
 	}
@@ -375,6 +394,15 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 				  {"term":"트러플봉지라면","kind":"compound","status":"ok","monthlyPc":"< 10","monthlyMobile":"< 10"},
 				  {"term":"짜장라면","kind":"compound","status":"no_data"}]}
 				""".formatted(this.leafName);
+	}
+
+	/** 네이버 단계가 이 단계가 될 때까지 기다린다(백그라운드 작업이 끝났다는 뜻). 5초 안에 안 되면 실패다. */
+	private void awaitStage(String jobId, NaverStage expected) throws InterruptedException {
+		long deadline = System.nanoTime() + 5_000_000_000L;
+		while (!this.records.stage(jobId).equals(Optional.of(expected)) && System.nanoTime() < deadline) {
+			Thread.sleep(10);
+		}
+		assertThat(this.records.stage(jobId)).contains(expected);
 	}
 
 	private List<FakeAiServer.RecordedRequest> naverResults(String jobId) {
