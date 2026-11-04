@@ -16,6 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>
  * 형식은 상품 등록 건 목록(ROC-113)의 임시 규칙과 같다. 공통 페이지네이션 규칙은 ROC-14에서 정한다.
+ * 정렬 키가 같은 (listedAt, id)라 기업의 자사 상품 목록(ROC-194)도 이 클래스를 그대로 쓴다.
  */
 public record ShoppingProductCursor(Instant listedAt, UUID id) {
 
