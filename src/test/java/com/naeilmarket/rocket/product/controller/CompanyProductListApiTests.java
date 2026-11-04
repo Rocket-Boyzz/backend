@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -35,6 +36,7 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
+import com.naeilmarket.rocket.shopping.persistence.ShoppingProductCursor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -84,13 +86,13 @@ class CompanyProductListApiTests {
 	@DisplayName("ROC-194: 기업이 아닌 계정은 403 FORBIDDEN이고 상품은 돌려주지 않는다")
 	void nonCompanyIsForbidden(String role) throws Exception {
 		Company company = company();
-		listedProduct(company).insert();
+		UUID productId = listedProduct(company).insert();
 
 		MvcResult result = this.mvc.perform(as(get(COMPANY_PRODUCTS), UUID.randomUUID(), AccountRole.valueOf(role)))
 			.andReturn();
 
 		assertError(result, 403, "FORBIDDEN");
-		assertThat(body(result)).doesNotContain(company.name());
+		assertThat(body(result)).doesNotContain(company.productName()).doesNotContain(productId.toString());
 	}
 
 	@Test
@@ -324,6 +326,99 @@ class CompanyProductListApiTests {
 		assertThat(ids(listBody(company.id(), "cursor=&size="))).hasSize(1);
 	}
 
+	@ParameterizedTest(name = "size={0}")
+	@ValueSource(ints = { 1, 2 })
+	@DisplayName("ROC-194: listedAt이 같은(마이크로초 포함) 상품도 id 내림차순으로 빠짐·중복 없이 끝까지 읽고, 커서·응답 listedAt이 마이크로초를 유지한다")
+	void sameListedAtWithMicrosecondsPaginatesWithoutGapOrDuplicate(int size) throws Exception {
+		Company company = company();
+		Instant sameListedAt = Instant.parse("2026-11-01T00:00:00.123456Z");
+		List<String> expected = new ArrayList<>();
+		for (int i = 0; i < 5; i++) {
+			expected.add(listedProduct(company).listedAt(sameListedAt).insert().toString());
+		}
+		// PostgreSQL uuid는 바이트 순서로 비교하고, 소문자 16진 문자열의 사전 순서와 같다.
+		expected.sort(Comparator.reverseOrder());
+
+		List<String> read = new ArrayList<>();
+		String cursor = null;
+		int pages = 0;
+		do {
+			String query = "size=" + size + ((cursor != null) ? "&cursor=" + cursor : "");
+			String body = listBody(company.id(), query);
+			read.addAll(ids(body));
+			for (String listedAt : JsonPath.<List<String>>read(body, "$.items[*].listedAt")) {
+				assertThat(listedAt).isEqualTo("2026-11-01T00:00:00.123456Z");
+			}
+			cursor = JsonPath.read(body, "$.nextCursor");
+			if (cursor != null) {
+				String json = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
+				assertThat((String) JsonPath.read(json, "$.listedAt")).isEqualTo("2026-11-01T00:00:00.123456Z");
+				assertThat((String) JsonPath.read(json, "$.id")).isEqualTo(ids(body).get(ids(body).size() - 1));
+			}
+			pages++;
+		}
+		while (cursor != null && pages < 10);
+
+		assertThat(read).containsExactlyElementsOf(expected);
+		assertThat(pages).isEqualTo((5 + size - 1) / size);
+	}
+
+	@Test
+	@DisplayName("ROC-194: 한 기업 안에서 이미지·카테고리 깊이·내린 시각이 다른 상품은 각 항목에 자기 상품의 값이 실린다")
+	void eachItemCarriesItsOwnImageCategoryAndHiddenAt() throws Exception {
+		Company company = company();
+		int top = category(1, null, "음료-" + UUID.randomUUID());
+		String topName = this.jdbc.queryForObject("select name from category where id = ?", String.class, top);
+		int middle = category(2, top, "탄산-" + UUID.randomUUID());
+		String middleName = this.jdbc.queryForObject("select name from category where id = ?", String.class, middle);
+		String otherKey = "product-images/" + UUID.randomUUID() + ".webp";
+		UUID otherImageId = this.jdbc.queryForObject("""
+				insert into "productImage" ("companyId", "imageType", "storageKey", "mimeType", "byteSize")
+				values (?, 'upload', ?, 'image/webp', 2048) returning id
+				""", UUID.class, company.id(), otherKey);
+		Instant hiddenAt = BASE_TIME.plusSeconds(7200);
+		UUID first = listedProduct(company).at(0).name("첫째 상품").insert();
+		UUID second = listedProduct(company).at(10)
+			.name("둘째 상품")
+			.categoryId(middle)
+			.imageId(otherImageId)
+			.hiddenAt(hiddenAt)
+			.insert();
+
+		String body = listBody(company.id(), "");
+
+		assertThat(ids(body)).containsExactly(second.toString(), first.toString());
+		assertThat((String) JsonPath.read(body, "$.items[0].name")).isEqualTo("둘째 상품");
+		assertThat((String) JsonPath.read(body, "$.items[0].status")).isEqualTo("hidden");
+		assertThat(Instant.parse(JsonPath.read(body, "$.items[0].hiddenAt"))).isEqualTo(hiddenAt);
+		assertThat((String) JsonPath.read(body, "$.items[0].categoryPath")).isEqualTo(topName + " > " + middleName);
+		assertThat((String) JsonPath.read(body, "$.items[0].mainImageUrl")).isEqualTo(IMAGE_BASE_URL + "/" + otherKey);
+		assertThat((String) JsonPath.read(body, "$.items[1].name")).isEqualTo("첫째 상품");
+		assertThat((String) JsonPath.read(body, "$.items[1].status")).isEqualTo("listed");
+		assertThat(JsonPath.<Object>read(body, "$.items[1].hiddenAt")).isNull();
+		assertThat((String) JsonPath.read(body, "$.items[1].categoryPath")).isEqualTo(company.categoryPath());
+		assertThat((String) JsonPath.read(body, "$.items[1].mainImageUrl"))
+			.isEqualTo(IMAGE_BASE_URL + "/" + company.storageKey());
+	}
+
+	@Test
+	@DisplayName("ROC-194: 다른 기업 상품의 (listedAt, id)로 만든 커서를 받아도 자기 상품만 돌려준다")
+	void otherCompanysCursorStillReturnsOnlyOwnProducts() throws Exception {
+		Company mine = company();
+		Company other = company();
+		listedProduct(mine).at(0).insert();
+		UUID mineMiddle = listedProduct(mine).at(10).insert();
+		listedProduct(mine).at(20).insert();
+		UUID othersProduct = listedProduct(other).at(15).insert();
+		String cursor = new ShoppingProductCursor(BASE_TIME.plusSeconds(15), othersProduct).encode();
+
+		List<String> ids = ids(listBody(mine.id(), "cursor=" + cursor));
+
+		assertThat(ids).hasSize(2).contains(mineMiddle.toString()).doesNotContain(othersProduct.toString());
+		assertThat(Instant.parse(JsonPath.read(listBody(mine.id(), "cursor=" + cursor), "$.items[0].listedAt")))
+			.isBefore(BASE_TIME.plusSeconds(15));
+	}
+
 	// ===== 입력 오류 =====
 
 	@ParameterizedTest(name = "size={0}")
@@ -470,9 +565,30 @@ class CompanyProductListApiTests {
 
 		private String id;
 
+		private String name;
+
+		private UUID imageId;
+
 		private ProductBuilder(Company company) {
 			this.company = company;
 			this.categoryId = company.leafCategoryId();
+			this.name = company.productName();
+			this.imageId = company.imageId();
+		}
+
+		ProductBuilder listedAt(Instant listedAt) {
+			this.listedAt = listedAt;
+			return this;
+		}
+
+		ProductBuilder name(String name) {
+			this.name = name;
+			return this;
+		}
+
+		ProductBuilder imageId(UUID imageId) {
+			this.imageId = imageId;
+			return this;
 		}
 
 		ProductBuilder at(int secondsAfterBase) {
@@ -512,15 +628,15 @@ class CompanyProductListApiTests {
 					  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
 					   keywords, description, "mainProductImageId")
 					values (?, 1, ?, ?, 3000, '120g', '간편 조리', array['키워드'], '기업이 쓴 상품 설명', ?) returning id
-					""", UUID.class, draftId, this.company.productName(), this.categoryId, this.company.imageId());
+					""", UUID.class, draftId, this.name, this.categoryId, this.imageId);
 			UUID productId = (this.id != null) ? UUID.fromString(this.id) : UUID.randomUUID();
 			jdbc.update("""
 					insert into product (id, "productType", "categoryId", "companyId", name, price, "unitLabel",
 					  description, keywords, "mainProductImageId", "publishedProductRevisionId", status, "listedAt",
 					  "hiddenAt")
 					values (?, 'upcoming', ?, ?, ?, 3000, '120g', '기업이 쓴 상품 설명', array['키워드'], ?, ?, ?, ?, ?)
-					""", productId, this.categoryId, this.company.id(), this.company.productName(),
-					this.company.imageId(), revisionId, (this.hiddenAt != null) ? "hidden" : "listed",
+					""", productId, this.categoryId, this.company.id(), this.name,
+					this.imageId, revisionId, (this.hiddenAt != null) ? "hidden" : "listed",
 					OffsetDateTime.ofInstant(this.listedAt, ZoneOffset.UTC),
 					(this.hiddenAt != null) ? Timestamp.from(this.hiddenAt) : null);
 			jdbc.update("""
