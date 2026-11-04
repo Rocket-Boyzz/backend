@@ -100,6 +100,50 @@ class AiJobRequestLogApiTests extends InsightApiTestBase {
 		assertNoCompanyOrProduct(output, owned);
 	}
 
+	@Test
+	@DisplayName("ROC-118: 재접수 전 갱신이 AI 오류로 실패해 보관된 작업을 그대로 돌려줘도 AI_JOB_REUSED를 남기고 UPDATED는 남기지 않는다")
+	void reusedLogWhenRefreshFails(CapturedOutput output) throws Exception {
+		Owned owned = ownedProductWithViewers(1);
+		String jobId = newJobId();
+		aiAccepts(jobId);
+		assertThat(submit(owned, PERIOD).getResponse().getStatus()).isEqualTo(202);
+		this.ai.respond("GET", jobPath(jobId), 503,
+				"{\"error\":{\"code\":\"AI_UNAVAILABLE\",\"message\":\"AI 오류 원문\",\"details\":{}}}");
+
+		MvcResult again = submit(owned, PERIOD);
+
+		assertThat(again.getResponse().getStatus()).as(bodyOf(again)).isEqualTo(202);
+		assertThat(acceptedJobId(again)).isEqualTo(jobId);
+		assertThat(aiGetCount(jobId)).isEqualTo(1);
+		String requestId = requestId(again);
+		assertThat(lines(output, "AI_JOB_REUSED", "requestId=" + requestId)).singleElement()
+			.asString()
+			.contains("AI_JOB_REUSED jobId=" + jobId + " type=insight status=CREATED requestId=" + requestId);
+		assertThat(lines(output, "AI_JOB_UPDATED jobId=" + jobId + " ")).isEmpty();
+		assertThat(output.getAll()).doesNotContain("AI 오류 원문");
+	}
+
+	@Test
+	@DisplayName("ROC-118: AI가 준 jobId를 보관하지 못하면(경로에 쓸 수 없는 모양·이미 보관 중인 ID) AI_JOB_ACCEPTED를 남기지 않는다")
+	void noAcceptedLogWhenStoreRejects(CapturedOutput output) throws Exception {
+		Owned first = ownedProductWithViewers(1);
+		aiAccepts("bad/job");
+		MvcResult badShape = submit(first, PERIOD);
+		assertThat(badShape.getResponse().getStatus()).isEqualTo(503);
+
+		String jobId = newJobId();
+		aiAccepts(jobId);
+		assertThat(submit(first, PERIOD).getResponse().getStatus()).isEqualTo(202);
+		Owned second = ownedProductWithViewers(1);
+		MvcResult duplicate = submit(second, PERIOD);
+		assertThat(duplicate.getResponse().getStatus()).isEqualTo(503);
+
+		assertThat(lines(output, "AI_JOB_ACCEPTED", "requestId=" + requestId(badShape))).isEmpty();
+		assertThat(lines(output, "AI_JOB_ACCEPTED", "requestId=" + requestId(duplicate))).isEmpty();
+		assertThat(lines(output, "AI_JOB_ACCEPTED jobId=" + jobId + " ")).hasSize(1);
+		assertThat(output.getAll()).doesNotContain("AI_JOB_ACCEPTED jobId=bad/job");
+	}
+
 	/** AI_JOB_ 로그에는 식별자만 있고 기업 ID·상품 ID·상품명은 없다. */
 	private static void assertNoCompanyOrProduct(CapturedOutput output, Owned owned) {
 		List<String> jobLines = lines(output, "AI_JOB_");
