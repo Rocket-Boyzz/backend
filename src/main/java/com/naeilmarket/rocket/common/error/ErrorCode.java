@@ -89,7 +89,14 @@ public enum ErrorCode {
 	INVALID_QUANTITY(HttpStatus.BAD_REQUEST, "수량은 1개부터 99개까지 주문할 수 있습니다."),
 
 	// 대시보드 지표 (API 명세서 §10 "기간이 잘못됨"). 날짜 형식 오류·시작일이 종료일보다 늦음. 틀린 항목은 details.fields(from·to).
-	INVALID_RANGE(HttpStatus.BAD_REQUEST, "조회 기간이 올바르지 않습니다. 날짜는 YYYY-MM-DD로, 시작일은 종료일보다 늦지 않게 입력해 주세요.");
+	INVALID_RANGE(HttpStatus.BAD_REQUEST, "조회 기간이 올바르지 않습니다. 날짜는 YYYY-MM-DD로, 시작일은 종료일보다 늦지 않게 입력해 주세요."),
+
+	// AI 서버 호출 (AI 서버 API 명세서 §3, 공통 ADR-011·014, docs/adr/2026-11-04-ai-server-client.md). AI가 공통 오류 형식으로 돌려준
+	// 오류(JOB_NOT_FOUND·AI_BUDGET_EXCEEDED 등)는 이 enum을 거치지 않고 ForwardedErrorException으로 code 그대로 나간다.
+	// 연결 실패·주소 미설정·형식을 알 수 없는 응답·서비스 간 인증 실패(AI의 401·403)는 모두 이 코드다. 원인은 서버 로그에만 남긴다.
+	AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."),
+	// AI 서버가 읽기 제한 시간(rocket.ai.read-timeout) 안에 응답하지 않았다. 코드 이름은 제안이다(명세에 504 코드 이름이 없음).
+	AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 서버 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.");
 
 	private final HttpStatus status;
 
