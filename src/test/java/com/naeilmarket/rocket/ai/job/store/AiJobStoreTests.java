@@ -194,6 +194,30 @@ class AiJobStoreTests {
 	}
 
 	@Test
+	@DisplayName("ROC-118: apply 결과에 이 호출이 바꾸기 전 상태·traceId가 담긴다. 끝난 작업은 이전 값과 지금 값이 같다")
+	void updateCarriesPreviousValues() {
+		this.store.add("job-1", TYPE, this.companyId, "key-1", AiJobStatus.CREATED);
+
+		Update running = this.store
+			.apply("job-1", new AiJob("job-1", TYPE, AiJobStatus.RUNNING, "run-1", null, null, null))
+			.orElseThrow();
+		assertThat(running.previousStatus()).isEqualTo(AiJobStatus.CREATED);
+		assertThat(running.previousTraceId()).isNull();
+
+		Update completed = this.store
+			.apply("job-1", new AiJob("job-1", TYPE, AiJobStatus.COMPLETED, "run-1", null, null, null))
+			.orElseThrow();
+		assertThat(completed.previousStatus()).isEqualTo(AiJobStatus.RUNNING);
+		assertThat(completed.previousTraceId()).isEqualTo("run-1");
+
+		Update after = this.store
+			.apply("job-1", new AiJob("job-1", TYPE, AiJobStatus.FAILED, "run-2", null, null, null))
+			.orElseThrow();
+		assertThat(after.previousStatus()).isEqualTo(AiJobStatus.COMPLETED).isEqualTo(after.job().status());
+		assertThat(after.previousTraceId()).isEqualTo("run-1").isEqualTo(after.job().traceId());
+	}
+
+	@Test
 	@DisplayName("ROC-186: 진행 중에서 FAILED로 바뀐 호출 한 번만 newlyFailed가 true이고 error를 보관한다")
 	void failureIsReportedOnce() {
 		this.store.add("job-1", TYPE, this.companyId, "key-1", AiJobStatus.RUNNING);

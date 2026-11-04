@@ -385,6 +385,38 @@ class IntroDraftApiTests extends FakeAiServerApiTestSupport {
 	}
 
 	@Test
+	@DisplayName("ROC-118: 접수의 requestId로 AI_JOB_ACCEPTED에서 jobId를 찾고, 그 jobId로 조회 때의 AI_JOB_UPDATED(traceId)를 찾는다. 상품 입력·기업 ID는 남기지 않는다")
+	void requestAndJobLogs(CapturedOutput output) throws Exception {
+		UUID companyId = insertCompany();
+		int leaf = insertCategoryTree("과자-" + UUID.randomUUID(), "g")[2];
+		String aiJobId = aiAccepts("CREATED");
+		MvcResult accepted = this.mvc
+			.perform(as(post(INTRO_DRAFTS), companyId, AccountRole.COMPANY).contentType(MediaType.APPLICATION_JSON)
+				.content(JSON.writeValueAsString(validBody(leaf))))
+			.andExpect(status().isAccepted())
+			.andReturn();
+		String acceptRequestId = accepted.getResponse().getHeader(RequestIdFilter.HEADER);
+
+		this.ai.respond("GET", "/ai/v1/jobs/" + aiJobId, 200, "{\"jobId\":\"" + aiJobId
+				+ "\",\"type\":\"intro_draft\",\"status\":\"COMPLETED\",\"traceId\":\"run-intro-1\",\"result\":{\"description\":\"초안 원문\"}}");
+		MvcResult polled = this.mvc.perform(as(get(AI_JOBS + aiJobId), companyId, AccountRole.COMPANY))
+			.andExpect(status().isOk())
+			.andReturn();
+		String pollRequestId = polled.getResponse().getHeader(RequestIdFilter.HEADER);
+
+		assertThat(this.ai.requests("POST", AI_SUBMIT).get(0).header(RequestIdFilter.HEADER)).isEqualTo(acceptRequestId);
+		assertThat(output.getAll()).contains("AI_JOB_ACCEPTED jobId=" + aiJobId
+				+ " type=intro_draft status=CREATED requestId=" + acceptRequestId)
+			.contains("AI_JOB_UPDATED jobId=" + aiJobId
+					+ " type=intro_draft from=CREATED to=COMPLETED traceId=run-intro-1 requestId=" + pollRequestId);
+		List<String> jobLines = output.getAll().lines().filter((line) -> line.contains("AI_JOB_")).toList();
+		assertThat(jobLines).allSatisfy((line) -> assertThat(line).doesNotContain(companyId.toString())
+			.doesNotContain("바삭 그래놀라")
+			.doesNotContain("귀리 70%")
+			.doesNotContain("초안 원문"));
+	}
+
+	@Test
 	@DisplayName("ROC-196: AI 접수 응답부터 FAILED면 202로 그대로 주고 운영자 알림(AI_JOB_FAILED)을 한 번만 남긴다")
 	void failedAtAcceptanceNotifiesOnce(CapturedOutput output) throws Exception {
 		UUID companyId = insertCompany();

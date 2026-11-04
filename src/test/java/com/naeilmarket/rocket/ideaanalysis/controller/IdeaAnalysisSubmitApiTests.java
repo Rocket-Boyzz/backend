@@ -108,6 +108,29 @@ class IdeaAnalysisSubmitApiTests extends IdeaAnalysisApiTestSupport {
 			.andExpect(jsonPath("$.status").value("RUNNING"));
 	}
 
+	@Test
+	@DisplayName("ROC-118: 접수 응답 헤더의 requestId로 AI_JOB_ACCEPTED를 찾으면 응답과 같은 jobId와 내부 상태(WAITING)가 있고, 한 줄 소개·기업 ID는 없다")
+	void acceptedLogLinksRequestIdToJobId(CapturedOutput output) throws Exception {
+		UUID companyId = insertCompany();
+		insertLeafWithCode("봉지라면-" + UUID.randomUUID());
+		String aiJobId = aiAccepts("WAITING");
+
+		MvcResult result = this.mvc
+			.perform(as(post(IDEA_ANALYSES), companyId, AccountRole.COMPANY).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"oneLiner\":\"트러플 향 짜장 라면\"}"))
+			.andExpect(status().isAccepted())
+			.andExpect(jsonPath("$.jobId").value(aiJobId))
+			.andReturn();
+
+		String requestId = result.getResponse().getHeader(RequestIdFilter.HEADER);
+		assertThat(this.ai.requests("POST", AI_SUBMIT).get(0).header(RequestIdFilter.HEADER)).isEqualTo(requestId);
+		assertThat(output.getAll())
+			.contains("AI_JOB_ACCEPTED jobId=" + aiJobId + " type=idea_analysis status=WAITING requestId=" + requestId);
+		List<String> jobLines = output.getAll().lines().filter((line) -> line.contains("AI_JOB_")).toList();
+		assertThat(jobLines).allSatisfy((line) -> assertThat(line).doesNotContain(companyId.toString())
+			.doesNotContain("트러플"));
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "{}", "{\"oneLiner\":null}", "{\"oneLiner\":\"\"}", "{\"oneLiner\":\"   \\n \"}" })
 	@DisplayName("ROC-195: 한 줄 소개가 없거나 공백뿐이면 400 ONE_LINER_REQUIRED이고 AI를 부르지 않는다")
