@@ -26,13 +26,16 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
 public record StoredAiJob(String jobId, String type, UUID companyId, AiJobStatus status, String traceId,
 		Integer attempts, Instant createdAt, JsonNode result, AiJobError error) {
 
-	/** 아직 끝나지 않아 AI에 물어 갱신할 수 있는 상태인지({@code CREATED}·{@code RUNNING}). */
+	/**
+	 * 아직 끝나지 않아 AI에 물어 갱신할 수 있는 상태인지({@code CREATED}·{@code RUNNING}·{@code WAITING}). {@code WAITING}(1차 분석이
+	 * 네이버 조회 결과를 기다림)도 끝나지 않은 작업이라 보관소 상한 정리에서 지우지 않는다.
+	 */
 	public boolean isActive() {
 		return isActive(this.status);
 	}
 
 	static boolean isActive(AiJobStatus status) {
-		return status == AiJobStatus.CREATED || status == AiJobStatus.RUNNING;
+		return status == AiJobStatus.CREATED || status == AiJobStatus.RUNNING || status == AiJobStatus.WAITING;
 	}
 
 	// 결과(분석 내용)와 기업 ID가 로그에 통째로 찍히지 않게 한다.

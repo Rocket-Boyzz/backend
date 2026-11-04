@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import tools.jackson.databind.JsonNode;
@@ -30,7 +31,7 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
  * <li>상한({@code max-entries})을 넘으면 가장 오래된 <b>끝난</b> 작업부터 지운다. 진행 중 작업은 지우지 않는다. 진행 중 작업만으로 꽉
  * 찼는지는 {@link #hasRoom()}으로 AI를 부르기 전에 확인한다. 확인과 {@link #add} 사이에 다른 접수가 끼면 상한을 잠깐 넘을 수 있고(진행 중 작업
  * 수만큼), 끝난 작업이 생기면 다음 접수 때 줄어든다.</li>
- * <li>상태는 진행 중({@code CREATED}·{@code RUNNING})인 작업만 {@link #apply}로 갱신한다. 끝난 작업은 다시 바뀌지 않는다.</li>
+ * <li>상태는 진행 중({@code CREATED}·{@code RUNNING}·{@code WAITING})인 작업만 {@link #apply}로 갱신한다. 끝난 작업은 다시 바뀌지 않는다.</li>
  * <li>모든 메서드가 한 잠금 아래에서 메모리만 만지고 I/O를 하지 않는다. AI 호출은 이 클래스 밖에서 한다.</li>
  * </ul>
  */
@@ -139,6 +140,12 @@ public class AiJobStore {
 	/** 작업을 지운다. 없으면 아무것도 하지 않는다. */
 	public synchronized void remove(String jobId) {
 		this.jobs.remove(jobId);
+	}
+
+	/** 보관 중인 작업의 jobId 사본(보관 기간이 지난 것은 뺀다). 작업 종류별 부가 기록을 한 번에 정리할 때 쓴다. */
+	public synchronized Set<String> jobIds() {
+		purgeExpired();
+		return Set.copyOf(this.jobs.keySet());
 	}
 
 	/** 보관 중인 작업 수(보관 기간이 지난 것은 뺀다). */

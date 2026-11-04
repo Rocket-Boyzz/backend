@@ -14,6 +14,11 @@ import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
  * {@code error})는 {@code null}이 아니라 키를 빼서 화면의 선택 필드({@code traceId?}·{@code result?}·{@code error?})와 맞춘다.
  *
  * <p>
+ * AI 서버의 {@code WAITING}(1차 분석이 backend의 네이버 조회를 기다림)은 {@code RUNNING}으로 보이고 결과를 싣지 않는다. 명세서 §12의 상태는
+ * {@code CREATED}·{@code RUNNING}·{@code COMPLETED}·{@code FAILED} 4개뿐이고, 기다리는 동안의 1차 결과는 backend가 네이버 조회에만 쓴다
+ * (docs/adr/2026-11-04-idea-analysis.md).
+ *
+ * <p>
  * 기업 ID·상품 ID는 싣지 않는다.
  * @param jobId AI 서버가 만든 작업 ID
  * @param type 작업 종류(예: insight)
@@ -28,8 +33,9 @@ public record AiJobResponse(String jobId, String type, AiJobStatus status, Strin
 		JsonNode result, AiJobError error) {
 
 	public static AiJobResponse from(StoredAiJob job) {
-		return new AiJobResponse(job.jobId(), job.type(), job.status(), job.traceId(), job.createdAt(), job.result(),
-				job.error());
+		boolean waiting = job.status() == AiJobStatus.WAITING;
+		return new AiJobResponse(job.jobId(), job.type(), waiting ? AiJobStatus.RUNNING : job.status(), job.traceId(),
+				job.createdAt(), waiting ? null : job.result(), job.error());
 	}
 
 	// 결과(분석 내용)가 로그에 통째로 찍히지 않게 한다.
