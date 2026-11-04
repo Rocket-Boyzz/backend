@@ -110,7 +110,7 @@ class AiJobApiTests extends FakeAiServerApiTestSupport {
 		String logs = output.getAll();
 		String alert = "AI job failed (operator alert): jobId=" + job.jobId() + " type=intro_draft traceId=run-f "
 				+ "code=AI_UNAVAILABLE attempts=3";
-		assertThat(logs).contains(alert).doesNotContain("LLM 비밀 사유");
+		assertThat(logs).contains(alert).doesNotContain("LLM 비밀 사유").doesNotContain(companyId.toString());
 		assertThat(logs.split(java.util.regex.Pattern.quote(alert), -1)).hasSize(2);
 	}
 

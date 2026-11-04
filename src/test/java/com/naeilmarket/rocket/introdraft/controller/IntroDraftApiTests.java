@@ -52,6 +52,9 @@ class IntroDraftApiTests extends FakeAiServerApiTestSupport {
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
+	/** {@code rocket.ai.job-max-entries} 기본값(application.properties). */
+	private static final int DEFAULT_JOB_MAX_ENTRIES = 1000;
+
 	@Autowired
 	private AiJobService aiJobs;
 
@@ -232,6 +235,23 @@ class IntroDraftApiTests extends FakeAiServerApiTestSupport {
 	}
 
 	@Test
+	@DisplayName("ROC-196: 키워드 목록에 숫자가 섞이면(\"a\", 1) 수정본 저장과 같게 숫자를 문자열로 받아 AI에 보낸다")
+	void keywordsWithNumber() throws Exception {
+		int leaf = insertCategoryTree("과자-" + UUID.randomUUID(), "g")[2];
+		Map<String, Object> body = validBody(leaf);
+		body.put("keywords", List.of("a", 1));
+		AI.respond("POST", AI_SUBMIT, 202, ACCEPTED);
+
+		this.mvc
+			.perform(as(post(INTRO_DRAFTS), insertCompany(), AccountRole.COMPANY)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(JSON.writeValueAsString(body)))
+			.andExpect(status().isAccepted());
+		assertThat(JSON.readTree(AI.requests().get(0).body()).get("keywords").toString())
+			.isEqualTo("[\"a\",\"1\"]");
+	}
+
+	@Test
 	@DisplayName("ROC-196: 없는 카테고리·세부가 아닌 카테고리는 400 INVALID_INPUT(fields categoryId)이고 AI를 부르지 않는다")
 	void unusableCategory() throws Exception {
 		UUID companyId = insertCompany();
@@ -299,22 +319,26 @@ class IntroDraftApiTests extends FakeAiServerApiTestSupport {
 		int leaf = insertCategoryTree("과자-" + UUID.randomUUID(), "g")[2];
 		Instant filledAt = Instant.now();
 		this.clock.fixAt(filledAt);
-		// 다른 테스트가 남긴 작업까지 세어 상한(기본 1000개)까지 채운다. AI 대신 바로 접수 응답을 준다.
-		int filled = 0;
+		// 채우는 도중에 실패해도 채운 작업이 공유 컨텍스트에 남지 않도록 시계를 멈춘 직후부터 finally로 정리한다.
 		try {
-			while (filled <= 10_000) {
-				this.aiJobs.create(companyId, "intro_draft",
-						() -> new AiJobAccepted("filler", "intro_draft", AiJobStatus.CREATED));
-				filled++;
+			// 다른 테스트가 남긴 작업까지 세어 상한(기본 1000개)까지 채운다. AI 대신 바로 접수 응답을 준다.
+			int filled = 0;
+			BusinessException rejected = null;
+			while (rejected == null && filled <= DEFAULT_JOB_MAX_ENTRIES) {
+				try {
+					this.aiJobs.create(companyId, "intro_draft",
+							() -> new AiJobAccepted("filler", "intro_draft", AiJobStatus.CREATED));
+					filled++;
+				}
+				catch (BusinessException ex) {
+					rejected = ex;
+				}
 			}
-		}
-		catch (BusinessException ex) {
-			assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
-		}
-		assertThat(filled).isLessThanOrEqualTo(10_000);
-		AI.respond("POST", AI_SUBMIT, 202, ACCEPTED);
+			assertThat(rejected).isNotNull();
+			assertThat(rejected.getErrorCode()).isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
+			assertThat(filled).isLessThanOrEqualTo(DEFAULT_JOB_MAX_ENTRIES);
+			AI.respond("POST", AI_SUBMIT, 202, ACCEPTED);
 
-		try {
 			this.mvc
 				.perform(as(post(INTRO_DRAFTS), companyId, AccountRole.COMPANY).contentType(MediaType.APPLICATION_JSON)
 					.content(JSON.writeValueAsString(validBody(leaf))))
