@@ -25,9 +25,11 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.error.ForwardedErrorException;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
-import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
 import com.naeilmarket.rocket.dashboard.service.KstDateRange;
+import com.naeilmarket.rocket.dashboard.service.ProductMetricsService;
 import com.naeilmarket.rocket.dashboard.service.RequestedPeriod;
+import com.naeilmarket.rocket.insight.dto.AiInsightInput;
 import com.naeilmarket.rocket.insight.dto.InsightAcceptedResponse;
 import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
@@ -43,10 +45,13 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * 0명 422 {@code NO_DATA} → 중복 확인 → AI 접수. <b>권한 확인은 AI 서버를 부르기 전에 끝낸다.</b> 상품 상태로 막지 않는다(내린 상품도
  * 소유 기업은 접수할 수 있다).</li>
  * <li>기간은 대시보드와 같은 규칙({@link RequestedPeriod})으로 정규화한다(생략하면 운영 기간). AI에는 정규화한 {@code from}·{@code to}와
- * 상품 ID, {@code unit=week}만 보낸다(인사이트는 항상 주 단위, ADR-040). 기업·소비자 ID나 지표 값은 보내지 않는다. AI 입력용 집계(ROC-187)는
- * 이 서비스가 보내지 않는다.</li>
- * <li>NO_DATA는 대시보드와 같은 지표 쿼리({@link ProductMetricsQuery#countCore})의 고유 조회자 수로 판단한다(운영 기간과 겹치는 부분만 센다).
- * 소표본은 거절하지 않는다(ADR-039).</li>
+ * 상품 ID, {@code unit=week}(인사이트는 항상 주 단위, ADR-040), AI 입력 {@code input}을 보낸다(ROC-187, push 방식, ai#67). 기업·소비자 ID와
+ * 상품명은 보내지 않는다.</li>
+ * <li>{@code input}은 대시보드와 같은 계산({@link ProductMetricsService#metrics}, {@code unit=week}, 한 번의 REPEATABLE READ
+ * 트랜잭션)을 <b>접수 한 번에 한 번만</b> 부르고 그 결과로 {@link AiInsightInputMapper}가 만든다. 같은 결과로 NO_DATA도 판단한다(고유 조회자
+ * {@code core.uniqueViewers} 0명, 운영 기간과 겹치는 부분만 센다). 중복 접수로 진행 중 작업을 돌려줄 때도 이 계산은 한다(중복 확인이 이 계산 뒤라서, 허용).
+ * {@code input.range}는 대시보드 응답 {@code range}(운영 기간과 겹치는 기간)이고, 최상위 {@code from}·{@code to}와 중복 방지 키는 정규화한 요청
+ * 기간 그대로다. 소표본은 거절하지 않는다(ADR-039).</li>
  * <li>중복 방지 키는 (기업 ID, 상품 ID, 정규화한 from, to)다(요청 기간 그대로라, 운영 기간 밖으로 넓힌 같은 결과는 다른 키다). 같은
  * 키의 {@code CREATED}·{@code RUNNING} 작업이 있으면 돌려주기 전에 AI에 한 번 물어 갱신하고({@link AiJobService#refresh}, 작업 조회와 같은
  * 규칙·FAILED 알림 한 번), 아직 진행 중이면 AI 접수를 부르지 않고 그 작업의 jobId를 202로 준다. 갱신 뒤 끝났거나 AI가 작업을 모르면(404) 중복으로
@@ -56,7 +61,8 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * <li>AI 접수가 실패하면 보관소에 아무것도 남기지 않는다. AI의 오류는 그대로 전달하되(상태·code·message·details), 400 {@code INVALID_INPUT}은
  * backend가 AI에 보낸 요청이 잘못된 것이므로 500 {@code INTERNAL_ERROR}로 바꾸고 AI 원문은 ERROR 로그에만 남긴다.</li>
  * <li>보관소가 진행 중 작업만으로 꽉 찼으면 AI를 부르기 전에 503 {@code AI_UNAVAILABLE}로 거절한다.</li>
- * <li>DB 연결을 AI 호출 동안 잡지 않는다(트랜잭션 없음. 상품 조회·지표 조회는 각각 짧게 끝난다).</li>
+ * <li>DB 연결을 AI 호출·잠금 대기 동안 잡지 않는다(이 서비스에는 트랜잭션이 없다. 지표 계산은 {@link ProductMetricsService}가 자기 트랜잭션 안에서 끝내고
+ * 돌아온 뒤에 잠금·AI 호출을 한다).</li>
  * </ul>
  */
 @Service
@@ -84,7 +90,9 @@ public class InsightService {
 
 	private final ProductRepository products;
 
-	private final ProductMetricsQuery metrics;
+	private final ProductMetricsService dashboard;
+
+	private final AiInsightInputMapper inputMapper;
 
 	private final Clock clock;
 
@@ -97,10 +105,11 @@ public class InsightService {
 	/** 접수 중인 중복 방지 키 → 그 키의 잠금. 키를 쓰는 접수가 없어지면 지운다(쌓이지 않는다). */
 	private final ConcurrentHashMap<String, KeyLock> keyLocks = new ConcurrentHashMap<>();
 
-	public InsightService(ProductRepository products, ProductMetricsQuery metrics, Clock clock, AiJobStore store,
-			AiServerClient client, AiJobService jobs) {
+	public InsightService(ProductRepository products, ProductMetricsService dashboard, AiInsightInputMapper inputMapper,
+			Clock clock, AiJobStore store, AiServerClient client, AiJobService jobs) {
 		this.products = products;
-		this.metrics = metrics;
+		this.dashboard = dashboard;
+		this.inputMapper = inputMapper;
 		this.clock = clock;
 		this.store = store;
 		this.client = client;
@@ -127,7 +136,7 @@ public class InsightService {
 		KstDateRange operating = KstDateRange.operatingPeriod(product.getListedAt(), product.getHiddenAt(),
 				this.clock.instant());
 		KstDateRange period = RequestedPeriod.resolve(text(body, "from"), text(body, "to"), operating);
-		requireViewers(product, operating, period);
+		AiInsightInput input = buildInput(account, product, period);
 
 		String key = dedupeKey(companyId, product.getId(), period);
 		KeyLock keyLock = acquire(key);
@@ -144,7 +153,7 @@ public class InsightService {
 						requestId, this.store.size());
 				throw new BusinessException(ErrorCode.AI_UNAVAILABLE, CAPACITY_MESSAGE, Map.of());
 			}
-			AiJobAccepted accepted = submitToAi(product.getId(), period, requestId);
+			AiJobAccepted accepted = submitToAi(product.getId(), period, input, requestId);
 			StoredAiJob stored = this.store.add(accepted.jobId(), TYPE, companyId, key, accepted.status())
 				.orElseThrow(() -> {
 					// 이미 보관 중인 작업의 ID와 같다. 덮어쓰면 다른 작업(다른 기업 것일 수 있음)이 바뀌므로 보관하지 않는다.
@@ -190,22 +199,26 @@ public class InsightService {
 		}
 	}
 
-	/** 고른 기간(운영 기간과 겹치는 부분)에 고유 조회자가 한 명도 없으면 422 {@code NO_DATA}. */
-	private void requireViewers(Product product, KstDateRange operating, KstDateRange period) {
-		long viewers = operating.intersect(period)
-			.map((counted) -> this.metrics.countCore(product.getId(), counted.startInclusive(), counted.endExclusive())
-				.uniqueViewers())
-			.orElse(0L);
-		if (viewers <= 0) {
+	/**
+	 * 대시보드와 같은 계산을 한 번 하고(주 단위, 자기 트랜잭션), 고른 기간(운영 기간과 겹치는 부분)에 고유 조회자가 한 명도 없으면 422
+	 * {@code NO_DATA}, 있으면 그 결과로 AI 입력을 만든다. 계산이 끝나 트랜잭션이 닫힌 뒤에 돌아오므로 이 뒤의 잠금 대기·AI 호출은 DB 연결을 잡지 않는다.
+	 * 지표 서비스가 소유 확인을 한 번 더 하지만 이미 통과한 요청이라 결과는 같다.
+	 */
+	private AiInsightInput buildInput(AuthenticatedAccount account, Product product, KstDateRange period) {
+		ProductMetricsResponse metrics = this.dashboard.metrics(account, product.getId(), period.from().toString(),
+				period.to().toString(), UNIT);
+		if (metrics.core().uniqueViewers() <= 0) {
 			throw new BusinessException(ErrorCode.NO_DATA);
 		}
+		return this.inputMapper.build(metrics);
 	}
 
-	private AiJobAccepted submitToAi(UUID productId, KstDateRange period, String requestId) {
+	private AiJobAccepted submitToAi(UUID productId, KstDateRange period, AiInsightInput input, String requestId) {
 		AiJobAccepted accepted;
 		try {
 			accepted = this.client.submit(AI_PATH,
-					new AiInsightRequest(productId, period.from().toString(), period.to().toString(), UNIT), requestId);
+					new AiInsightRequest(productId, period.from().toString(), period.to().toString(), UNIT, input),
+					requestId);
 		}
 		catch (ForwardedErrorException ex) {
 			if (ex.getStatus().value() == 400 && AI_INVALID_INPUT.equals(ex.getCode())) {
@@ -288,12 +301,14 @@ public class InsightService {
 	}
 
 	/**
-	 * AI 서버 {@code POST /ai/v1/insights}의 본문(camelCase). 기업·소비자 ID와 지표 값은 싣지 않는다.
-	 * @param from 시작일 YYYY-MM-DD(KST, 포함)
-	 * @param to 종료일 YYYY-MM-DD(KST, 포함)
+	 * AI 서버 {@code POST /ai/v1/insights}의 본문(camelCase, ai#67 {@code docs/api/insight-input.md} 3절). 기업·소비자 ID와 상품명은
+	 * 싣지 않는다.
+	 * @param from 시작일 YYYY-MM-DD(KST, 포함). 정규화한 요청 기간이다
+	 * @param to 종료일 YYYY-MM-DD(KST, 포함). 정규화한 요청 기간이다
 	 * @param unit 늘 {@code week}
+	 * @param input AI 입력(대시보드 지표 응답으로 만든 집계·서버 판정)
 	 */
-	private record AiInsightRequest(UUID productId, String from, String to, String unit) {
+	private record AiInsightRequest(UUID productId, String from, String to, String unit, AiInsightInput input) {
 
 	}
 

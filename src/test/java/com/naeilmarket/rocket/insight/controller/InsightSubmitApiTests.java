@@ -58,8 +58,8 @@ class InsightSubmitApiTests extends InsightApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-186: AI에는 { productId, from, to, unit: week }만 보내고(기업·소비자 값 없음) X-Request-Id는 응답 헤더의 requestId와 같다")
-	void sendsOnlyProductPeriodAndWeekUnitWithRequestId() throws Exception {
+	@DisplayName("ROC-186·187: AI에는 { productId, from, to, unit: week, input }만 보내고(기업·소비자 값 없음, input은 InsightInputApiTests가 봄) X-Request-Id는 응답 헤더의 requestId와 같다")
+	void sendsOnlyProductPeriodWeekUnitAndInputWithRequestId() throws Exception {
 		Owned owned = ownedProductWithViewers(1);
 		aiAccepts(newJobId());
 
@@ -67,8 +67,12 @@ class InsightSubmitApiTests extends InsightApiTestBase {
 
 		assertThat(result.getResponse().getStatus()).isEqualTo(202);
 		var sent = lastAiPost();
-		assertThat((Map<String, Object>) JsonPath.read(sent.body(), "$")).containsExactlyInAnyOrderEntriesOf(Map.of(
-				"productId", owned.product().id().toString(), "from", "2026-10-27", "to", "2026-11-02", "unit", "week"));
+		assertThat((Map<String, Object>) JsonPath.read(sent.body(), "$")).containsOnlyKeys("productId", "from", "to",
+				"unit", "input");
+		assertThat((String) JsonPath.read(sent.body(), "$.productId")).isEqualTo(owned.product().id().toString());
+		assertThat((String) JsonPath.read(sent.body(), "$.from")).isEqualTo("2026-10-27");
+		assertThat((String) JsonPath.read(sent.body(), "$.to")).isEqualTo("2026-11-02");
+		assertThat((String) JsonPath.read(sent.body(), "$.unit")).isEqualTo("week");
 		assertThat(sent.header("X-Request-Id")).startsWith("req_")
 			.isEqualTo(result.getResponse().getHeader("X-Request-Id"));
 		assertThat(sent.body()).doesNotContain(owned.companyId().toString());

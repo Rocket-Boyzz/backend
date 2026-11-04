@@ -1,0 +1,491 @@
+package com.naeilmarket.rocket.insight.service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.CollectionInfo;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Core;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.GroupInterval;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Impression;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Interval;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Judgement;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Previous;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Range;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Sample;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.SegmentPoint;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
+import com.naeilmarket.rocket.dashboard.service.SmallSampleRule;
+import com.naeilmarket.rocket.insight.dto.AiInsightInput;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+
+/**
+ * ROC-187 대시보드 지표 응답을 AI 입력({@code input}, ai#67 {@code docs/api/insight-input.md})으로 바꾸는 규칙을 DB 없이 본다. 이름 규칙(4절),
+ * 값 규칙(5절), 판정 통과(6절). 요청 본문 전체와 대시보드와의 값 일치는 {@code InsightInputApiTests}가 본다.
+ *
+ * <p>
+ * 이 동작의 TC 시나리오는 아직 {@code .feature}에 없다. 지표 이름 문자열은 명세와 맞는지 보려고 일부러 상수를 쓰지 않고 글자 그대로 적는다.
+ */
+class AiInsightInputMapperTests {
+
+	private static final String CROSS = "·";
+
+	private static final List<String> AGES = List.of("10대", "20대", "30대", "40대", "50대+");
+
+	private static final List<String> GENDERS = List.of("여", "남");
+
+	private static final LocalDate OCT_19 = LocalDate.of(2026, 10, 19);
+
+	private static final LocalDate OCT_26 = LocalDate.of(2026, 10, 26);
+
+	private static final List<JudgementCard> JUDGEMENTS = List.of(
+			new JudgementCard("sample", "표본 충분도", new Judgement("judgeable", "positive", "판정 가능"),
+					"고른 기간의 고유 조회자 100명입니다."),
+			new JudgementCard("trend", "기간 추이", new Judgement("insufficient", "neutral", "판정 보류"),
+					"첫 주 또는 마지막 주의 고유 조회자가 30명 미만이라 판정하지 않습니다."),
+			new JudgementCard("target", "핵심 타깃", new Judgement("none", "neutral", "후보 없음"), "후보가 없습니다."));
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	private final AiInsightInputMapper mapper = new AiInsightInputMapper(new SmallSampleRule(30));
+
+	// ===== 바깥 필드 =====
+
+	@Test
+	@DisplayName("ROC-187: range는 대시보드 응답 range(주 단위 → \"주\", Asia/Seoul)이고 수집 기준·소표본 여부·소표본 기준 문장을 싣는다")
+	void outerFieldsFollowDashboardResponse() {
+		AiInsightInput input = map(response());
+
+		assertThat(input.range().from()).isEqualTo("2026-10-20");
+		assertThat(input.range().to()).isEqualTo("2026-11-02");
+		assertThat(input.range().unitLabel()).isEqualTo("주");
+		assertThat(input.range().timezone()).isEqualTo("Asia/Seoul");
+		assertThat(input.collectionBasis()).isEqualTo("로그인한 소비자의 상세 조회·가상 구매");
+		assertThat(input.smallSample()).isFalse();
+		assertThat(input.smallSampleRule()).isEqualTo("고유 조회자 30명 미만");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 소표본 기준 문장의 숫자는 설정값으로 만든다")
+	void smallSampleRuleUsesConfiguredThreshold() {
+		AiInsightInputMapper custom = new AiInsightInputMapper(new SmallSampleRule(50));
+
+		assertThat(custom.build(response().build()).smallSampleRule()).isEqualTo("고유 조회자 50명 미만");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 주 단위가 아닌 응답으로는 입력을 만들지 않는다(인사이트는 늘 주 단위)")
+	void rejectsNonWeekUnit() {
+		Fixture day = response().unit("day");
+
+		assertThatIllegalStateException().isThrownBy(() -> map(day));
+	}
+
+	// ===== 상품 전체 =====
+
+	@Test
+	@DisplayName("ROC-187: 상품 전체 지표는 앞말 없이 이름만이고 전환율·구간은 퍼센트(×100)다")
+	void wholeProductNames() {
+		Map<String, BigDecimal> metrics = map(response()).metrics();
+
+		assertThat(metrics.get("조회 수")).isEqualByComparingTo("130");
+		assertThat(metrics.get("가상 구매 수")).isEqualByComparingTo("17");
+		assertThat(metrics.get("고유 조회자 수")).isEqualByComparingTo("100");
+		assertThat(metrics.get("고유 가상 구매자 수")).isEqualByComparingTo("15");
+		assertThat(metrics.get("가상 구매 전환율(%)")).isEqualByComparingTo("15");
+		assertThat(metrics.get("가상 구매 전환율 95% 구간 하한(%)")).isEqualByComparingTo("9.3");
+		assertThat(metrics.get("가상 구매 전환율 95% 구간 상한(%)")).isEqualByComparingTo("23.3");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 비율은 대시보드 값 × 100이고 다시 반올림하지 않는다(0.153 → 15.3, 0.1 → 10, 1 → 100)")
+	void percentIsTimes100WithoutRounding() {
+		assertThat(percentOfOverall("0.153")).isEqualByComparingTo("15.3");
+		assertThat(percentOfOverall("0.1")).isEqualByComparingTo("10");
+		assertThat(percentOfOverall("1")).isEqualByComparingTo("100");
+		assertThat(percentOfOverall("0.001")).isEqualByComparingTo("0.1");
+		assertThat(percentOfOverall("0")).isEqualByComparingTo("0");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 비율은 JSON에서 지수 표기 없이 일반 숫자로 나간다(100, 0.1, 10)")
+	void percentsSerializeWithoutExponent() throws Exception {
+		AiInsightInput input = map(response().conversionRate("1").overallInterval("0.001", "0.1"));
+
+		String json = JSON.writeValueAsString(input);
+
+		assertThat(json).doesNotContainPattern(":-?[0-9.]+[eE][+-]?[0-9]");
+		JsonNode metrics = JSON.readTree(json).get("metrics");
+		assertThat(metrics.get("가상 구매 전환율(%)").asString()).isEqualTo("100");
+		assertThat(metrics.get("가상 구매 전환율 95% 구간 하한(%)").asString()).isEqualTo("0.1");
+		assertThat(metrics.get("가상 구매 전환율 95% 구간 상한(%)").asString()).isEqualTo("10");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 조회자·구매자 0명이어도 개수 키는 0으로 넣는다(조회 수·가상 구매 수 포함)")
+	void zeroCountsAreIncluded() {
+		Fixture zero = response().core(new Core(0, 0, 0, 0, true)).conversionRate(null).overallInterval(null, null);
+
+		Map<String, BigDecimal> metrics = map(zero).metrics();
+
+		assertThat(metrics.get("조회 수")).isEqualByComparingTo("0");
+		assertThat(metrics.get("가상 구매 수")).isEqualByComparingTo("0");
+		assertThat(metrics.get("고유 조회자 수")).isEqualByComparingTo("0");
+		assertThat(metrics.get("고유 가상 구매자 수")).isEqualByComparingTo("0");
+		assertThat(metrics).doesNotContainKeys("가상 구매 전환율(%)", "가상 구매 전환율 95% 구간 하한(%)",
+				"가상 구매 전환율 95% 구간 상한(%)");
+	}
+
+	// ===== 추이 칸 =====
+
+	@Test
+	@DisplayName("ROC-187: 추이 칸은 \"{칸 시작일} 주 {지표}\"이고 조회 수·가상 구매 수·전환율·구간까지 싣는다(고유 가상 구매자는 trend.uniqueBuyers 그대로)")
+	void trendCellNames() {
+		Map<String, BigDecimal> metrics = map(response()).metrics();
+
+		assertThat(metrics.get("2026-10-19 주 조회 수")).isEqualByComparingTo("40");
+		assertThat(metrics.get("2026-10-19 주 가상 구매 수")).isEqualByComparingTo("5");
+		assertThat(metrics.get("2026-10-19 주 고유 조회자 수")).isEqualByComparingTo("32");
+		assertThat(metrics.get("2026-10-19 주 고유 가상 구매자 수")).isEqualByComparingTo("4");
+		assertThat(metrics.get("2026-10-19 주 가상 구매 전환율(%)")).isEqualByComparingTo("12.5");
+		assertThat(metrics.get("2026-10-19 주 가상 구매 전환율 95% 구간 하한(%)")).isEqualByComparingTo("5");
+		assertThat(metrics.get("2026-10-19 주 가상 구매 전환율 95% 구간 상한(%)")).isEqualByComparingTo("28.1");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 조회자 0명인 추이 칸은 전환율·구간 키를 넣지 않고 개수만 0으로 넣는다")
+	void zeroViewerTrendCellOmitsRateAndInterval() {
+		Map<String, BigDecimal> metrics = map(response()).metrics();
+
+		assertThat(metrics.get("2026-10-26 주 조회 수")).isEqualByComparingTo("0");
+		assertThat(metrics.get("2026-10-26 주 가상 구매 수")).isEqualByComparingTo("0");
+		assertThat(metrics.get("2026-10-26 주 고유 조회자 수")).isEqualByComparingTo("0");
+		assertThat(metrics.get("2026-10-26 주 고유 가상 구매자 수")).isEqualByComparingTo("0");
+		assertThat(metrics.keySet()).noneMatch((name) -> name.startsWith("2026-10-26 주 가상 구매 전환율"));
+	}
+
+	// ===== 고객군 =====
+
+	@Test
+	@DisplayName("ROC-187: 연령대·성별·연령대×성별 앞말과 지표 범위(교차 칸은 구간 없음, 고객군에는 조회 수·가상 구매 수 없음)")
+	void segmentNamesAndMetricsPerAxis() {
+		Map<String, BigDecimal> metrics = map(response()).metrics();
+
+		assertThat(metrics.get("연령대 20대 고유 조회자 수")).isEqualByComparingTo("40");
+		assertThat(metrics.get("연령대 20대 고유 가상 구매자 수")).isEqualByComparingTo("8");
+		assertThat(metrics.get("성별 여 고유 조회자 수")).isEqualByComparingTo("70");
+		assertThat(metrics.get("연령대·성별 20대·여 고유 조회자 수")).isEqualByComparingTo("24");
+		assertThat(metrics.get("연령대·성별 20대·여 고유 가상 구매자 수")).isEqualByComparingTo("6");
+		assertThat(metrics.get("연령대 20대 가상 구매 전환율(%)")).isEqualByComparingTo("20");
+		assertThat(metrics.get("연령대 20대 가상 구매 전환율 95% 구간 하한(%)")).isEqualByComparingTo("10.5");
+		assertThat(metrics.get("연령대 20대 가상 구매 전환율 95% 구간 상한(%)")).isEqualByComparingTo("34.8");
+		assertThat(metrics.get("성별 여 가상 구매 전환율 95% 구간 하한(%)")).isEqualByComparingTo("20");
+		assertThat(metrics.get("연령대·성별 20대·여 가상 구매 전환율(%)")).isEqualByComparingTo("25");
+		assertThat(metrics.keySet()).noneMatch((name) -> name.startsWith("연령대·성별") && name.contains("95% 구간"))
+			.noneMatch((name) -> (name.startsWith("연령대 ") || name.startsWith("성별 ") || name.startsWith("연령대·성별 "))
+					&& (name.endsWith(" 조회 수") || name.endsWith(" 가상 구매 수")));
+		assertThat(metrics.keySet().stream().filter((name) -> name.startsWith("연령대 ") && name.endsWith("고유 조회자 수")))
+			.hasSize(5);
+		assertThat(metrics.keySet().stream().filter((name) -> name.startsWith("성별 ") && name.endsWith("고유 조회자 수")))
+			.hasSize(2);
+		assertThat(metrics.keySet().stream().filter((name) -> name.startsWith("연령대·성별 ") && name.endsWith("고유 조회자 수")))
+			.hasSize(10);
+	}
+
+	@Test
+	@DisplayName("ROC-187: 조회자 0명 고객군은 전환율·구간 키가 없고 개수 키는 0 그대로 있다")
+	void zeroViewerSegmentOmitsRateAndInterval() {
+		Map<String, BigDecimal> metrics = map(response()).metrics();
+
+		assertThat(metrics.get("연령대 10대 고유 조회자 수")).isEqualByComparingTo("0");
+		assertThat(metrics.get("연령대 10대 고유 가상 구매자 수")).isEqualByComparingTo("0");
+		assertThat(metrics.get("연령대·성별 10대·여 고유 조회자 수")).isEqualByComparingTo("0");
+		assertThat(metrics.keySet()).noneMatch((name) -> name.startsWith("연령대 10대 가상 구매 전환율"))
+			.noneMatch((name) -> name.startsWith("연령대·성별 10대·여 가상 구매 전환율"));
+	}
+
+	// ===== 노출·가격·카테고리 비교 =====
+
+	@Test
+	@DisplayName("ROC-187: 노출이 없으면(impression null) 고유 노출자 수·노출 대비 조회율 키를 넣지 않는다")
+	void nullImpressionOmitsKeys() {
+		assertThat(map(response()).metrics()).doesNotContainKeys("고유 노출자 수", "노출 대비 조회율(%)");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 노출이 있으면 고유 노출자 수와 노출 대비 조회율(%)을 싣는다")
+	void impressionKeys() {
+		Map<String, BigDecimal> metrics = map(response().impression(new Impression(250, new BigDecimal("0.4"))))
+			.metrics();
+
+		assertThat(metrics.get("고유 노출자 수")).isEqualByComparingTo("250");
+		assertThat(metrics.get("노출 대비 조회율(%)")).isEqualByComparingTo("40");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 가격 위치가 없으면(pricePosition null) 가격 지표를 넣지 않는다")
+	void nullPricePositionOmitsKeys() {
+		assertThat(map(response()).metrics().keySet()).noneMatch((name) -> name.contains("가격"));
+	}
+
+	@Test
+	@DisplayName("ROC-187: 가격 지표 5개는 100{단위}당 이름이고 diffRate는 ×100(음수·100 초과 가능)이다")
+	void pricePositionKeys() {
+		PricePosition position = new PricePosition(new BigDecimal("0.118"), 1863, 1370, 1888, 2083, "g");
+		Map<String, BigDecimal> metrics = map(response().pricePosition(position)).metrics();
+
+		assertThat(metrics.get("테스트 상품 100g당 가격(원)")).isEqualByComparingTo("2083");
+		assertThat(metrics.get("카테고리 100g당 가격 중앙값(원)")).isEqualByComparingTo("1863");
+		assertThat(metrics.get("카테고리 100g당 가격 25% 값(원)")).isEqualByComparingTo("1370");
+		assertThat(metrics.get("카테고리 100g당 가격 75% 값(원)")).isEqualByComparingTo("1888");
+		assertThat(metrics.get("카테고리 중앙값 대비 가격 차이(%)")).isEqualByComparingTo("11.8");
+		assertThat(metrics.keySet().stream().filter((name) -> name.contains("가격"))).hasSize(5);
+
+		for (String[] sample : new String[][] { { "-0.05", "-5" }, { "2", "200" }, { "3.2", "320" } }) {
+			PricePosition other = new PricePosition(new BigDecimal(sample[0]), 1000, 900, 1100, 900, "ml");
+			Map<String, BigDecimal> otherMetrics = map(response().pricePosition(other)).metrics();
+			assertThat(otherMetrics.get("카테고리 중앙값 대비 가격 차이(%)")).isEqualByComparingTo(sample[1]);
+			assertThat(otherMetrics).containsKey("테스트 상품 100ml당 가격(원)");
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-187: 카테고리 비교 지표 2개는 ROC-161 전이라 늘 넣지 않는다")
+	void categoryComparisonIsAlwaysOmitted() {
+		PricePosition position = new PricePosition(new BigDecimal("0.118"), 1863, 1370, 1888, 2083, "g");
+
+		assertThat(map(response().pricePosition(position)).metrics().keySet())
+			.noneMatch((name) -> name.contains("기존 상품"));
+	}
+
+	// ===== 순서·제외 =====
+
+	@Test
+	@DisplayName("ROC-187: 지표 순서는 정해져 있다(상품 전체 → 추이 → 연령대 → 성별 → 연령대×성별) - 같은 입력은 같은 순서")
+	void metricOrderIsDeterministic() {
+		List<String> first = new ArrayList<>(map(response()).metrics().keySet());
+		List<String> second = new ArrayList<>(map(response()).metrics().keySet());
+
+		assertThat(first).isEqualTo(second);
+		assertThat(first.get(0)).isEqualTo("조회 수");
+		assertThat(first.indexOf("가상 구매 전환율(%)")).isLessThan(first.indexOf("2026-10-19 주 조회 수"));
+		assertThat(first.indexOf("2026-10-26 주 고유 가상 구매자 수")).isLessThan(first.indexOf("연령대 10대 고유 조회자 수"));
+		assertThat(first.indexOf("연령대 50대+ 고유 가상 구매자 수")).isLessThan(first.indexOf("성별 여 고유 조회자 수"));
+		assertThat(first.indexOf("성별 남 고유 가상 구매자 수")).isLessThan(first.indexOf("연령대·성별 10대·여 고유 조회자 수"));
+	}
+
+	@Test
+	@DisplayName("ROC-187: input에는 명세의 8개 필드만 있다(previous·trend.days·상품 ID·상품명 같은 값은 없다)")
+	void inputHasOnlySpecFields() throws Exception {
+		String json = JSON.writeValueAsString(map(response()));
+
+		JsonNode tree = JSON.readTree(json);
+		assertThat(tree.propertyNames()).containsExactlyInAnyOrder("range", "collectionBasis", "smallSampleRule",
+				"smallSample", "metrics", "smallSampleGroups", "keyTargetGroups", "judgements");
+		assertThat(tree.get("range").propertyNames()).containsExactlyInAnyOrder("from", "to", "unitLabel", "timezone");
+		assertThat(json).doesNotContain("previous").doesNotContain("days");
+	}
+
+	// ===== 소표본·핵심 타깃 고객군 =====
+
+	@Test
+	@DisplayName("ROC-187: smallSampleGroups는 소표본 칸의 이름을 앞말과 함께 모은다(0명 칸·교차 칸 포함, 연령대 → 성별 → 교차 순서)")
+	void smallSampleGroupsHavePrefixes() {
+		Fixture fixture = response().segments(segments(
+				List.of(cell("10대", 0, 0, null, true), cell("20대", 40, 8, "0.2", false),
+						cell("30대", 29, 3, "0.103", true), cell("40대", 31, 2, "0.065", false),
+						cell("50대+", 0, 0, null, true)),
+				List.of(cell("여", 70, 14, "0.2", false), cell("남", 10, 1, "0.1", true)),
+				List.of(cell("10대" + CROSS + "여", 0, 0, null, true), cell("20대" + CROSS + "여", 24, 6, "0.25", true),
+						cell("20대" + CROSS + "남", 16, 2, "0.125", true))));
+
+		List<String> groups = map(fixture).smallSampleGroups();
+
+		assertThat(groups).containsExactly("연령대 10대", "연령대 30대", "연령대 50대+", "성별 남", "연령대·성별 10대·여",
+				"연령대·성별 20대·여", "연령대·성별 20대·남");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 소표본 칸이 없으면 smallSampleGroups는 빈 배열이다")
+	void noSmallSampleGroups() {
+		Fixture fixture = response().segments(segments(List.of(cell("20대", 40, 8, "0.2", false)),
+				List.of(cell("여", 70, 14, "0.2", false)), List.of(cell("20대" + CROSS + "여", 40, 8, "0.2", false))));
+
+		assertThat(map(fixture).smallSampleGroups()).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-187: keyTargetGroups는 proposed.keyTargetGroups 이름에 칸이 속한 축의 앞말을 붙인다")
+	void keyTargetGroupsHavePrefixes() {
+		Fixture fixture = response().keyTargetGroups(List.of("20대", "여", "20대" + CROSS + "여"));
+
+		assertThat(map(fixture).keyTargetGroups()).containsExactly("연령대 20대", "성별 여", "연령대·성별 20대·여");
+	}
+
+	@Test
+	@DisplayName("ROC-187: 후보가 없으면 keyTargetGroups는 빈 배열이다")
+	void noKeyTargetGroups() {
+		assertThat(map(response()).keyTargetGroups()).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-187: 어느 축의 칸과도 맞지 않는 핵심 타깃 이름은 짐작하지 않고 실패한다")
+	void unmatchedKeyTargetGroupFails() {
+		Fixture fixture = response().keyTargetGroups(List.of("60대"));
+
+		assertThatIllegalStateException().isThrownBy(() -> map(fixture));
+	}
+
+	// ===== 판정 =====
+
+	@Test
+	@DisplayName("ROC-187: judgements는 proposed.judgements를 바꾸지 않고 그대로 넣는다({ key, label, judgement{code,tone,label}, basis })")
+	void judgementsPassThrough() throws Exception {
+		AiInsightInput input = map(response());
+
+		assertThat(input.judgements()).isEqualTo(JUDGEMENTS);
+		JsonNode first = JSON.readTree(JSON.writeValueAsString(input)).get("judgements").get(0);
+		assertThat(first.propertyNames()).containsExactlyInAnyOrder("key", "label", "judgement", "basis");
+		assertThat(first.get("judgement").propertyNames()).containsExactlyInAnyOrder("code", "tone", "label");
+	}
+
+	// ===== 준비 =====
+
+	private AiInsightInput map(Fixture fixture) {
+		return this.mapper.build(fixture.build());
+	}
+
+	private BigDecimal percentOfOverall(String rate) {
+		return map(response().conversionRate(rate)).metrics().get("가상 구매 전환율(%)");
+	}
+
+	private static SegmentPoint cell(String group, long viewers, long buyers, String rate, boolean smallSample) {
+		return new SegmentPoint(group, viewers, buyers, (rate != null) ? new BigDecimal(rate) : null, smallSample);
+	}
+
+	private static Segments segments(List<SegmentPoint> ageGroup, List<SegmentPoint> gender,
+			List<SegmentPoint> cross) {
+		return new Segments(ageGroup, gender, cross);
+	}
+
+	/** 5·2·10칸 고객군. 이름 순서는 응답과 같고, 아래 몇 칸만 값이 있다. */
+	private static Segments fullSegments() {
+		List<SegmentPoint> ages = new ArrayList<>();
+		List<SegmentPoint> crosses = new ArrayList<>();
+		for (String group : AGES) {
+			ages.add("20대".equals(group) ? cell(group, 40, 8, "0.2", false) : cell(group, 0, 0, null, true));
+			for (String gender : GENDERS) {
+				String name = group + CROSS + gender;
+				crosses.add(("20대" + CROSS + "여").equals(name) ? cell(name, 24, 6, "0.25", true)
+						: cell(name, 0, 0, null, true));
+			}
+		}
+		List<SegmentPoint> genders = List.of(cell("여", 70, 14, "0.2", false), cell("남", 30, 1, "0.033", false));
+		return segments(ages, genders, crosses);
+	}
+
+	/** 명세 3절의 예와 비슷한 응답. 바꿀 값만 {@link Fixture}의 메서드로 바꾼다. */
+	private static Fixture response() {
+		Segments segments = fullSegments();
+		List<GroupInterval> segmentIntervals = new ArrayList<>();
+		for (SegmentPoint cell : segments.ageGroup()) {
+			segmentIntervals.add("20대".equals(cell.group())
+					? new GroupInterval(cell.group(), new BigDecimal("0.105"), new BigDecimal("0.348"))
+					: new GroupInterval(cell.group(), null, null));
+		}
+		segmentIntervals.add(new GroupInterval("여", new BigDecimal("0.2"), new BigDecimal("0.3")));
+		segmentIntervals.add(new GroupInterval("남", new BigDecimal("0.006"), new BigDecimal("0.167")));
+		return new Fixture(
+				new Range(LocalDate.of(2026, 10, 20), LocalDate.of(2026, 11, 2), "week", "Asia/Seoul"),
+				new Core(130, 17, 100, 15, false), new BigDecimal("0.15"),
+				List.of(new TrendPoint(OCT_19, 6, 40, 5, 32, 4, new BigDecimal("0.125"), false),
+						new TrendPoint(OCT_26, 7, 0, 0, 0, 0, null, true)),
+				segments, new Interval(new BigDecimal("0.093"), new BigDecimal("0.233")), null, null,
+				List.of(new PeriodInterval(OCT_19, new BigDecimal("0.05"), new BigDecimal("0.281")),
+						new PeriodInterval(OCT_26, null, null)),
+				segmentIntervals, List.of());
+	}
+
+	/** 응답 하나를 조금씩 바꿔 가며 쓰려는 테스트용 값 묶음. 바꾼 복사본을 돌려준다. */
+	private record Fixture(Range range, Core core, BigDecimal conversionRate, List<TrendPoint> trend,
+			Segments segments, Interval overallInterval, Impression impression, PricePosition pricePosition,
+			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals, List<String> keyTargetGroups) {
+
+		Fixture unit(String unit) {
+			return new Fixture(new Range(this.range.from(), this.range.to(), unit, this.range.timezone()), this.core,
+					this.conversionRate, this.trend, this.segments, this.overallInterval, this.impression,
+					this.pricePosition, this.trendIntervals, this.segmentIntervals, this.keyTargetGroups);
+		}
+
+		Fixture core(Core core) {
+			return new Fixture(this.range, core, this.conversionRate, this.trend, this.segments, this.overallInterval,
+					this.impression, this.pricePosition, this.trendIntervals, this.segmentIntervals,
+					this.keyTargetGroups);
+		}
+
+		Fixture conversionRate(String rate) {
+			return new Fixture(this.range, this.core, (rate != null) ? new BigDecimal(rate) : null, this.trend,
+					this.segments, this.overallInterval, this.impression, this.pricePosition, this.trendIntervals,
+					this.segmentIntervals, this.keyTargetGroups);
+		}
+
+		Fixture overallInterval(String lower, String upper) {
+			Interval interval = (lower != null) ? new Interval(new BigDecimal(lower), new BigDecimal(upper)) : null;
+			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments, interval,
+					this.impression, this.pricePosition, this.trendIntervals, this.segmentIntervals,
+					this.keyTargetGroups);
+		}
+
+		Fixture impression(Impression impression) {
+			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments,
+					this.overallInterval, impression, this.pricePosition, this.trendIntervals, this.segmentIntervals,
+					this.keyTargetGroups);
+		}
+
+		Fixture pricePosition(PricePosition pricePosition) {
+			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments,
+					this.overallInterval, this.impression, pricePosition, this.trendIntervals, this.segmentIntervals,
+					this.keyTargetGroups);
+		}
+
+		Fixture segments(Segments segments) {
+			return new Fixture(this.range, this.core, this.conversionRate, this.trend, segments, this.overallInterval,
+					this.impression, this.pricePosition, this.trendIntervals, List.of(), this.keyTargetGroups);
+		}
+
+		Fixture keyTargetGroups(List<String> keyTargetGroups) {
+			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments,
+					this.overallInterval, this.impression, this.pricePosition, this.trendIntervals,
+					this.segmentIntervals, keyTargetGroups);
+		}
+
+		ProductMetricsResponse build() {
+			Proposed proposed = new Proposed(this.overallInterval, new Previous(new BigDecimal("0.125"), 4, 32, null),
+					this.impression, this.pricePosition,
+					new Sample(new Judgement("judgeable", "positive", "판정 가능"), "표본 판정 가능", "판정 가능"),
+					this.trendIntervals, this.segmentIntervals, this.keyTargetGroups, JUDGEMENTS);
+			return new ProductMetricsResponse(UUID.randomUUID(), this.range,
+					new CollectionInfo(Instant.parse("2026-10-26T01:00:00Z"), "로그인한 소비자의 상세 조회·가상 구매"), this.core,
+					this.conversionRate, this.trend, this.segments, proposed);
+		}
+
+	}
+
+}
