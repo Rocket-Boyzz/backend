@@ -82,8 +82,6 @@ public class InsightService {
 	/** 경로에 쓸 수 있는 jobId. {@code AiServerClient#getJob}이 받는 모양과 같다. 이 밖의 값은 보관하지 않는다. */
 	private static final Pattern JOB_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
-	private static final String CAPACITY_MESSAGE = "AI 요청이 많아 지금은 접수할 수 없습니다. 잠시 후 다시 시도해 주세요.";
-
 	private static final String AI_INVALID_INPUT = "INVALID_INPUT";
 
 	private static final Logger logger = LoggerFactory.getLogger(InsightService.class);
@@ -151,7 +149,7 @@ public class InsightService {
 			if (!this.store.hasRoom()) {
 				logger.warn("AI job store is full of unfinished jobs; rejected the insight request: requestId={} size={}",
 						requestId, this.store.size());
-				throw new BusinessException(ErrorCode.AI_UNAVAILABLE, CAPACITY_MESSAGE, Map.of());
+				throw new BusinessException(ErrorCode.AI_UNAVAILABLE, AiJobStore.CAPACITY_MESSAGE, Map.of());
 			}
 			AiJobAccepted accepted = submitToAi(product.getId(), period, input, requestId);
 			StoredAiJob stored = this.store.add(accepted.jobId(), TYPE, companyId, key, accepted.status())
