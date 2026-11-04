@@ -412,6 +412,11 @@ class ProductMetricsApiTests {
 		assertRange(after, "2026-11-09", "2026-11-30");
 		assertCore(after, 0, 0, 0, 0);
 		assertThat((Object) JsonPath.read(after, "$.conversionRate")).isNull();
+		// ROC-138: 운영 기간과 겹치지 않으면 고유 노출자가 0이라 proposed.impression은 키가 남은 채 null이다
+		for (String body : List.of(before, after)) {
+			assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed")).containsKey("impression");
+			assertThat((Object) JsonPath.read(body, "$.proposed.impression")).isNull();
+		}
 	}
 
 	@ParameterizedTest(name = "[{index}] {0}")
