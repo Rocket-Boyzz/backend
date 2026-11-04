@@ -2,14 +2,10 @@ package com.naeilmarket.rocket.dashboard.service;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,8 +68,6 @@ public class ProductMetricsService {
 
 	/** 수집 기준 문구(API 명세서 §10 응답 예). 화면이 그대로 보인다. */
 	static final String COLLECTION_BASIS = "로그인한 소비자의 상세 조회·가상 구매";
-
-	private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
 
 	private static final Logger logger = LoggerFactory.getLogger(ProductMetricsService.class);
 
@@ -145,7 +139,7 @@ public class ProductMetricsService {
 
 		KstDateRange operating = KstDateRange.operatingPeriod(product.getListedAt(), product.getHiddenAt(),
 				this.clock.instant());
-		KstDateRange requested = requestedRange(from, to, operating);
+		KstDateRange requested = RequestedPeriod.resolve(from, to, operating);
 		MetricsUnit metricsUnit = parseUnit(unit);
 
 		Optional<KstDateRange> counted = operating.intersect(requested);
@@ -211,58 +205,6 @@ public class ProductMetricsService {
 					this.smallSample);
 	}
 
-	/**
-	 * 요청 기간. 형식이 틀린 항목을 모두 모아 400 {@code INVALID_RANGE}로 알린다. 생략한 쪽을 운영 기간으로 채운 뒤 시작일이 종료일보다 늦어도
-	 * 같은 오류다(예: 오늘 뒤의 from만 보냄, 내린 상품이면 내린 날 뒤의 from만 보냄).
-	 */
-	private static KstDateRange requestedRange(String from, String to, KstDateRange operating) {
-		List<Map<String, String>> invalid = new ArrayList<>();
-		LocalDate fromDate = null;
-		LocalDate toDate = null;
-		if (!isBlank(from)) {
-			fromDate = parseDate(from);
-			if (fromDate == null) {
-				invalid.add(field("from", "from은 YYYY-MM-DD 형식의 날짜로 입력해 주세요."));
-			}
-		}
-		if (!isBlank(to)) {
-			toDate = parseDate(to);
-			if (toDate == null) {
-				invalid.add(field("to", "to는 YYYY-MM-DD 형식의 날짜로 입력해 주세요."));
-			}
-		}
-		if (!invalid.isEmpty()) {
-			throw invalidRange(invalid);
-		}
-		LocalDate start = (fromDate != null) ? fromDate : operating.from();
-		LocalDate end = (toDate != null) ? toDate : operating.to();
-		if (start.isAfter(end)) {
-			// 보낸 쪽을 알려 준다. 둘 다 보냈으면 from.
-			String name = (fromDate != null) ? "from" : "to";
-			throw invalidRange(List.of(field(name,
-					"시작일이 종료일보다 늦습니다. 생략한 쪽은 운영 기간의 시작일(진열일)·종료일(오늘, 내린 상품은 내린 날)로 채웁니다.")));
-		}
-		return new KstDateRange(start, end);
-	}
-
-	/**
-	 * 앞뒤 공백을 지운 뒤 정확히 {@code YYYY-MM-DD}(ASCII 숫자)이고 실제 있는 날짜면 그 날짜, 아니면 {@code null}. {@code +2026-11-01}처럼
-	 * 부호가 있거나 시각이 붙은 값은 받지 않는다.
-	 */
-	private static LocalDate parseDate(String value) {
-		String stripped = value.strip();
-		if (!DATE.matcher(stripped).matches()) {
-			return null;
-		}
-		try {
-			// ISO_LOCAL_DATE는 STRICT라 2026-02-30 같은 없는 날짜를 거부한다.
-			return LocalDate.parse(stripped);
-		}
-		catch (DateTimeParseException ex) {
-			return null;
-		}
-	}
-
 	private static MetricsUnit parseUnit(String unit) {
 		if (isBlank(unit)) {
 			return MetricsUnit.DAY;
@@ -273,11 +215,6 @@ public class ProductMetricsService {
 					Map.of("fields", List.of(field("unit", "unit은 day 또는 week로 입력해 주세요."))));
 		}
 		return parsed;
-	}
-
-	private static BusinessException invalidRange(List<Map<String, String>> fields) {
-		return new BusinessException(ErrorCode.INVALID_RANGE, ErrorCode.INVALID_RANGE.message(),
-				Map.of("fields", fields));
 	}
 
 	private static Map<String, String> field(String name, String reason) {
