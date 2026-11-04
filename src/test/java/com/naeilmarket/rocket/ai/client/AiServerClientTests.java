@@ -410,7 +410,8 @@ class AiServerClientTests {
 		this.ai.respond("GET", JOB_PATH, 200, "[1,2]");
 		expectUnavailable(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID));
 
-		this.ai.respond("GET", JOB_PATH, 200, "{\"jobId\":\"" + JOB_ID + "\",\"type\":\"insight\",\"status\":\"WAITING\"}");
+		// WAITING은 1차 분석(ROC-195)이 쓰는 상태라 이제 아는 값이다. 계약에 없는 상태는 여전히 형식 이상이다.
+		this.ai.respond("GET", JOB_PATH, 200, "{\"jobId\":\"" + JOB_ID + "\",\"type\":\"insight\",\"status\":\"PAUSED\"}");
 		expectUnavailable(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID));
 	}
 

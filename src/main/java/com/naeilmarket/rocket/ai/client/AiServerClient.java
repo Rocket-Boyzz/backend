@@ -113,9 +113,7 @@ public class AiServerClient {
 	 * JSON으로 바꿀 수 없을 때
 	 */
 	public AiJobAccepted submit(String path, Object body, String requestId) {
-		if (path == null || !path.startsWith("/") || path.contains("?") || path.contains("#") || path.contains("..")) {
-			throw new IllegalArgumentException("path must start with '/' and must not contain '?', '#' or '..'");
-		}
+		requireConstantPath(path);
 		Objects.requireNonNull(body, "body");
 		byte[] payload = serialize(body);
 		String id = resolveRequestId(requestId);
@@ -130,6 +128,45 @@ public class AiServerClient {
 	}
 
 	/**
+	 * 접수한 작업에 이어 갈 입력을 보낸다({@code POST /ai/v1{resourcePath}/{jobId}{actionPath}}, 202). 1차 아이디어 분석이 네이버 조회
+	 * 결과를 보내는 {@code /idea-analyses/{jobId}/naver-results}(ai#72)가 쓴다. 응답의 {@code status}(보통 {@code RUNNING})를 돌려준다.
+	 * 접수와 같이 재시도하지 않는다.
+	 *
+	 * @param resourcePath {@code jobId} 앞의 경로(예: {@code /idea-analyses}). {@link #submit}의 {@code path}와 같은 규칙의 내부 상수
+	 * @param jobId AI 서버가 접수 응답으로 준 작업 ID. {@code [A-Za-z0-9_-]{1,64}}만 허용하고 경로 한 칸으로 인코딩한다
+	 * @param actionPath {@code jobId} 뒤의 경로(예: {@code /naver-results}). 같은 규칙의 내부 상수
+	 * @param body 요청 본문. camelCase JSON으로 보낸다
+	 * @param requestId 이 호출을 일으킨 backend 요청의 requestId. 비어 있으면 새로 만들고 로그를 남긴다
+	 * @return 응답의 작업 상태
+	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 4xx·5xx를 돌려줬을 때(404 {@code JOB_NOT_FOUND}·409
+	 * {@code JOB_NOT_WAITING} 등)
+	 * @throws BusinessException 503 {@code AI_UNAVAILABLE}·504 {@code AI_TIMEOUT}
+	 * @throws IllegalArgumentException 경로·jobId가 규칙에 맞지 않거나 본문을 JSON으로 바꿀 수 없을 때
+	 */
+	public AiJobStatus sendToJob(String resourcePath, String jobId, String actionPath, Object body, String requestId) {
+		requireConstantPath(resourcePath);
+		requireConstantPath(actionPath);
+		requireJobId(jobId);
+		Objects.requireNonNull(body, "body");
+		byte[] payload = serialize(body);
+		String id = resolveRequestId(requestId);
+		URI uri = null;
+		if (this.properties.isBaseUrlConfigured()) {
+			uri = UriComponentsBuilder
+				.fromUriString(this.properties.baseUrl() + API_PREFIX + resourcePath + "/{jobId}" + actionPath)
+				.encode()
+				.buildAndExpand(jobId)
+				.toUri();
+		}
+		JsonNode json = exchange("sendToJob", id, HttpMethod.POST, uri, payload);
+		AiJobStatus status = AiJobStatus.fromName(text(json, "status"));
+		if (status == null) {
+			throw malformed("sendToJob", id, 200, "accepted response has no usable status");
+		}
+		return status;
+	}
+
+	/**
 	 * AI 서버의 작업 상태·결과를 조회한다({@code GET /ai/v1/jobs/{jobId}}). 작업이 있으면 진행 중이든 실패든 200이고,
 	 * 없거나 보관 기간이 지났으면 404 {@code JOB_NOT_FOUND}({@link ForwardedErrorException})다.
 	 *
@@ -140,9 +177,7 @@ public class AiServerClient {
 	 * @throws IllegalArgumentException jobId가 {@code [A-Za-z0-9_-]{1,64}}이 아닐 때
 	 */
 	public AiJob getJob(String jobId, String requestId) {
-		if (jobId == null || !JOB_ID.matcher(jobId).matches()) {
-			throw new IllegalArgumentException("jobId must match [A-Za-z0-9_-]{1,64}");
-		}
+		requireJobId(jobId);
 		String id = resolveRequestId(requestId);
 		URI uri = null;
 		if (this.properties.isBaseUrlConfigured()) {
@@ -168,6 +203,18 @@ public class AiServerClient {
 				(attempts != null && attempts.isIntegralNumber() && attempts.canConvertToInt()) ? attempts.intValue()
 						: null,
 				(result == null || result.isNull()) ? null : result, jobError(json.get("error")));
+	}
+
+	private static void requireConstantPath(String path) {
+		if (path == null || !path.startsWith("/") || path.contains("?") || path.contains("#") || path.contains("..")) {
+			throw new IllegalArgumentException("path must start with '/' and must not contain '?', '#' or '..'");
+		}
+	}
+
+	private static void requireJobId(String jobId) {
+		if (jobId == null || !JOB_ID.matcher(jobId).matches()) {
+			throw new IllegalArgumentException("jobId must match [A-Za-z0-9_-]{1,64}");
+		}
 	}
 
 	/**

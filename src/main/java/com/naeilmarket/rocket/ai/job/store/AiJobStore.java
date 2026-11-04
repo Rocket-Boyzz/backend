@@ -30,7 +30,7 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
  * <li>상한({@code max-entries})을 넘으면 가장 오래된 <b>끝난</b> 작업부터 지운다. 진행 중 작업은 지우지 않는다. 진행 중 작업만으로 꽉
  * 찼는지는 {@link #hasRoom()}으로 AI를 부르기 전에 확인한다. 확인과 {@link #add} 사이에 다른 접수가 끼면 상한을 잠깐 넘을 수 있고(진행 중 작업
  * 수만큼), 끝난 작업이 생기면 다음 접수 때 줄어든다.</li>
- * <li>상태는 진행 중({@code CREATED}·{@code RUNNING})인 작업만 {@link #apply}로 갱신한다. 끝난 작업은 다시 바뀌지 않는다.</li>
+ * <li>상태는 진행 중({@code CREATED}·{@code RUNNING}·{@code WAITING})인 작업만 {@link #apply}로 갱신한다. 끝난 작업은 다시 바뀌지 않는다.</li>
  * <li>모든 메서드가 한 잠금 아래에서 메모리만 만지고 I/O를 하지 않는다. AI 호출은 이 클래스 밖에서 한다.</li>
  * </ul>
  */
