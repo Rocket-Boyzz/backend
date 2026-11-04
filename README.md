@@ -373,9 +373,9 @@ API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GE
 | 4xx 오류 응답(Security 단계 401·403 포함) | WARN `GlobalExceptionHandler` | `code=PRODUCT_NOT_FOUND reason=상품을 찾을 수 없습니다.`, 검증 오류는 `code=INVALID_INPUT reason=MethodArgumentNotValidException fields=[name]` |
 | 5xx 오류 응답 | ERROR `GlobalExceptionHandler` + 스택 | `code=INTERNAL_ERROR Unhandled exception`, 업무 오류는 `code=UPLOAD_FAILED reason=…` |
 | 예외 처리기에 닿기 전 필터에서 난 예외 | ERROR `AccessLogFilter` + 스택 | `Request failed outside the exception handler`, 접근 로그는 500 |
-| AI 작업이 `FAILED`가 된 것을 처음 확인했을 때(운영자 알림, ROC-186) | ERROR `LoggingAiJobFailureNotifier`(스택 없음, 작업당 한 번) | `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`. 기업·상품·소비자 ID·지표 값·AI 메시지는 남기지 않음 |
+| AI 작업이 `FAILED`가 된 것을 처음 확인했을 때(운영자 알림, ROC-186) | ERROR `LoggingAiJobFailureNotifier`(스택 없음, 작업당 한 번) | `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`. 기업·상품·소비자 ID·지표 값·AI 메시지는 남기지 않음. 식별자 모양이 아닌 traceId는 `(unrecognized)`(ROC-118) |
 | AI 작업을 접수해 보관한 직후·인사이트가 진행 중 작업을 돌려줄 때(ROC-118) | INFO `AiJobLog` | `AI_JOB_ACCEPTED jobId=… type=… status=… requestId=…`, 재사용은 `AI_JOB_REUSED`(같은 필드) |
-| 작업 조회 갱신으로 상태나 traceId가 바뀌었을 때만(ROC-118, 2초 폴링마다 남기지 않음) | INFO `AiJobLog` | `AI_JOB_UPDATED jobId=… type=… from=RUNNING to=COMPLETED traceId=… requestId=…`(그 조회의 requestId, 내부 상태 `WAITING`도 그대로). 식별자 모양이 아닌 traceId는 `(unrecognized)` |
+| 작업 조회 갱신으로 상태나 traceId가 바뀌었을 때만(ROC-118, 2초 폴링마다 남기지 않음) | INFO `AiJobLog` | `AI_JOB_UPDATED jobId=… type=… from=RUNNING to=COMPLETED traceId=… requestId=…`(그 조회의 requestId, 내부 상태 `WAITING`도 그대로, FAILED면 traceId가 없을 때 오류 details의 값). 식별자 모양이 아닌 traceId는 `(unrecognized)` |
 | AI가 인사이트 접수를 400 `INVALID_INPUT`으로 거절(backend 요청 버그, ROC-186) | ERROR `InsightService` + 이어서 `GlobalExceptionHandler` 500 | AI의 `message`·`details`는 이 로그에만 남고 응답에는 없음 |
 
 ```
