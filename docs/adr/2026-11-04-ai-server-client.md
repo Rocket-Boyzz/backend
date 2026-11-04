@@ -4,7 +4,7 @@
 - 날짜: 2026-11-04
 - 범위: backend
 - 결정한 사람: 문주현
-- 관련: Jira ROC-185(이 작업), ROC-186(인사이트 push)·ROC-187(pull, 이 클라이언트를 쓰는 쪽), Rocket-Boyzz/infra#22(`AI_BASE_URL`·`AI_SERVICE_TOKEN` 값은 infra가 넣음), Confluence AI 서버 API 명세서 §3(3440724, 초안) · 공통 ADR-001(AI는 backend만 호출)·ADR-011(오류 형식·AI 오류 전달)·ADR-013(202 + 작업 조회)·ADR-014(재시도는 AI 서버가 최초 포함 3번, backend는 안 함)·ADR-018(비밀 값은 환경변수)·ADR-019(requestId를 `X-Request-Id`로 전달)·ADR-034(제안: `AI_BASE_URL`, `AI_SERVICE_TOKEN`), ai 저장소 develop(a2e71cc) `app/main.py`·`app/jobs.py`, `2026-10-29-oauth-social-login.md`(같은 RestClient·JDK HttpClient 방식), `2026-10-29-confluence-spec-gaps.md`
+- 관련: Jira ROC-185(이 작업), ROC-186(인사이트 접수·작업 조회, 이 클라이언트를 쓰는 쪽)·ROC-187(AI 입력용 집계 변환, push/pull 미정), Rocket-Boyzz/infra#22(`AI_BASE_URL`·`AI_SERVICE_TOKEN` 값은 infra가 넣음), Confluence AI 서버 API 명세서 §3(3440724, 초안) · 공통 ADR-001(AI는 backend만 호출)·ADR-011(오류 형식·AI 오류 전달)·ADR-013(202 + 작업 조회)·ADR-014(재시도는 AI 서버가 최초 포함 3번, backend는 안 함)·ADR-018(비밀 값은 환경변수)·ADR-019(requestId를 `X-Request-Id`로 전달)·ADR-034(제안: `AI_BASE_URL`, `AI_SERVICE_TOKEN`), ai 저장소 develop(a2e71cc) `app/main.py`·`app/jobs.py`, `2026-10-29-oauth-social-login.md`(같은 RestClient·JDK HttpClient 방식), `2026-10-29-confluence-spec-gaps.md`
 
 ## 배경
 backend는 AI 서버(`/ai/v1`, 내부망)를 부르는 유일한 곳이다(ADR-001). 인사이트(ROC-186·187)를 비롯해 앞으로 AI 호출이 늘어나므로, 호출 방법(주소·인증·requestId·시간 상한·오류 변환)을 한 곳에 두는 범용 클라이언트가 먼저 필요하다.
