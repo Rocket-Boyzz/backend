@@ -6,19 +6,18 @@ import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
-import java.net.UnknownHostException;
 import java.time.Duration;
-import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import javax.net.ssl.SSLException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -48,6 +47,13 @@ import com.naeilmarket.rocket.common.web.RequestIdFilter;
  * <p>요청마다 {@code X-Request-Id}(공통 ADR-019), 서비스 토큰이 설정돼 있으면 {@code Authorization: Bearer}를 싣는다.
  * requestId는 인자로 받는다. 백그라운드 스레드에서는 요청 스레드의 MDC·요청 속성을 쓸 수 없어서다.
  *
+ * <p><b>{@code path}와 {@code jobId}에 사용자 입력을 그대로 넣지 않는다.</b> {@code path}는 내부 상수 경로만, {@code jobId}는
+ * 이전 접수 응답에서 받은 값만 쓴다. 형식을 어기면 호출 버그로 보고 {@link IllegalArgumentException}을 던진다.
+ *
+ * <p>AI가 돌려준 오류의 {@code message}·{@code details}는 {@link AiErrorLimits}의 제한(message 500자, details 8KB·5단계)을 적용한
+ * 값이다. {@link AiJobError}에도 같은 제한을 적용한다. 그래도 값 자체는 AI가 쓴 것이므로, 부르는 쪽이 화면에 보낼 때 어떤
+ * 필드를 노출할지 정한다.
+ *
  * <p>재시도하지 않는다(공통 ADR-014: 재시도는 AI 서버가 최초 포함 3번까지 하고 backend는 하지 않는다. 접수 POST를 다시 보내면
  * 같은 작업이 둘 생길 수 있다). 연결 {@code rocket.ai.connect-timeout}(3초), 응답 {@code rocket.ai.read-timeout}(5초)
  * 안에 끝나지 않으면 실패한다.
@@ -74,18 +80,15 @@ public class AiServerClient {
 	/** 인사이트 결과 등 정상 응답 본문의 상한. 넘으면 형식 이상으로 보고 끝까지 읽지 않는다. */
 	private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
 
-	/** AI가 쓴 오류 메시지를 응답에 그대로 싣되 이 길이에서 자른다. */
-	private static final int MAX_FORWARDED_MESSAGE_LENGTH = 500;
-
 	private static final String DEFAULT_FORWARDED_MESSAGE = "AI 서버에서 오류가 발생했습니다.";
 
 	/** X-Request-Id 헤더로 보낼 수 있는 값. 줄바꿈 등이 든 값은 헤더 주입이 되므로 쓰지 않고 새로 만든다. */
 	private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
 
-	private static final JsonMapper JSON = JsonMapper.builder().build();
+	/** 경로 조각으로 안전한 jobId. 이 밖의 값은 경로를 바꿀 수 있어 호출 전에 거부한다. */
+	private static final Pattern JOB_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
-	private static final TypeReference<Map<String, Object>> JSON_OBJECT = new TypeReference<>() {
-	};
+	static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private final AiProperties properties;
 
@@ -99,17 +102,19 @@ public class AiServerClient {
 	/**
 	 * AI 서버에 작업을 접수한다({@code POST /ai/v1{path}}, 202).
 	 *
-	 * @param path API 경로. {@code /ai/v1} 뒤의 경로로 {@code /}로 시작한다(예: {@code /insights})
+	 * @param path API 경로. {@code /ai/v1} 뒤의 경로로 {@code /}로 시작하고 {@code ?}·{@code #}·{@code ..}가 없어야 한다
+	 * (예: {@code /insights}). 사용자 입력을 그대로 넣지 않고 내부 상수 경로만 쓴다
 	 * @param body 요청 본문. camelCase JSON으로 보낸다
 	 * @param requestId 이 호출을 일으킨 backend 요청의 requestId. 비어 있으면 새로 만들고 로그를 남긴다
 	 * @return 접수 응답
 	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 4xx·5xx를 돌려줬을 때(400·AI_BUDGET_EXCEEDED 등)
 	 * @throws BusinessException 503 {@code AI_UNAVAILABLE}·504 {@code AI_TIMEOUT}
-	 * @throws IllegalArgumentException 경로가 {@code /}로 시작하지 않을 때, 본문을 JSON으로 바꿀 수 없을 때
+	 * @throws IllegalArgumentException 경로가 {@code /}로 시작하지 않거나 {@code ?}·{@code #}·{@code ..}가 있을 때, 본문을
+	 * JSON으로 바꿀 수 없을 때
 	 */
 	public AiJobAccepted submit(String path, Object body, String requestId) {
-		if (path == null || !path.startsWith("/")) {
-			throw new IllegalArgumentException("path must start with '/'");
+		if (path == null || !path.startsWith("/") || path.contains("?") || path.contains("#") || path.contains("..")) {
+			throw new IllegalArgumentException("path must start with '/' and must not contain '?', '#' or '..'");
 		}
 		Objects.requireNonNull(body, "body");
 		byte[] payload = serialize(body);
@@ -128,15 +133,15 @@ public class AiServerClient {
 	 * AI 서버의 작업 상태·결과를 조회한다({@code GET /ai/v1/jobs/{jobId}}). 작업이 있으면 진행 중이든 실패든 200이고,
 	 * 없거나 보관 기간이 지났으면 404 {@code JOB_NOT_FOUND}({@link ForwardedErrorException})다.
 	 *
-	 * @param jobId AI 서버가 만든 작업 ID. 경로 한 칸으로 인코딩해서 보낸다
+	 * @param jobId AI 서버가 접수 응답으로 준 작업 ID. {@code [A-Za-z0-9_-]{1,64}}만 허용한다. 사용자 입력을 그대로 넣지 않는다
 	 * @param requestId 이 호출을 일으킨 backend 요청의 requestId. 비어 있으면 새로 만들고 로그를 남긴다
 	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 4xx·5xx를 돌려줬을 때
 	 * @throws BusinessException 503 {@code AI_UNAVAILABLE}·504 {@code AI_TIMEOUT}
-	 * @throws IllegalArgumentException jobId가 비어 있을 때
+	 * @throws IllegalArgumentException jobId가 {@code [A-Za-z0-9_-]{1,64}}이 아닐 때
 	 */
 	public AiJob getJob(String jobId, String requestId) {
-		if (jobId == null || jobId.isBlank()) {
-			throw new IllegalArgumentException("jobId must not be blank");
+		if (jobId == null || !JOB_ID.matcher(jobId).matches()) {
+			throw new IllegalArgumentException("jobId must match [A-Za-z0-9_-]{1,64}");
 		}
 		String id = resolveRequestId(requestId);
 		URI uri = null;
@@ -152,6 +157,10 @@ public class AiServerClient {
 		AiJobStatus status = AiJobStatus.fromName(text(json, "status"));
 		if (responseJobId == null || type == null || status == null) {
 			throw malformed("getJob", id, 200, "job response has no usable jobId/type/status");
+		}
+		if (!responseJobId.equals(jobId)) {
+			// 다른 작업의 결과를 이 작업의 것으로 돌려주지 않는다.
+			throw malformed("getJob", id, 200, "job response jobId differs from the requested jobId");
 		}
 		JsonNode attempts = json.get("attempts");
 		JsonNode result = json.get("result");
@@ -215,7 +224,7 @@ public class AiServerClient {
 		}
 		if (recognized && status >= 400 && status <= 599) {
 			return new ForwardedErrorException(HttpStatusCode.valueOf(status), code, forwardedMessage(error),
-					forwardedDetails(error.get("details")));
+					AiErrorLimits.limitDetails(error.get("details")));
 		}
 		return malformed(operation, requestId, status, "error response is not in the common error format");
 	}
@@ -238,7 +247,10 @@ public class AiServerClient {
 	 * <li>연결 시간 초과({@link HttpConnectTimeoutException})는 연결 실패라 아니다.</li>
 	 * <li>JDK가 요청 시간 초과 예외({@link HttpTimeoutException})를 내면 맞다(헤더가 늦은 경우).</li>
 	 * <li>헤더는 왔는데 본문이 늦으면 Spring이 제한 시간에 응답을 취소하고 본문 스트림을 닫아, 시간 초과 예외가 아니라 일반
-	 * {@code IOException("closed")}가 난다. 그래서 호출이 읽기 제한 시간 이상 걸렸고 연결 자체의 실패가 아니면 시간 초과로 본다.</li>
+	 * {@code IOException("closed")}가 난다. 그래서 호출이 읽기 제한 시간 이상 걸렸고 연결 자체의 실패가 아니면 시간 초과로 본다.
+	 * 연결 재설정처럼 연결은 됐다가 {@code read-timeout} 이상 기다린 뒤 끊긴 비연결 I/O 오류도 504다(JDK가 GET을 자동으로 한 번
+	 * 더 보낸 경우의 합산 시간 포함).</li>
+	 * <li>연결 실패 계열은 시간이 얼마나 걸렸든 504가 아니다: 연결 거부·주소 해석 실패·경로 없음·TLS 오류({@link SSLException}).</li>
 	 * </ul>
 	 */
 	static boolean isResponseTimeout(Throwable failure, Duration elapsed, Duration readTimeout) {
@@ -249,7 +261,7 @@ public class AiServerClient {
 				return false;
 			}
 			connectFailure |= cause instanceof ConnectException || cause instanceof UnknownHostException
-					|| cause instanceof NoRouteToHostException;
+					|| cause instanceof NoRouteToHostException || cause instanceof SSLException;
 			timeoutType |= cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException;
 		}
 		return timeoutType || (!connectFailure && elapsed.compareTo(readTimeout) >= 0);
@@ -267,25 +279,15 @@ public class AiServerClient {
 
 	private static String forwardedMessage(JsonNode error) {
 		String message = text(error, "message");
-		if (message == null) {
-			return DEFAULT_FORWARDED_MESSAGE;
-		}
-		return (message.length() > MAX_FORWARDED_MESSAGE_LENGTH) ? message.substring(0, MAX_FORWARDED_MESSAGE_LENGTH)
-				: message;
-	}
-
-	private static Map<String, Object> forwardedDetails(JsonNode details) {
-		if (details == null || !details.isObject()) {
-			return Map.of();
-		}
-		return JSON.convertValue(details, JSON_OBJECT);
+		return (message != null) ? AiErrorLimits.limitMessage(message) : DEFAULT_FORWARDED_MESSAGE;
 	}
 
 	private static AiJobError jobError(JsonNode error) {
 		if (error == null || !error.isObject()) {
 			return null;
 		}
-		return new AiJobError(text(error, "code"), text(error, "message"), forwardedDetails(error.get("details")));
+		return new AiJobError(text(error, "code"), AiErrorLimits.limitMessage(text(error, "message")),
+				AiErrorLimits.limitDetails(error.get("details")));
 	}
 
 	/** 필드가 비어 있지 않은 문자열이면 그 값, 없거나 문자열이 아니면 {@code null}. */

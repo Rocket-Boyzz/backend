@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 
@@ -29,6 +30,8 @@ public final class FakeAiServer {
 
 	private final HttpServer server;
 
+	private final ExecutorService executor = Executors.newFixedThreadPool(4);
+
 	private final Map<String, Stub> stubs = new ConcurrentHashMap<>();
 
 	private final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
@@ -43,7 +46,7 @@ public final class FakeAiServer {
 			FakeAiServer fake = new FakeAiServer(server);
 			server.createContext("/", fake::handle);
 			// 지연 응답을 기다리는 동안 다른 요청도 받도록 스레드를 여럿 둔다.
-			server.setExecutor(Executors.newFixedThreadPool(4));
+			server.setExecutor(fake.executor);
 			server.start();
 			return fake;
 		}
@@ -57,33 +60,41 @@ public final class FakeAiServer {
 		return "http://127.0.0.1:" + this.server.getAddress().getPort();
 	}
 
+	/** 서버를 멈추고 응답을 기다리는 중인 스레드(지연 응답 포함)도 바로 끊는다. */
 	public void stop() {
 		this.server.stop(0);
+		this.executor.shutdownNow();
 	}
 
 	public void respond(String method, String path, int status, String body) {
-		this.stubs.put(key(method, path), new Stub(status, body, "application/json;charset=UTF-8", 0, 0, false));
+		this.stubs.put(key(method, path), new Stub(status, body, "application/json;charset=UTF-8", 0, 0, false, Map.of()));
 	}
 
 	/** 응답 헤더를 보내기 전에 지정한 시간 동안 기다린다. */
 	public void respondAfter(String method, String path, int status, String body, long delayMillis) {
 		this.stubs.put(key(method, path),
-				new Stub(status, body, "application/json;charset=UTF-8", delayMillis, 0, false));
+				new Stub(status, body, "application/json;charset=UTF-8", delayMillis, 0, false, Map.of()));
 	}
 
 	/** 상태·헤더는 바로 보내고 본문은 지정한 시간 뒤에 보낸다. */
 	public void respondWithSlowBody(String method, String path, int status, String body, long bodyDelayMillis) {
 		this.stubs.put(key(method, path),
-				new Stub(status, body, "application/json;charset=UTF-8", 0, bodyDelayMillis, false));
+				new Stub(status, body, "application/json;charset=UTF-8", 0, bodyDelayMillis, false, Map.of()));
 	}
 
 	public void respondWithContentType(String method, String path, int status, String body, String contentType) {
-		this.stubs.put(key(method, path), new Stub(status, body, contentType, 0, 0, false));
+		this.stubs.put(key(method, path), new Stub(status, body, contentType, 0, 0, false, Map.of()));
+	}
+
+	/** 응답 헤더를 더해 응답한다(예: 리다이렉트의 {@code Location}). */
+	public void respondWithHeaders(String method, String path, int status, String body, Map<String, String> headers) {
+		this.stubs.put(key(method, path),
+				new Stub(status, body, "application/json;charset=UTF-8", 0, 0, false, Map.copyOf(headers)));
 	}
 
 	/** 요청을 받고도 응답을 쓰지 않은 채 연결을 끊는다. */
 	public void dropConnection(String method, String path) {
-		this.stubs.put(key(method, path), new Stub(0, "", "", 0, 0, true));
+		this.stubs.put(key(method, path), new Stub(0, "", "", 0, 0, true, Map.of()));
 	}
 
 	public List<RecordedRequest> requests() {
@@ -105,7 +116,7 @@ public final class FakeAiServer {
 					(entry) -> entry.getValue().get(0), (first, second) -> first));
 		this.requests.add(new RecordedRequest(method, path, headers, body));
 		Stub stub = this.stubs.getOrDefault(key(method, path),
-				new Stub(500, "{\"unstubbed\":true}", "application/json", 0, 0, false));
+				new Stub(500, "{\"unstubbed\":true}", "application/json", 0, 0, false, Map.of()));
 		if (stub.drop()) {
 			exchange.close();
 			return;
@@ -113,6 +124,7 @@ public final class FakeAiServer {
 		sleep(stub.delayMillis());
 		byte[] bytes = stub.body().getBytes(StandardCharsets.UTF_8);
 		exchange.getResponseHeaders().set("Content-Type", stub.contentType());
+		stub.headers().forEach((name, value) -> exchange.getResponseHeaders().set(name, value));
 		try {
 			exchange.sendResponseHeaders(stub.status(), (bytes.length == 0) ? -1 : bytes.length);
 			if (bytes.length > 0) {
@@ -148,7 +160,7 @@ public final class FakeAiServer {
 	}
 
 	private record Stub(int status, String body, String contentType, long delayMillis, long bodyDelayMillis,
-			boolean drop) {
+			boolean drop, Map<String, String> headers) {
 
 	}
 

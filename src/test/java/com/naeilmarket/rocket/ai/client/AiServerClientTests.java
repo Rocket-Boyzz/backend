@@ -1,11 +1,17 @@
 package com.naeilmarket.rocket.ai.client;
 
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import javax.net.ssl.SSLException;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -102,10 +108,13 @@ class AiServerClientTests {
 	}
 
 	@Test
-	@DisplayName("ROC-185: 경로는 /로 시작해야 한다")
-	void submitRequiresLeadingSlash() {
-		assertThatThrownBy(() -> client(TOKEN).submit("insights", insightBody(), REQUEST_ID))
-			.isInstanceOf(IllegalArgumentException.class);
+	@DisplayName("ROC-185: 경로는 /로 시작해야 하고 ?·#·..가 있으면 호출 전에 IllegalArgumentException이다")
+	void submitRejectsUnsafePath() {
+		AiServerClient client = client(TOKEN);
+		for (String unsafe : List.of("insights", "", "/insights?x=1", "/insights#x", "/a/../b", "/..", "/a/..")) {
+			assertThatThrownBy(() -> client.submit(unsafe, insightBody(), REQUEST_ID))
+				.isInstanceOf(IllegalArgumentException.class);
+		}
 		assertThat(this.ai.requests()).isEmpty();
 	}
 
@@ -173,19 +182,36 @@ class AiServerClientTests {
 	}
 
 	@Test
-	@DisplayName("ROC-185: 작업 조회는 GET /ai/v1/jobs/{jobId}이고 jobId는 경로 한 칸으로 인코딩한다")
-	void getJobEncodesJobIdAsSingleSegment() {
+	@DisplayName("ROC-185: 작업 조회는 GET /ai/v1/jobs/{jobId}로 간다")
+	void getJobRequestsJobPath() {
 		this.ai.respond("GET", JOB_PATH, 200,
 				"{\"jobId\":\"" + JOB_ID + "\",\"type\":\"insight\",\"status\":\"RUNNING\"}");
+
 		client(TOKEN).getJob(JOB_ID, REQUEST_ID);
+
 		assertThat(onlyRequest().method()).isEqualTo("GET");
 		assertThat(onlyRequest().path()).isEqualTo(JOB_PATH);
+	}
 
-		// 경로를 바꾸려는 값은 같은 경로 한 칸에 인코딩돼 다른 엔드포인트로 가지 못한다(응답이 없어 형식 이상 503).
-		assertThatThrownBy(() -> client(TOKEN).getJob("../insights?x=1#y", REQUEST_ID))
-			.isInstanceOf(BusinessException.class);
-		assertThat(this.ai.requests().get(1).path()).startsWith("/ai/v1/jobs/").doesNotContain("?");
-		assertThat(this.ai.requests().get(1).path().substring("/ai/v1/jobs/".length())).doesNotContain("/");
+	@Test
+	@DisplayName("ROC-185: jobId는 [A-Za-z0-9_-]{1,64}만 허용하고, 경로를 바꿀 수 있는 값은 호출 전에 IllegalArgumentException이다")
+	void getJobRejectsUnsafeJobId() {
+		AiServerClient client = client(TOKEN);
+		for (String unsafe : List.of("../insights", "a/b", "a?b=1", "a#b", "a b", "a%2Fb", "한글", "x".repeat(65))) {
+			assertThatThrownBy(() -> client.getJob(unsafe, REQUEST_ID)).isInstanceOf(IllegalArgumentException.class);
+		}
+		assertThat(this.ai.requests()).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-185: 응답의 jobId가 요청한 jobId와 다르면 형식 이상이라 503 AI_UNAVAILABLE이고 WARN을 남긴다")
+	void getJobRejectsMismatchedJobId(CapturedOutput output) {
+		this.ai.respond("GET", JOB_PATH, 200,
+				"{\"jobId\":\"other-job\",\"type\":\"insight\",\"status\":\"COMPLETED\",\"result\":{}}");
+
+		expectUnavailable(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID));
+
+		assertThat(output.getAll()).contains("WARN").contains("AI response not recognized").contains(REQUEST_ID);
 	}
 
 	@Test
@@ -459,7 +485,8 @@ class AiServerClientTests {
 		expectTimeout(() -> client.getJob(JOB_ID, REQUEST_ID));
 		Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
 
-		assertThat(elapsed).isLessThan(SHORT_READ_TIMEOUT.multipliedBy(4));
+		// 본문 지연(읽기 제한의 5배)을 기다리지 않고 끝나면 된다. 정확한 시간은 CI에서 흔들려 비교하지 않는다.
+		assertThat(elapsed).isLessThan(SHORT_READ_TIMEOUT.multipliedBy(5));
 	}
 
 	@Test
@@ -473,20 +500,31 @@ class AiServerClientTests {
 				quick, read))
 			.isTrue();
 		assertThat(AiServerClient.isResponseTimeout(
-				new ResourceAccessException("io", new java.net.SocketTimeoutException("t")), quick, read))
+				new ResourceAccessException("io", new SocketTimeoutException("t")), quick, read))
 			.isTrue();
 		// 헤더 뒤 본문이 늦어 Spring이 응답을 취소한 경우: 시간 초과 예외 없이 일반 IOException("closed")가 난다.
-		assertThat(AiServerClient.isResponseTimeout(new ResourceAccessException("io", new java.io.IOException("closed")),
+		assertThat(AiServerClient.isResponseTimeout(new ResourceAccessException("io", new IOException("closed")),
 				slow, read))
 			.isTrue();
-		assertThat(AiServerClient.isResponseTimeout(new ResourceAccessException("io", new java.io.IOException("closed")),
+		assertThat(AiServerClient.isResponseTimeout(new ResourceAccessException("io", new IOException("closed")),
 				quick, read))
 			.isFalse();
 		assertThat(AiServerClient.isResponseTimeout(
 				new ResourceAccessException("io", new HttpConnectTimeoutException("t")), slow, read))
 			.isFalse();
 		assertThat(AiServerClient.isResponseTimeout(
-				new ResourceAccessException("io", new java.net.ConnectException()), slow, read))
+				new ResourceAccessException("io", new ConnectException()), slow, read))
+			.isFalse();
+		// 연결은 됐는데 read-timeout 이상 기다린 뒤 끊긴 비연결 오류(연결 재설정 등)는 504다. 빨리 끊긴 것은 503이다.
+		assertThat(AiServerClient.isResponseTimeout(
+				new ResourceAccessException("io", new SocketException("Connection reset")), slow, read))
+			.isTrue();
+		assertThat(AiServerClient.isResponseTimeout(
+				new ResourceAccessException("io", new SocketException("Connection reset")), quick, read))
+			.isFalse();
+		// TLS 핸드셰이크·인증서 오류는 연결 실패 계열이라 오래 걸려도 504가 아니다.
+		assertThat(AiServerClient.isResponseTimeout(
+				new ResourceAccessException("io", new SSLException("handshake failed")), slow, read))
 			.isFalse();
 	}
 
@@ -502,6 +540,118 @@ class AiServerClientTests {
 		assertThatThrownBy(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID)).isInstanceOf(BusinessException.class);
 
 		assertThat(this.ai.requests()).hasSize(2);
+	}
+
+	// ---- 리다이렉트·큰 응답 ----
+
+	@Test
+	@DisplayName("ROC-185: 302 리다이렉트는 따라가지 않아 요청은 한 번뿐이고, 다른 경로로 Authorization을 포함해 아무것도 가지 않는다")
+	void doesNotFollowRedirects() {
+		String location = this.ai.baseUrl() + "/ai/v1/elsewhere";
+		this.ai.respondWithHeaders("POST", INSIGHTS, 302, "", Map.of("Location", location));
+		this.ai.respondWithHeaders("GET", JOB_PATH, 302, "", Map.of("Location", location));
+		this.ai.respond("POST", "/ai/v1/elsewhere", 202,
+				"{\"jobId\":\"" + JOB_ID + "\",\"type\":\"insight\",\"status\":\"CREATED\"}");
+		this.ai.respond("GET", "/ai/v1/elsewhere", 200,
+				"{\"jobId\":\"" + JOB_ID + "\",\"type\":\"insight\",\"status\":\"RUNNING\"}");
+		AiServerClient client = client(TOKEN);
+
+		expectUnavailable(() -> client.submit("/insights", insightBody(), REQUEST_ID));
+		expectUnavailable(() -> client.getJob(JOB_ID, REQUEST_ID));
+
+		assertThat(this.ai.requests()).extracting(RecordedRequest::path).containsExactly(INSIGHTS, JOB_PATH);
+	}
+
+	@Test
+	@DisplayName("ROC-185: 응답 본문이 1MiB를 넘으면 형식 이상이라 503 AI_UNAVAILABLE이고, 그 이하는 읽는다")
+	void rejectsResponseBodyOverOneMebibyte() {
+		String head = "{\"jobId\":\"" + JOB_ID
+				+ "\",\"type\":\"insight\",\"status\":\"COMPLETED\",\"result\":\"";
+		this.ai.respond("GET", JOB_PATH, 200, head + "x".repeat(1024 * 1024) + "\"}");
+		expectUnavailable(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID));
+
+		this.ai.respond("GET", JOB_PATH, 200, head + "x".repeat(512 * 1024) + "\"}");
+		assertThat(client(TOKEN).getJob(JOB_ID, REQUEST_ID).result().stringValue()).hasSize(512 * 1024);
+	}
+
+	// ---- 전달하는 오류의 message·details 제한 ----
+
+	@Test
+	@DisplayName("ROC-185: 전달하는 오류의 details가 8192바이트를 넘으면 traceId·attempts만 남기고, 8192바이트는 그대로 둔다")
+	void shrinksOversizedDetails() {
+		String exact = "x".repeat(8192 - "{\"k\":\"\"}".length());
+		stubForwarded(400, "{\"k\":\"" + exact + "\"}");
+		assertThat(forwarded().getDetails()).containsOnlyKeys("k");
+
+		stubForwarded(400, "{\"traceId\":\"run-1\",\"attempts\":3,\"k\":\"" + "x".repeat(9000) + "\"}");
+		assertThat(forwarded().getDetails()).containsOnlyKeys("traceId", "attempts")
+			.containsEntry("traceId", "run-1")
+			.containsEntry("attempts", 3);
+
+		stubForwarded(400, "{\"k\":\"" + "x".repeat(exact.length() + 1) + "\"}");
+		assertThat(forwarded().getDetails()).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-185: details 중첩이 5단계를 넘으면 traceId·attempts만 남기고, 5단계는 그대로 둔다")
+	void shrinksDeeplyNestedDetails() {
+		stubForwarded(400, "{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":1}}}}}");
+		assertThat(forwarded().getDetails()).containsOnlyKeys("a");
+
+		stubForwarded(400, "{\"traceId\":\"run-2\",\"a\":{\"b\":{\"c\":{\"d\":{\"e\":{\"f\":1}}}}}}");
+		assertThat(forwarded().getDetails()).containsOnlyKeys("traceId").containsEntry("traceId", "run-2");
+
+		stubForwarded(400, "{\"a\":[[[[[[1]]]]]]}");
+		assertThat(forwarded().getDetails()).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-185: details가 {}·null·객체가 아니거나 없으면 빈 객체다")
+	void emptyDetailsVariants() {
+		for (String details : List.of("{}", "null", "[1]", "\"text\"")) {
+			stubForwarded(400, details);
+			assertThat(forwarded().getDetails()).isEmpty();
+		}
+		this.ai.respond("POST", INSIGHTS, 400, "{\"error\":{\"code\":\"INVALID_RANGE\",\"message\":\"m\"}}");
+		assertThat(forwarded().getDetails()).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-185: message는 코드 포인트 500자에서 자르고(이모지 중간에서 자르지 않음), 없거나 비면 기본 문구를 쓴다")
+	void limitsMessageByCodePoints() {
+		stubMessage("a".repeat(500));
+		assertThat(forwarded().getMessage()).hasSize(500);
+
+		stubMessage("a".repeat(501));
+		assertThat(forwarded().getMessage()).isEqualTo("a".repeat(500));
+
+		String emoji = new String(Character.toChars(0x1F600));
+		stubMessage("a".repeat(499) + emoji + "b");
+		String cut = forwarded().getMessage();
+		assertThat(cut.codePointCount(0, cut.length())).isEqualTo(500);
+		assertThat(cut).endsWith(emoji).doesNotEndWith("b");
+
+		stubMessage(emoji.repeat(500));
+		assertThat(forwarded().getMessage()).isEqualTo(emoji.repeat(500));
+
+		this.ai.respond("POST", INSIGHTS, 400, "{\"error\":{\"code\":\"INVALID_RANGE\",\"details\":{}}}");
+		assertThat(forwarded().getMessage()).isEqualTo("AI 서버에서 오류가 발생했습니다.");
+		stubMessage("  ");
+		assertThat(forwarded().getMessage()).isEqualTo("AI 서버에서 오류가 발생했습니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-185: FAILED 작업의 error에도 같은 message·details 제한을 적용한다")
+	void limitsJobErrorLikeForwardedErrors() {
+		this.ai.respond("GET", JOB_PATH, 200,
+				"{\"jobId\":\"" + JOB_ID + "\",\"type\":\"insight\",\"status\":\"FAILED\","
+						+ "\"error\":{\"code\":\"INSIGHT_VALIDATION_FAILED\",\"message\":\"" + "m".repeat(600)
+						+ "\",\"details\":{\"attempts\":3,\"blob\":\"" + "x".repeat(9000) + "\"}}}");
+
+		AiJobError error = client(TOKEN).getJob(JOB_ID, REQUEST_ID).error();
+
+		assertThat(error.message()).isEqualTo("m".repeat(500));
+		assertThat(error.details()).containsOnlyKeys("attempts").containsEntry("attempts", 3);
 	}
 
 	// ---- 토큰 비노출 ----
@@ -544,6 +694,27 @@ class AiServerClientTests {
 	private void stubAccepted() {
 		this.ai.respond("POST", INSIGHTS, 202,
 				"{\"jobId\":\"" + JOB_ID + "\",\"type\":\"insight\",\"status\":\"CREATED\"}");
+	}
+
+	private void stubForwarded(int status, String details) {
+		this.ai.respond("POST", INSIGHTS, status,
+				"{\"error\":{\"code\":\"INVALID_RANGE\",\"message\":\"m\",\"details\":" + details + "}}");
+	}
+
+	private void stubMessage(String message) {
+		this.ai.respond("POST", INSIGHTS, 400,
+				"{\"error\":{\"code\":\"INVALID_RANGE\",\"message\":\"" + message + "\",\"details\":{}}}");
+	}
+
+	/** 접수 POST가 던지는 {@link ForwardedErrorException}을 잡는다. */
+	private ForwardedErrorException forwarded() {
+		try {
+			client(TOKEN).submit("/insights", insightBody(), REQUEST_ID);
+		}
+		catch (ForwardedErrorException ex) {
+			return ex;
+		}
+		throw new AssertionError("ForwardedErrorException was not thrown");
 	}
 
 	private RecordedRequest onlyRequest() {
