@@ -1,0 +1,388 @@
+package com.naeilmarket.rocket.ai.client;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.net.UnknownHostException;
+import java.time.Duration;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import com.naeilmarket.rocket.common.error.BusinessException;
+import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.common.error.ForwardedErrorException;
+import com.naeilmarket.rocket.common.web.RequestIdFilter;
+
+/**
+ * AI 서버({@code /ai/v1}) 호출 클라이언트(ROC-185). 브라우저는 backend만 부르고 AI 서버는 backend만 부른다(공통 ADR-001).
+ * 호출 종류에 상관없는 범용 클라이언트라서 요청 본문 형식(인사이트 등)은 부르는 쪽(ROC-186·187)이 정한다.
+ *
+ * <p><b>호출 전 권한 확인은 부르는 쪽 책임이다.</b> 이 클라이언트는 사용자가 이 상품·기간을 AI에 물을 수 있는지(자사 상품인지
+ * 등)를 확인하지 않는다. {@code Ownership}으로 소유를 확인한 뒤에 부르고, AI 서버에는 상품 ID 같은 식별자만 넘긴다.
+ *
+ * <p>요청마다 {@code X-Request-Id}(공통 ADR-019), 서비스 토큰이 설정돼 있으면 {@code Authorization: Bearer}를 싣는다.
+ * requestId는 인자로 받는다. 백그라운드 스레드에서는 요청 스레드의 MDC·요청 속성을 쓸 수 없어서다.
+ *
+ * <p>재시도하지 않는다(공통 ADR-014: 재시도는 AI 서버가 최초 포함 3번까지 하고 backend는 하지 않는다. 접수 POST를 다시 보내면
+ * 같은 작업이 둘 생길 수 있다). 연결 {@code rocket.ai.connect-timeout}(3초), 응답 {@code rocket.ai.read-timeout}(5초)
+ * 안에 끝나지 않으면 실패한다.
+ *
+ * <p>오류 변환(docs/adr/2026-11-04-ai-server-client.md):
+ * <ul>
+ * <li>AI가 공통 오류 형식({@code {"error":{code,message,details}}})으로 보낸 4xx·5xx → {@link ForwardedErrorException}
+ * (상태·code·message·details 그대로, 공통 ADR-011). 단 401·403은 서비스 간 인증 실패라 사용자 로그인 문제가 아니므로 아래
+ * 503으로 바꾸고 원래 상태·code를 WARN 로그에 남긴다.</li>
+ * <li>연결 실패·주소 미설정·형식을 알 수 없는 응답 → 503 {@link ErrorCode#AI_UNAVAILABLE}</li>
+ * <li>응답 시간 초과 → 504 {@link ErrorCode#AI_TIMEOUT}</li>
+ * </ul>
+ * 서비스 토큰 값은 로그·예외 메시지에 남기지 않고, 예외에 원인(요청 URL이 든 라이브러리 예외)을 붙이지 않는다.
+ */
+@Component
+@EnableConfigurationProperties(AiProperties.class)
+public class AiServerClient {
+
+	private static final Logger logger = LoggerFactory.getLogger(AiServerClient.class);
+
+	/** AI 서버 API 명세서 §3 Base. 배포 주소({@code AI_BASE_URL})가 아니라 API 버전이라 코드에 둔다. */
+	static final String API_PREFIX = "/ai/v1";
+
+	/** 인사이트 결과 등 정상 응답 본문의 상한. 넘으면 형식 이상으로 보고 끝까지 읽지 않는다. */
+	private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+
+	/** AI가 쓴 오류 메시지를 응답에 그대로 싣되 이 길이에서 자른다. */
+	private static final int MAX_FORWARDED_MESSAGE_LENGTH = 500;
+
+	private static final String DEFAULT_FORWARDED_MESSAGE = "AI 서버에서 오류가 발생했습니다.";
+
+	/** X-Request-Id 헤더로 보낼 수 있는 값. 줄바꿈 등이 든 값은 헤더 주입이 되므로 쓰지 않고 새로 만든다. */
+	private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	private static final TypeReference<Map<String, Object>> JSON_OBJECT = new TypeReference<>() {
+	};
+
+	private final AiProperties properties;
+
+	private final RestClient restClient;
+
+	public AiServerClient(AiProperties properties) {
+		this.properties = properties;
+		this.restClient = restClient(properties);
+	}
+
+	/**
+	 * AI 서버에 작업을 접수한다({@code POST /ai/v1{path}}, 202).
+	 *
+	 * @param path API 경로. {@code /ai/v1} 뒤의 경로로 {@code /}로 시작한다(예: {@code /insights})
+	 * @param body 요청 본문. camelCase JSON으로 보낸다
+	 * @param requestId 이 호출을 일으킨 backend 요청의 requestId. 비어 있으면 새로 만들고 로그를 남긴다
+	 * @return 접수 응답
+	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 4xx·5xx를 돌려줬을 때(400·AI_BUDGET_EXCEEDED 등)
+	 * @throws BusinessException 503 {@code AI_UNAVAILABLE}·504 {@code AI_TIMEOUT}
+	 * @throws IllegalArgumentException 경로가 {@code /}로 시작하지 않을 때, 본문을 JSON으로 바꿀 수 없을 때
+	 */
+	public AiJobAccepted submit(String path, Object body, String requestId) {
+		if (path == null || !path.startsWith("/")) {
+			throw new IllegalArgumentException("path must start with '/'");
+		}
+		Objects.requireNonNull(body, "body");
+		byte[] payload = serialize(body);
+		String id = resolveRequestId(requestId);
+		JsonNode json = exchange("submit", id, HttpMethod.POST, requestUri(path), payload);
+		String jobId = text(json, "jobId");
+		String type = text(json, "type");
+		AiJobStatus status = AiJobStatus.fromName(text(json, "status"));
+		if (jobId == null || type == null || status == null) {
+			throw malformed("submit", id, 200, "accepted response has no usable jobId/type/status");
+		}
+		return new AiJobAccepted(jobId, type, status);
+	}
+
+	/**
+	 * AI 서버의 작업 상태·결과를 조회한다({@code GET /ai/v1/jobs/{jobId}}). 작업이 있으면 진행 중이든 실패든 200이고,
+	 * 없거나 보관 기간이 지났으면 404 {@code JOB_NOT_FOUND}({@link ForwardedErrorException})다.
+	 *
+	 * @param jobId AI 서버가 만든 작업 ID. 경로 한 칸으로 인코딩해서 보낸다
+	 * @param requestId 이 호출을 일으킨 backend 요청의 requestId. 비어 있으면 새로 만들고 로그를 남긴다
+	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 4xx·5xx를 돌려줬을 때
+	 * @throws BusinessException 503 {@code AI_UNAVAILABLE}·504 {@code AI_TIMEOUT}
+	 * @throws IllegalArgumentException jobId가 비어 있을 때
+	 */
+	public AiJob getJob(String jobId, String requestId) {
+		if (jobId == null || jobId.isBlank()) {
+			throw new IllegalArgumentException("jobId must not be blank");
+		}
+		String id = resolveRequestId(requestId);
+		URI uri = null;
+		if (this.properties.isBaseUrlConfigured()) {
+			uri = UriComponentsBuilder.fromUriString(this.properties.baseUrl() + API_PREFIX + "/jobs/{jobId}")
+				.encode()
+				.buildAndExpand(jobId)
+				.toUri();
+		}
+		JsonNode json = exchange("getJob", id, HttpMethod.GET, uri, null);
+		String responseJobId = text(json, "jobId");
+		String type = text(json, "type");
+		AiJobStatus status = AiJobStatus.fromName(text(json, "status"));
+		if (responseJobId == null || type == null || status == null) {
+			throw malformed("getJob", id, 200, "job response has no usable jobId/type/status");
+		}
+		JsonNode attempts = json.get("attempts");
+		JsonNode result = json.get("result");
+		return new AiJob(responseJobId, type, status, text(json, "traceId"),
+				(attempts != null && attempts.isIntegralNumber() && attempts.canConvertToInt()) ? attempts.intValue()
+						: null,
+				(result == null || result.isNull()) ? null : result, jobError(json.get("error")));
+	}
+
+	/**
+	 * 요청을 한 번 보내고 2xx의 JSON 객체 본문을 돌려준다. 그 밖의 결과는 모두 예외로 바꾼다. 재시도하지 않는다.
+	 *
+	 * @param uri 요청 주소. 주소 설정이 비어 있으면 {@code null}이고 연결하지 않고 503이다
+	 */
+	private JsonNode exchange(String operation, String requestId, HttpMethod method, URI uri, byte[] payload) {
+		if (!this.properties.isBaseUrlConfigured() || uri == null) {
+			logger.warn("AI call skipped: operation={} requestId={} reason=rocket.ai.base-url is not configured",
+					operation, requestId);
+			throw unavailable();
+		}
+		AiResponse response;
+		long startedAt = System.nanoTime();
+		try {
+			RestClient.RequestBodySpec request = this.restClient.method(method)
+				.uri(uri)
+				.accept(MediaType.APPLICATION_JSON)
+				.header(RequestIdFilter.HEADER, requestId);
+			if (this.properties.hasServiceToken()) {
+				request.headers((headers) -> headers.setBearerAuth(this.properties.serviceToken()));
+			}
+			if (payload != null) {
+				request.contentType(MediaType.APPLICATION_JSON).body(payload);
+			}
+			response = request.exchange((clientRequest, clientResponse) -> read(clientResponse));
+		}
+		catch (RestClientException ex) {
+			throw transportFailure(operation, requestId, ex, Duration.ofNanos(System.nanoTime() - startedAt));
+		}
+		if (response == null) {
+			throw malformed(operation, requestId, 0, "no response");
+		}
+		if (response.status() >= 200 && response.status() < 300) {
+			if (response.json() == null) {
+				throw malformed(operation, requestId, response.status(), "response is not a JSON object");
+			}
+			return response.json();
+		}
+		throw errorFor(operation, requestId, response);
+	}
+
+	private RuntimeException errorFor(String operation, String requestId, AiResponse response) {
+		int status = response.status();
+		JsonNode error = (response.json() != null) ? response.json().get("error") : null;
+		String code = (error != null && error.isObject()) ? text(error, "code") : null;
+		boolean recognized = ForwardedErrorException.isValidCode(code);
+		if (status == 401 || status == 403) {
+			// 서비스 간 인증 실패(토큰 불일치·누락)는 사용자 로그인 문제가 아니다. 브라우저에는 503으로 알리고 원인은 로그에만 남긴다.
+			logger.warn("AI service authentication rejected: operation={} requestId={} status={} code={}", operation,
+					requestId, status, recognized ? code : "(unrecognized)");
+			return unavailable();
+		}
+		if (recognized && status >= 400 && status <= 599) {
+			return new ForwardedErrorException(HttpStatusCode.valueOf(status), code, forwardedMessage(error),
+					forwardedDetails(error.get("details")));
+		}
+		return malformed(operation, requestId, status, "error response is not in the common error format");
+	}
+
+	private BusinessException transportFailure(String operation, String requestId, RestClientException ex,
+			Duration elapsed) {
+		if (isResponseTimeout(ex, elapsed, this.properties.readTimeout())) {
+			logger.warn("AI call timed out: operation={} requestId={} readTimeout={}", operation, requestId,
+					this.properties.readTimeout());
+			return new BusinessException(ErrorCode.AI_TIMEOUT);
+		}
+		// 예외 메시지에는 요청 URL이 들어가므로 원인 예외는 붙이지 않고 클래스 이름만 남긴다.
+		logger.warn("AI call failed: operation={} requestId={} reason={}", operation, requestId, rootCauseName(ex));
+		return unavailable();
+	}
+
+	/**
+	 * 응답을 기다리다 제한 시간이 지났는지.
+	 * <ul>
+	 * <li>연결 시간 초과({@link HttpConnectTimeoutException})는 연결 실패라 아니다.</li>
+	 * <li>JDK가 요청 시간 초과 예외({@link HttpTimeoutException})를 내면 맞다(헤더가 늦은 경우).</li>
+	 * <li>헤더는 왔는데 본문이 늦으면 Spring이 제한 시간에 응답을 취소하고 본문 스트림을 닫아, 시간 초과 예외가 아니라 일반
+	 * {@code IOException("closed")}가 난다. 그래서 호출이 읽기 제한 시간 이상 걸렸고 연결 자체의 실패가 아니면 시간 초과로 본다.</li>
+	 * </ul>
+	 */
+	static boolean isResponseTimeout(Throwable failure, Duration elapsed, Duration readTimeout) {
+		boolean connectFailure = false;
+		boolean timeoutType = false;
+		for (Throwable cause = failure; cause != null; cause = nextCause(cause)) {
+			if (cause instanceof HttpConnectTimeoutException) {
+				return false;
+			}
+			connectFailure |= cause instanceof ConnectException || cause instanceof UnknownHostException
+					|| cause instanceof NoRouteToHostException;
+			timeoutType |= cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException;
+		}
+		return timeoutType || (!connectFailure && elapsed.compareTo(readTimeout) >= 0);
+	}
+
+	private static BusinessException malformed(String operation, String requestId, int status, String reason) {
+		logger.warn("AI response not recognized: operation={} requestId={} status={} reason={}", operation, requestId,
+				status, reason);
+		return unavailable();
+	}
+
+	private static BusinessException unavailable() {
+		return new BusinessException(ErrorCode.AI_UNAVAILABLE);
+	}
+
+	private static String forwardedMessage(JsonNode error) {
+		String message = text(error, "message");
+		if (message == null) {
+			return DEFAULT_FORWARDED_MESSAGE;
+		}
+		return (message.length() > MAX_FORWARDED_MESSAGE_LENGTH) ? message.substring(0, MAX_FORWARDED_MESSAGE_LENGTH)
+				: message;
+	}
+
+	private static Map<String, Object> forwardedDetails(JsonNode details) {
+		if (details == null || !details.isObject()) {
+			return Map.of();
+		}
+		return JSON.convertValue(details, JSON_OBJECT);
+	}
+
+	private static AiJobError jobError(JsonNode error) {
+		if (error == null || !error.isObject()) {
+			return null;
+		}
+		return new AiJobError(text(error, "code"), text(error, "message"), forwardedDetails(error.get("details")));
+	}
+
+	/** 필드가 비어 있지 않은 문자열이면 그 값, 없거나 문자열이 아니면 {@code null}. */
+	private static String text(JsonNode node, String field) {
+		JsonNode value = node.get(field);
+		if (value == null || !value.isString()) {
+			return null;
+		}
+		String text = value.stringValue();
+		return text.isBlank() ? null : text;
+	}
+
+	private static byte[] serialize(Object body) {
+		try {
+			return JSON.writeValueAsBytes(body);
+		}
+		catch (JacksonException ex) {
+			// 본문 내용이 메시지에 들어갈 수 있어 원인은 붙이지 않는다.
+			throw new IllegalArgumentException("body cannot be serialized to JSON: " + body.getClass().getName());
+		}
+	}
+
+	private URI requestUri(String path) {
+		if (!this.properties.isBaseUrlConfigured()) {
+			return null;
+		}
+		return URI.create(this.properties.baseUrl() + API_PREFIX + path);
+	}
+
+	private static String resolveRequestId(String requestId) {
+		if (requestId != null && REQUEST_ID.matcher(requestId).matches()) {
+			return requestId;
+		}
+		String generated = RequestIdFilter.newRequestId();
+		logger.warn("requestId is missing or not usable for the AI call; generated {}", generated);
+		return generated;
+	}
+
+	private static AiResponse read(ClientHttpResponse response) throws IOException {
+		int status = response.getStatusCode().value();
+		byte[] bytes;
+		try (InputStream body = response.getBody()) {
+			bytes = body.readNBytes(MAX_RESPONSE_BYTES + 1);
+		}
+		if (bytes.length == 0 || bytes.length > MAX_RESPONSE_BYTES) {
+			return new AiResponse(status, null);
+		}
+		try {
+			JsonNode json = JSON.readTree(bytes);
+			return new AiResponse(status, (json != null && json.isObject()) ? json : null);
+		}
+		catch (JacksonException ex) {
+			return new AiResponse(status, null);
+		}
+	}
+
+	private static Throwable nextCause(Throwable throwable) {
+		Throwable cause = throwable.getCause();
+		return (cause != throwable) ? cause : null;
+	}
+
+	private static String rootCauseName(Throwable ex) {
+		Throwable root = ex;
+		while (nextCause(root) != null) {
+			root = nextCause(root);
+		}
+		return root.getClass().getSimpleName();
+	}
+
+	/**
+	 * JDK HttpClient를 쓴다. 리다이렉트는 따라가지 않고(AI 서버는 바로 응답한다), 내부망 평문 HTTP라 HTTP/1.1로 고정한다.
+	 * {@code read-timeout}은 요청을 보낸 뒤 응답 본문까지 받는 전체 시간의 상한이다(Spring {@code JdkClientHttpRequest}가
+	 * 시간이 지나면 응답을 취소하고 본문 스트림을 닫는다).
+	 */
+	private static RestClient restClient(AiProperties properties) {
+		HttpClient httpClient = HttpClient.newBuilder()
+			.version(HttpClient.Version.HTTP_1_1)
+			.connectTimeout(properties.connectTimeout())
+			.followRedirects(HttpClient.Redirect.NEVER)
+			.build();
+		JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+		requestFactory.setReadTimeout(properties.readTimeout());
+		return RestClient.builder().requestFactory(requestFactory).build();
+	}
+
+	/**
+	 * @param status 응답 HTTP 상태
+	 * @param json JSON 객체로 읽은 본문. 비었거나 JSON 객체가 아니거나 너무 크면 {@code null}
+	 */
+	private record AiResponse(int status, JsonNode json) {
+
+		// 본문에 작업 결과가 들어 있어 로그에 남기지 않는다.
+		@Override
+		public String toString() {
+			return "AiResponse[status=" + this.status + "]";
+		}
+
+	}
+
+}
