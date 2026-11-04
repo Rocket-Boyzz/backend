@@ -176,7 +176,8 @@ class ProductMetricsServiceTests {
 		// 추이 마지막 칸은 11-08이고 직전 칸은 11-07(KST 11-07 00:00 ~ 11-08 00:00)
 		Instant previousStart = Instant.parse("2026-11-06T15:00:00Z");
 		Instant previousEnd = Instant.parse("2026-11-07T15:00:00Z");
-		when(this.query.countCore(this.productId, previousStart, previousEnd)).thenReturn(new CoreCounts(2, 0, 2, 0, 4, 1));
+		when(this.query.countCore(this.productId, previousStart, previousEnd))
+			.thenReturn(new CoreCounts(2, 0, 2, 0, 4, 1));
 
 		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, "day");
 
@@ -194,7 +195,8 @@ class ProductMetricsServiceTests {
 		// 마지막 칸은 11-02 주이고 직전 칸은 10-26 주(KST 10-26 00:00 ~ 11-02 00:00)
 		Instant previousStart = Instant.parse("2026-10-25T15:00:00Z");
 		Instant previousEnd = Instant.parse("2026-11-01T15:00:00Z");
-		when(this.query.countCore(this.productId, previousStart, previousEnd)).thenReturn(new CoreCounts(2, 0, 2, 0, 0, 0));
+		when(this.query.countCore(this.productId, previousStart, previousEnd))
+			.thenReturn(new CoreCounts(2, 0, 2, 0, 0, 0));
 
 		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, "week");
 

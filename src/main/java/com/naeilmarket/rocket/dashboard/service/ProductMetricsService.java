@@ -179,7 +179,8 @@ public class ProductMetricsService {
 	 * ({@link ProductMetricsQuery#countCore})을 칸의 실제 날짜 범위({@link TrendCells#cellRange}, 기간 경계에 잘린 칸은 잘린 범위)로 한 번 더 불러
 	 * 산식을 한 곳에 둔다. 직전 칸이 없으면(2칸 미만) SQL을 부르지 않는다.
 	 */
-	private CoreCounts previousCellCounts(Product product, KstDateRange range, MetricsUnit unit, List<TrendPoint> trend) {
+	private CoreCounts previousCellCounts(Product product, KstDateRange range, MetricsUnit unit,
+			List<TrendPoint> trend) {
 		if (trend.size() < 2) {
 			return CoreCounts.NONE;
 		}

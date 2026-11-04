@@ -77,8 +77,8 @@ public class ProposedMetricsBuilder {
 	 * @param segments 응답 {@code segments}. 데이터 없음이면 {@link Segments#EMPTY}
 	 * @param pricePosition 가격 위치({@link PricePositionCalculator}). 조회 기간과 관계없이 그대로 싣는다. 낼 수 없으면 {@code null}
 	 */
-	public Proposed build(CoreCounts counts, CoreCounts previousCounts, List<TrendPoint> trend, List<TrendPoint> weekTrend, Segments segments,
-			PricePosition pricePosition) {
+	public Proposed build(CoreCounts counts, CoreCounts previousCounts, List<TrendPoint> trend,
+			List<TrendPoint> weekTrend, Segments segments, PricePosition pricePosition) {
 		Interval conversionInterval = interval(WilsonInterval.of(counts.uniqueBuyers(), counts.uniqueViewers()));
 		SampleStage stage = this.sampleStage.stage(counts.uniqueViewers());
 		Judgement sampleJudgement = judgement(stage.code(), stage.tone(), JudgementLabels.sampleLabel(stage));
@@ -91,9 +91,8 @@ public class ProposedMetricsBuilder {
 						JudgementLabels.sampleBasis(counts.uniqueViewers(), this.sampleStage)),
 				trendCard(counts, weekTrend), targetCard(counts, keyTargetGroups));
 
-		return new Proposed(conversionInterval, previous(trend, previousCounts), impression(counts), pricePosition, sample,
-				trendIntervals(trend),
-				segmentIntervals(segments), keyTargetGroups, judgements);
+		return new Proposed(conversionInterval, previous(trend, previousCounts), impression(counts), pricePosition,
+				sample, trendIntervals(trend), segmentIntervals(segments), keyTargetGroups, judgements);
 	}
 
 	private JudgementCard trendCard(CoreCounts counts, List<TrendPoint> weekTrend) {

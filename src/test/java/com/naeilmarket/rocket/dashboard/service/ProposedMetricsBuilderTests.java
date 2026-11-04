@@ -108,18 +108,20 @@ class ProposedMetricsBuilderTests {
 	void pricePositionPassesThrough() {
 		PricePosition position = new PricePosition(new BigDecimal("0.118"), 1863, 1370, 1888, 2083, "g");
 
-		assertThat(this.builder.build(CORE, CoreCounts.NONE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, position).pricePosition())
-			.isSameAs(position);
+		assertThat(this.builder.build(CORE, CoreCounts.NONE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, position)
+			.pricePosition()).isSameAs(position);
 		assertThat(this.builder
 			.build(new CoreCounts(0, 0, 0, 0, 0, 0), CoreCounts.NONE, List.of(), List.of(), Segments.EMPTY, position)
 			.pricePosition()).isSameAs(position);
-		assertThat(this.builder.build(CORE, CoreCounts.NONE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null).pricePosition()).isNull();
+		assertThat(this.builder.build(CORE, CoreCounts.NONE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null)
+			.pricePosition()).isNull();
 	}
 
 	@Test
 	@DisplayName("ROC-138: 데이터 없음이면 구간·직전 칸은 null, 배열은 비고, 세 판정은 모두 판정 보류다")
 	void noData() {
-		Proposed proposed = this.builder.build(new CoreCounts(0, 0, 0, 0, 0, 0), CoreCounts.NONE, List.of(), List.of(), Segments.EMPTY, null);
+		Proposed proposed = this.builder.build(new CoreCounts(0, 0, 0, 0, 0, 0), CoreCounts.NONE, List.of(), List.of(),
+				Segments.EMPTY, null);
 
 		assertThat(proposed.conversionInterval()).isNull();
 		assertThat(proposed.previous()).isNull();
@@ -171,8 +173,10 @@ class ProposedMetricsBuilderTests {
 	@Test
 	@DisplayName("ROC-138: 상품 전체가 소표본이면 핵심 타깃은 판정 보류다(고른 기간 기준, ADR-039). 표본은 30~99명이면 예비다")
 	void smallCoreAndPreliminarySample() {
-		Proposed small = this.builder.build(new CoreCounts(20, 5, 20, 5, 0, 0), CoreCounts.NONE, List.of(), List.of(), SEGMENTS, null);
-		Proposed preliminary = this.builder.build(new CoreCounts(45, 5, 45, 5, 0, 0), CoreCounts.NONE, List.of(), List.of(),
+		Proposed small = this.builder.build(new CoreCounts(20, 5, 20, 5, 0, 0), CoreCounts.NONE, List.of(), List.of(),
+				SEGMENTS, null);
+		Proposed preliminary = this.builder.build(new CoreCounts(45, 5, 45, 5, 0, 0), CoreCounts.NONE, List.of(),
+				List.of(),
 				Segments.EMPTY, null);
 
 		assertThat(small.judgements().get(2).judgement())
@@ -187,24 +191,28 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-138: 노출 대비 조회율 = 노출과 조회가 모두 있는 소비자 ÷ 고유 노출자(0~1, 소수 셋째 자리 HALF_UP, 끝 0 제거). 노출이 없으면 impression이 null이다")
 	void impressionViewRate() {
 		// 조회자가 노출자보다 많아도(노출 없이 조회만 한 소비자) 분자는 노출·조회 모두 있는 소비자라 1을 넘지 않는다
-		Impression half = this.builder.build(new CoreCounts(150, 0, 150, 0, 100, 50), CoreCounts.NONE, List.of(), List.of(),
-				Segments.EMPTY, null)
+		Impression half = this.builder.build(new CoreCounts(150, 0, 150, 0, 100, 50), CoreCounts.NONE, List.of(),
+				List.of(), Segments.EMPTY, null)
 			.impression();
 		assertThat(half.uniqueImpressed()).isEqualTo(100);
 		assertThat(half.viewRate().toString()).isEqualTo("0.5");
-		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 3, 1), CoreCounts.NONE, List.of(), List.of(), Segments.EMPTY, null)
+		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 3, 1), CoreCounts.NONE, List.of(), List.of(),
+				Segments.EMPTY, null)
 			.impression()
 			.viewRate()
 			.toString()).isEqualTo("0.333");
-		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 3, 3), CoreCounts.NONE, List.of(), List.of(), Segments.EMPTY, null)
+		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 3, 3), CoreCounts.NONE, List.of(), List.of(),
+				Segments.EMPTY, null)
 			.impression()
 			.viewRate()
 			.toString()).isEqualTo("1");
-		assertThat(this.builder.build(new CoreCounts(0, 0, 0, 0, 3, 0), CoreCounts.NONE, List.of(), List.of(), Segments.EMPTY, null)
+		assertThat(this.builder.build(new CoreCounts(0, 0, 0, 0, 3, 0), CoreCounts.NONE, List.of(), List.of(),
+				Segments.EMPTY, null)
 			.impression()
 			.viewRate()
 			.toString()).isEqualTo("0");
-		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 0, 0), CoreCounts.NONE, List.of(), List.of(), Segments.EMPTY, null)
+		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 0, 0), CoreCounts.NONE, List.of(), List.of(),
+				Segments.EMPTY, null)
 			.impression()).isNull();
 	}
 
@@ -268,7 +276,8 @@ class ProposedMetricsBuilderTests {
 		ProposedMetricsBuilder custom = new ProposedMetricsBuilder(new SmallSampleRule(10), 50,
 				new BigDecimal("1.5"));
 
-		Proposed proposed = custom.build(new CoreCounts(45, 5, 45, 5, 0, 0), CoreCounts.NONE, List.of(), List.of(), Segments.EMPTY, null);
+		Proposed proposed = custom.build(new CoreCounts(45, 5, 45, 5, 0, 0), CoreCounts.NONE, List.of(), List.of(),
+				Segments.EMPTY, null);
 
 		assertThat(proposed.sample().label()).isEqualTo("표본 예비 (10명 이상 50명 미만)");
 		assertThat(proposed.judgements().get(0).basis())
@@ -284,12 +293,15 @@ class ProposedMetricsBuilderTests {
 				List.of(week(OCT_19, 7, 120, 30), week(OCT_26, 1, 150, 40)), List.of(week(OCT_19, 7, 29, 10), week(OCT_26, 7, 150, 40)),
 				List.of(week(OCT_19, 2, 120, 30)));
 		for (List<TrendPoint> weeks : weekCases) {
-			for (JudgementCard card : this.builder.build(CORE, CoreCounts.NONE, weeks, weeks, SEGMENTS, null).judgements()) {
+			List<JudgementCard> cards = this.builder.build(CORE, CoreCounts.NONE, weeks, weeks, SEGMENTS, null)
+				.judgements();
+			for (JudgementCard card : cards) {
 				assertThat(card.basis()).as(card.basis()).doesNotContainPattern("\\d+일").doesNotContainPattern("(?<![\\d-])\\d{2}-\\d{2}")
 					.doesNotContain("~99").doesNotContain("~49");
 			}
 		}
-		assertThat(this.builder.build(CORE, CoreCounts.NONE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null).judgements().get(1).basis())
+		assertThat(this.builder.build(CORE, CoreCounts.NONE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS,
+				null).judgements().get(1).basis())
 			.contains("2026-10-19", "2026-11-09");
 	}
 

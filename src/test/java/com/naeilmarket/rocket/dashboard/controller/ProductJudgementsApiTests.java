@@ -422,13 +422,45 @@ class ProductJudgementsApiTests {
 
 		String body = okBody(metrics(owned, "unit", "day"));
 
-		assertThat((Map<String, Object>) JsonPath.read(body, "$.trend[19]")).containsOnlyKeys("period", "days", "views",
-				"purchases", "uniqueViewers", "uniqueBuyers", "conversionRate", "smallSample");
+		// 칸 21개(10-22 ~ 11-11): trend[19]가 11-10(직전 칸), trend[18]이 11-09(이벤트 없는 칸)
+		assertThat((List<Object>) JsonPath.read(body, "$.trend")).hasSize(21);
+		Map<String, Object> eventDay = JsonPath.read(body, "$.trend[19]");
+		assertThat(eventDay).containsOnlyKeys("period", "days", "views", "purchases", "uniqueViewers", "uniqueBuyers",
+				"conversionRate", "smallSample");
+		// 10명 조회·4명 구매(같은 날 13:00, 전환 기간 안) → 전환한 조회자 4명, 전환율 0.4, 30명 미만이라 소표본
+		assertThat(eventDay).containsEntry("period", "2026-11-10")
+			.containsEntry("days", 1)
+			.containsEntry("views", 10)
+			.containsEntry("purchases", 4)
+			.containsEntry("uniqueViewers", 10)
+			.containsEntry("uniqueBuyers", 4)
+			.containsEntry("smallSample", true);
+		assertThat(((Number) eventDay.get("conversionRate")).doubleValue()).isEqualTo(0.4);
+		Map<String, Object> emptyDay = JsonPath.read(body, "$.trend[18]");
+		assertThat(emptyDay).containsEntry("period", "2026-11-09")
+			.containsEntry("views", 0)
+			.containsEntry("purchases", 0)
+			.containsEntry("uniqueViewers", 0)
+			.containsEntry("uniqueBuyers", 0)
+			.containsEntry("conversionRate", null)
+			.containsEntry("smallSample", true);
+		// 기간 전체 core·conversionRate도 같은 값이다
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.core")).containsEntry("views", 10)
+			.containsEntry("purchases", 4)
+			.containsEntry("uniqueViewers", 10)
+			.containsEntry("uniqueBuyers", 4)
+			.containsEntry("smallSample", true);
+		assertThat(JsonPath.<Number>read(body, "$.conversionRate").doubleValue()).isEqualTo(0.4);
+		// 노출 10명 모두 조회 → impression은 기간 전체 값 그대로
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.impression"))
 			.containsOnlyKeys("uniqueImpressed", "viewRate");
-		assertThat(rawNumberAfter(body, PREVIOUS_VIEW_RATE)).isEqualTo("1");
-		assertThat((Integer) JsonPath.read(body, "$.core.uniqueViewers")).isEqualTo(10);
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueImpressed")).isEqualTo(10);
 		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("1");
+		// previous: 다른 필드는 trend[19] 값 그대로이고 viewRate만 채워진다
+		assertThat((Integer) JsonPath.read(body, "$.proposed.previous.uniqueViewers")).isEqualTo(10);
+		assertThat((Integer) JsonPath.read(body, "$.proposed.previous.uniqueBuyers")).isEqualTo(4);
+		assertThat(rawNumberAfter(body, PREVIOUS_RATE)).isEqualTo("0.4");
+		assertThat(rawNumberAfter(body, PREVIOUS_VIEW_RATE)).isEqualTo("1");
 	}
 
 	@Test
