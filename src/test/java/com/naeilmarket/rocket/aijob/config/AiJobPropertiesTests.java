@@ -24,22 +24,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AiJobPropertiesTests {
 
 	@Test
-	@DisplayName("ROC-196: application.properties 기본값은 보관 기간 1시간·상한 10000개다")
+	@DisplayName("ROC-196: application.properties 기본값은 보관 기간 1시간·상한 1000개다")
 	void applicationPropertiesDefaults() throws Exception {
 		AiJobProperties properties = bind(Map.of());
 
 		assertThat(properties.jobTtl()).isEqualTo(Duration.ofHours(1));
-		assertThat(properties.jobMaxEntries()).isEqualTo(10000);
+		assertThat(properties.jobMaxEntries()).isEqualTo(1000);
 	}
 
 	@Test
-	@DisplayName("ROC-196: 설정에 없으면 같은 기본값(1시간·10000개)을 쓴다")
+	@DisplayName("ROC-196: 설정에 없으면 같은 기본값(1시간·1000개)을 쓴다")
 	void annotationDefaults() {
 		Binder binder = new Binder(ConfigurationPropertySources.from(new MutablePropertySources()));
 		AiJobProperties properties = binder.bindOrCreate("rocket.ai", AiJobProperties.class);
 
 		assertThat(properties.jobTtl()).isEqualTo(Duration.ofHours(1));
-		assertThat(properties.jobMaxEntries()).isEqualTo(10000);
+		assertThat(properties.jobMaxEntries()).isEqualTo(1000);
 	}
 
 	@Test

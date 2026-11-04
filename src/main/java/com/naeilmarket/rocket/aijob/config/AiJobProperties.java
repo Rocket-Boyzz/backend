@@ -13,7 +13,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param jobMaxEntries 동시에 보관하는 작업 수 상한. 만료를 지워도 가득 차 있으면 새 작업은 AI를 부르기 전에 429다
  */
 @ConfigurationProperties(prefix = "rocket.ai")
-public record AiJobProperties(@DefaultValue("1h") Duration jobTtl, @DefaultValue("10000") int jobMaxEntries) {
+public record AiJobProperties(@DefaultValue("1h") Duration jobTtl, @DefaultValue("1000") int jobMaxEntries) {
 
 	public AiJobProperties {
 		if (jobTtl == null || jobTtl.isZero() || jobTtl.isNegative()) {

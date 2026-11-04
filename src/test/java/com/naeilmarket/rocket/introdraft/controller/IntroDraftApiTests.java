@@ -299,7 +299,7 @@ class IntroDraftApiTests extends FakeAiServerApiTestSupport {
 		int leaf = insertCategoryTree("과자-" + UUID.randomUUID(), "g")[2];
 		Instant filledAt = Instant.now();
 		this.clock.fixAt(filledAt);
-		// 다른 테스트가 남긴 작업까지 세어 상한(기본 10000개)까지 채운다. AI 대신 바로 접수 응답을 준다.
+		// 다른 테스트가 남긴 작업까지 세어 상한(기본 1000개)까지 채운다. AI 대신 바로 접수 응답을 준다.
 		int filled = 0;
 		try {
 			while (filled <= 10_000) {

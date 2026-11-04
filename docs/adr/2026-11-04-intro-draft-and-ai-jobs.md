@@ -1,9 +1,9 @@
-# 상품 설명 초안 생성 접수(`POST /intro-drafts`)와 공통 AI 작업 저장소·조회(`GET /ai-jobs/{jobId}`): backend jobId, 조회 때 당겨 오기, 메모리 TTL 1시간·10000개
+# 상품 설명 초안 생성 접수(`POST /intro-drafts`)와 공통 AI 작업 저장소·조회(`GET /ai-jobs/{jobId}`): backend jobId, 조회 때 당겨 오기, 메모리 TTL 1시간·1000개
 
 - 상태: 확정(AI 입력 계약·TTL·상한 값·운영자 알림 채널은 미정, 아래 「확인 필요」)
 - 날짜: 2026-11-04
 - 범위: backend
-- 결정한 사람: SummerPillow
+- 결정한 사람: Jh A
 - 관련: Jira ROC-196(이 작업), ROC-195(1차 분석, 이 저장소·조회를 씀)·ROC-186(인사이트, 이 저장소·조회를 씀)·ROC-89(ai 설명 초안 에이전트, 미구현)·ROC-97(운영자 알림), Confluence 백엔드 API 명세서 §6 `POST /intro-drafts`·§12 `GET /ai-jobs/{jobId}`(3440715, 초안) · AI 서버 API 명세서 §5(3440724, 초안) · 공통 ADR-007(AI 결과 DB 저장 안 함)·ADR-013(202 + 작업 조회)·ADR-014(재시도·3번 실패 알림)·ADR-033(제안: companyDescription 삭제, keyFeatures)·ADR-043(제안: 작업 상태는 backend 메모리 TTL), `2026-11-04-ai-server-client.md`, `2026-10-29-product-draft-api.md`, `2026-11-03-revision-key-features.md`, `2026-11-03-product-total-amount.md`
 
 ## 배경
@@ -29,7 +29,7 @@
 
 - **backend가 자기 jobId를 만든다**: `job_` + `SecureRandom` 영소문자·숫자 20자(약 103비트). AI 서버의 jobId(`aiJobId`)는 저장소 안에만 두고 응답에 내지 않는다. 이유: 1차 분석(ROC-195)처럼 backend 작업 하나가 AI 작업 여러 개를 묶을 수 있고, AI 서버 jobId 형식이 바뀌어도 브라우저 계약이 그대로다. 추측하기 어려운 값이라 다른 기업이 남의 jobId를 짐작하기도 어렵다(그래도 소유 확인은 한다).
 - 항목은 불변 record이고 갱신은 교체(`ConcurrentHashMap.computeIfPresent`로 "읽은 항목과 같은 객체일 때만" 바꾸기)다. 같은 작업을 동시에 조회해도 한쪽 결과만 저장되고, FAILED로 바뀌는 순간은 한 번만 잡힌다.
-- 설정: `rocket.ai.job-ttl`(기본 `1h`, **마지막 갱신 시각 `updatedAt` 기준**), `rocket.ai.job-max-entries`(기본 `10000`). 0 이하면 기동하지 않는다. 진행 중 작업은 조회할 때마다 `updatedAt`이 바뀌므로 화면이 폴링하는 동안은 지워지지 않는다.
+- 설정: `rocket.ai.job-ttl`(기본 `1h`, **마지막 갱신 시각 `updatedAt` 기준**), `rocket.ai.job-max-entries`(기본 `1000`). 0 이하면 기동하지 않는다. 진행 중 작업은 조회할 때마다 `updatedAt`이 바뀌므로 화면이 폴링하는 동안은 지워지지 않는다.
 - 만료 항목은 조회·생성 때 지운다(별도 스케줄러 없음). 만료된 항목은 조회 결과에서도 없는 것으로 본다.
 - **가득 차면 새 작업을 거절한다**: 생성 때 만료를 지운 뒤에도 (저장 수 + AI 호출 중인 예약 수)가 상한 이상이면 **AI를 부르기 전에** 429 `TOO_MANY_REQUESTS`다. 살아 있는 작업은 내쫓지 않는다. 자리는 AI 접수 전에 예약하고, 접수가 실패하면 예약을 돌려준다(AI 호출은 잠금 밖에서 한다).
 - 서버 메모리라 재기동하면 작업이 사라지고(조회하면 404 `JOB_NOT_FOUND`), 서버를 여러 대 두면 다른 서버의 작업을 찾지 못한다. ADR-043(제안)이 받아들인 한계다. 지금 배포는 backend 한 대다.
@@ -91,7 +91,7 @@
 ## 확인 필요
 1. **AI 입력 계약**(ROC-89 박태정과 맞출 것): 명세서 §5의 `companyDescription` 대신 `keyFeatures`·`description`·`totalAmount`/`amountUnit`을 보낸다. ai가 다른 이름·모양을 쓰면 이 본문을 고친다. ai가 모르는 필드를 거절(400)하면 접수가 400으로 실패한다.
 2. **`description`을 AI 입력에 넣을지**: ADR-033이 "상품 정보와 keyFeatures"로 바꾸면서 기업이 이미 쓴 설명을 넣을지는 정하지 않았다. 지금은 있으면 보내고 없으면 `null`이다.
-3. **TTL 1시간·10000개는 제안값**(ADR-043 미정). 결과 크기(AI 응답 1MiB 상한)를 생각하면 최악 약 10GB라 실제 결과 크기를 보고 줄여야 할 수 있다. 실제 사용량을 보고 정한다.
+3. **TTL 1시간·1000개는 제안값**(ADR-043 미정). 결과 하나가 AI 응답 상한(1MiB)까지 커질 수 있어 최악이면 약 1GB다. 설명 초안 결과는 몇 KB라 실제로는 훨씬 작지만, 1차 분석·인사이트 결과 크기를 보고 다시 정한다. 실제 사용량을 보고 정한다.
 4. **운영자 알림 채널**: 지금은 WARN 로그뿐이다(ROC-97). 화면이 조회하지 않은 FAILED 작업은 로그도 남지 않는다. 알림이 반드시 필요하면 백그라운드 확인을 다시 검토한다.
 5. **금지어 초안 표시 방식**: AIR-004(금지어가 든 초안을 보이지 않음)와 ADR-014(재생성하지 않음, 결과에 `productCheck`로 표시)가 다르다. 지금은 AI 결과를 그대로 준다. AI와 backend(`content-check/banned-terms.txt`)의 금지어 목록을 하나로 맞출지도 정해야 한다.
 6. **ROC-186은 이 저장소·조회를 그대로 쓰고** 인사이트 접수와 중복 요청 방지(ADR-043 결정 4)만 더하면 된다. `AiJobService.create(companyId, "insight", () -> aiServerClient.submit("/insights", …))`.
