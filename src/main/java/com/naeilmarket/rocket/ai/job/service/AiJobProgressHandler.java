@@ -36,4 +36,10 @@ public interface AiJobProgressHandler {
 	default void afterStore(StoredAiJob updated, AiJob ai, String requestId) {
 	}
 
+	/**
+	 * AI가 작업을 모른다(404)고 해서 보관소에서 지운 뒤에 부른다. 종류별 부가 기록을 함께 지우는 데 쓴다. 예외를 던지면 ERROR 로그만 남긴다.
+	 */
+	default void onRemoved(String jobId) {
+	}
+
 }

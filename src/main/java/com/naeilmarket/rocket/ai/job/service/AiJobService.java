@@ -101,6 +101,7 @@ public class AiJobService {
 		catch (ForwardedErrorException ex) {
 			if (ex.getStatus().value() == 404 && AI_JOB_NOT_FOUND.equals(ex.getCode())) {
 				this.store.remove(job.jobId());
+				onRemoved(this.handlers.get(job.type()), job.jobId());
 				logger.warn("AI no longer knows the job; dropped it from memory: jobId={} requestId={}", job.jobId(),
 						requestId);
 				throw notFound();
@@ -117,6 +118,19 @@ public class AiJobService {
 			afterStore(handler, update.job(), ai, requestId);
 		}
 		return update.job();
+	}
+
+	private static void onRemoved(AiJobProgressHandler handler, String jobId) {
+		if (handler == null) {
+			return;
+		}
+		try {
+			handler.onRemoved(jobId);
+		}
+		catch (RuntimeException ex) {
+			logger.error("AI job progress handler failed on removal: jobId={} reason={}", jobId,
+					ex.getClass().getSimpleName());
+		}
 	}
 
 	private static void afterStore(AiJobProgressHandler handler, StoredAiJob updated, AiJob ai, String requestId) {

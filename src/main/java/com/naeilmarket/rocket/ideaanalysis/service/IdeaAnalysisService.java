@@ -132,7 +132,9 @@ public class IdeaAnalysisService {
 		if (stored.status() == AiJobStatus.FAILED) {
 			notifyFailedAtAcceptance(stored, requestId);
 		}
-		return new IdeaAnalysisAcceptedResponse(stored.jobId(), TYPE, stored.status(), STATUS_URL_PREFIX + stored.jobId());
+		// 작업 조회와 같이 WAITING은 RUNNING으로 보인다(명세 §12 상태 4개).
+		AiJobStatus visible = (stored.status() == AiJobStatus.WAITING) ? AiJobStatus.RUNNING : stored.status();
+		return new IdeaAnalysisAcceptedResponse(stored.jobId(), TYPE, visible, STATUS_URL_PREFIX + stored.jobId());
 	}
 
 	private static String validateOneLiner(IdeaAnalysisRequest request) {

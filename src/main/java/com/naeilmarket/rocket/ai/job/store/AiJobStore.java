@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import tools.jackson.databind.JsonNode;
@@ -139,6 +140,12 @@ public class AiJobStore {
 	/** 작업을 지운다. 없으면 아무것도 하지 않는다. */
 	public synchronized void remove(String jobId) {
 		this.jobs.remove(jobId);
+	}
+
+	/** 보관 중인 작업의 jobId 사본(보관 기간이 지난 것은 뺀다). 작업 종류별 부가 기록을 한 번에 정리할 때 쓴다. */
+	public synchronized Set<String> jobIds() {
+		purgeExpired();
+		return Set.copyOf(this.jobs.keySet());
 	}
 
 	/** 보관 중인 작업 수(보관 기간이 지난 것은 뺀다). */

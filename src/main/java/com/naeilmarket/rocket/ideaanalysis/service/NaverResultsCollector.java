@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +26,7 @@ import com.naeilmarket.rocket.ideaanalysis.service.NaverResults.SearchVolume;
 import com.naeilmarket.rocket.naver.GroupPoint;
 import com.naeilmarket.rocket.naver.KeywordVolume;
 import com.naeilmarket.rocket.naver.NaverDatalabClient;
+import com.naeilmarket.rocket.naver.NaverErrorCode;
 import com.naeilmarket.rocket.naver.NaverPeriod;
 import com.naeilmarket.rocket.naver.NaverProperties;
 import com.naeilmarket.rocket.naver.NaverResult;
@@ -44,7 +45,10 @@ import com.naeilmarket.rocket.naver.TrendPoint;
  * (최대 4개) 그 상품 종류의 합성어 후보 첫 번째(없으면 첫 후보의 첫 번째)를 조회한다. 항목이 없거나 카테고리 코드가 없으면 그룹을 뺀다.</li>
  * <li><b>검색 수</b>: 검색광고 키가 모두 있을 때만. 요소 → 조합 → 합성어 순서로 (종류, 낱말)이 겹치지 않게 최대 20개를, 공백을 뺀 힌트 5개씩
  * 묶어 조회한다. 공백을 빼고 대소문자를 무시해 같은 키워드가 있으면 {@code ok}, 없으면 {@code no_data}, 그 묶음 요청이 실패하면 {@code failed}다.</li>
- * <li>네이버가 모두 실패해도 예외를 던지지 않는다. 항목별 {@code failed}로 보내 AI가 흐름을 계속한다(공통 ADR-014·025, {@code TREND_API_FAILED}를 쓰지 않음).</li>
+ * <li>네이버가 모두 실패해도 예외를 던지지 않는다. 항목별 {@code failed}로 보내 AI가 흐름을 계속한다(공통 ADR-014·025, {@code TREND_API_FAILED}를 쓰지 않음).
+ * 단계(요소 추이·성별·연령·합성어·검색광고 묶음)마다 예외를 따로 잡아 그 단계의 항목만 {@code failed}({@code HTTP_ERROR})로 바꾸므로, 쓸 요소가 있으면
+ * 본문은 늘 만들어진다.</li>
+ * <li>검색광고 힌트는 공백·쉼표를 빼고, 한글·영문·숫자 밖의 문자가 남는 낱말은 조회하지 않고 {@code searchVolume}에서도 뺀다.</li>
  * </ul>
  * 한 줄 소개·검색어는 로그에 남기지 않는다(개수·상태만).
  */
@@ -78,8 +82,6 @@ class NaverResultsCollector {
 
 	static final int MAX_SEARCH_VOLUMES = 20;
 
-	private static final Pattern WHITESPACE = Pattern.compile("\\s+");
-
 	private final NaverDatalabClient datalab;
 
 	private final NaverSearchAdClient searchAd;
@@ -108,7 +110,15 @@ class NaverResultsCollector {
 		NaverPeriod period = NaverPeriod.lastWeeks(this.clock, this.properties.trendWeeks());
 		List<Group> groups = new ArrayList<>();
 		groups.add(elementsGroup(elements, period, requestId));
-		CompoundGroup compound = compoundGroup(phaseOne.get("category"), elements, period, requestId);
+		CompoundGroup compound;
+		try {
+			compound = compoundGroup(phaseOne.get("category"), elements, period, requestId);
+		}
+		catch (RuntimeException ex) {
+			// 1차 결과의 합성어 후보 모양이 예상과 다르다. 합성어 그룹만 빼고 나머지는 보낸다.
+			logger.warn("compound group skipped: requestId={} reason={}", requestId, ex.getClass().getSimpleName());
+			compound = null;
+		}
 		if (compound != null) {
 			groups.add(compound);
 		}
@@ -119,15 +129,33 @@ class NaverResultsCollector {
 				NaverPeriod.TIME_UNIT), groups, volumes);
 	}
 
+	/**
+	 * 최소 본문: 같은 기간, elements 그룹의 항목을 모두 {@code failed}({@code HTTP_ERROR})·빈 값으로, compound 그룹 없이, 검색 수 없이 만든다.
+	 * 네이버를 부르지 않는다. AI가 정상 본문을 400으로 거절했거나 본문을 만들다 예상하지 못한 오류가 났을 때 한 번 보내, AI가 고정 문장(template)으로
+	 * 작업을 끝내게 한다.
+	 * @throws IllegalArgumentException 1차 결과에 쓸 수 있는 요소가 없을 때(elements 그룹은 항목이 1개 이상이어야 한다)
+	 */
+	NaverResults minimal(JsonNode phaseOne) {
+		List<Element> elements = elements(phaseOne);
+		if (elements.isEmpty()) {
+			throw new IllegalArgumentException("phase one result has no usable elements");
+		}
+		NaverPeriod period = NaverPeriod.lastWeeks(this.clock, this.properties.trendWeeks());
+		List<ElementItem> items = elements.stream()
+			.map((element) -> failedElement(element, NaverErrorCode.HTTP_ERROR))
+			.toList();
+		return new NaverResults(new NaverResults.Period(period.startDate().toString(), period.endDate().toString(),
+				NaverPeriod.TIME_UNIT), List.of(new ElementsGroup("elements", FOOD_CATEGORY_NAME, items)), List.of());
+	}
+
 	private ElementsGroup elementsGroup(List<Element> elements, NaverPeriod period, String requestId) {
 		String food = this.properties.datalab().foodCategoryCode();
-		NaverResult<Map<String, List<TrendPoint>>> trends = this.datalab.keywordTrends(food,
-				elements.stream().map(Element::term).toList(), period, requestId);
+		NaverResult<Map<String, List<TrendPoint>>> trends = isolated("elements", requestId,
+				() -> this.datalab.keywordTrends(food, elements.stream().map(Element::term).toList(), period, requestId));
 		List<ElementItem> items = new ArrayList<>();
 		for (Element element : elements) {
 			if (!trends.isOk()) {
-				items.add(new ElementItem(element.term(), element.term(), element.type(), STATUS_FAILED,
-						trends.error().name(), List.of(), List.of(), List.of()));
+				items.add(failedElement(element, trends.error()));
 				continue;
 			}
 			List<TrendPoint> weekly = trends.value().getOrDefault(element.term(), List.of());
@@ -139,8 +167,10 @@ class NaverResultsCollector {
 			List<GroupPoint> gender = List.of();
 			List<GroupPoint> age = List.of();
 			if (!PRODUCT.equals(element.type())) {
-				gender = orEmpty(this.datalab.genderRatios(food, element.term(), period, requestId));
-				age = orEmpty(this.datalab.ageRatios(food, element.term(), period, requestId));
+				gender = orEmpty(isolated("gender", requestId,
+						() -> this.datalab.genderRatios(food, element.term(), period, requestId)));
+				age = orEmpty(isolated("age", requestId,
+						() -> this.datalab.ageRatios(food, element.term(), period, requestId)));
 			}
 			items.add(new ElementItem(element.term(), element.term(), element.type(), STATUS_OK, null, weekly, gender,
 					age));
@@ -182,8 +212,8 @@ class NaverResultsCollector {
 					requestId);
 			return null;
 		}
-		NaverResult<Map<String, List<TrendPoint>>> trends = this.datalab.keywordTrends(code,
-				List.copyOf(queried.values()), period, requestId);
+		NaverResult<Map<String, List<TrendPoint>>> trends = isolated("compound", requestId,
+				() -> this.datalab.keywordTrends(code, List.copyOf(queried.values()), period, requestId));
 		Map<String, String> types = new HashMap<>();
 		elements.forEach((element) -> types.put(element.term(), element.type()));
 		List<CompoundItem> items = new ArrayList<>();
@@ -234,17 +264,23 @@ class NaverResultsCollector {
 		if (compound != null) {
 			compound.items().forEach((item) -> targets.add(new Target("compound", item.queriedTerm())));
 		}
-		List<Target> limited = targets.stream().filter((target) -> !hint(target.term()).isEmpty())
+		// 검색광고가 받을 수 없는 문자가 남는 낱말은 조회하지 않고 searchVolume에서도 뺀다(조회하지 않은 값을 no_data로 보이지 않는다).
+		List<Target> limited = targets.stream()
+			.filter((target) -> NaverSearchAdClient.isSupportedHint(NaverSearchAdClient.normalizeHint(target.term())))
 			.limit(MAX_SEARCH_VOLUMES)
 			.toList();
-		List<String> hints = limited.stream().map((target) -> hint(target.term())).distinct().toList();
+		List<String> hints = limited.stream()
+			.map((target) -> NaverSearchAdClient.normalizeHint(target.term()))
+			.distinct()
+			.toList();
 
-		// 힌트(공백 뺀 낱말) → 조회 결과. 실패한 묶음의 힌트는 실패 이유를 둔다.
+		// 힌트(공백·쉼표 뺀 낱말) → 조회 결과. 실패한 묶음의 힌트는 따로 둔다.
 		Map<String, KeywordVolume> found = new HashMap<>();
 		Set<String> failedHints = new LinkedHashSet<>();
 		for (int from = 0; from < hints.size(); from += NaverSearchAdClient.MAX_HINTS) {
 			List<String> batch = hints.subList(from, Math.min(from + NaverSearchAdClient.MAX_HINTS, hints.size()));
-			NaverResult<List<KeywordVolume>> result = this.searchAd.keywordVolumes(batch, requestId);
+			NaverResult<List<KeywordVolume>> result = isolated("keywordstool", requestId,
+					() -> this.searchAd.keywordVolumes(batch, requestId));
 			if (!result.isOk()) {
 				failedHints.addAll(batch);
 				continue;
@@ -258,7 +294,7 @@ class NaverResultsCollector {
 		}
 		List<SearchVolume> volumes = new ArrayList<>();
 		for (Target target : limited) {
-			String hint = hint(target.term());
+			String hint = NaverSearchAdClient.normalizeHint(target.term());
 			if (failedHints.contains(hint)) {
 				volumes.add(new SearchVolume(target.term(), target.kind(), STATUS_FAILED, null, null));
 				continue;
@@ -272,6 +308,26 @@ class NaverResultsCollector {
 					volume.monthlyMobile()));
 		}
 		return volumes;
+	}
+
+	/**
+	 * 네이버 요청 하나를 단계별로 격리한다. 예상하지 못한 예외가 나도 수집 전체를 끝내지 않고 그 요청의 실패({@code HTTP_ERROR})로 바꾼다. 그래야
+	 * 본문이 늘 만들어지고, 만든 본문은 기록에 남아 다음 시도가 네이버를 다시 부르지 않는다.
+	 */
+	private static <T> NaverResult<T> isolated(String stage, String requestId, Supplier<NaverResult<T>> call) {
+		try {
+			return call.get();
+		}
+		catch (RuntimeException ex) {
+			logger.warn("naver stage failed unexpectedly; marking its items failed: stage={} requestId={} reason={}", stage,
+					requestId, ex.getClass().getSimpleName());
+			return NaverResult.failed(NaverErrorCode.HTTP_ERROR);
+		}
+	}
+
+	private static ElementItem failedElement(Element element, NaverErrorCode error) {
+		return new ElementItem(element.term(), element.term(), element.type(), STATUS_FAILED, error.name(), List.of(),
+				List.of(), List.of());
 	}
 
 	/** 1차 결과의 요소. term이 비었거나 20자를 넘거나 겹치는 요소는 뺀다(최대 5개, 순서 그대로). */
@@ -335,14 +391,9 @@ class NaverResultsCollector {
 		return value.stringValue().strip();
 	}
 
-	/** 검색광고 힌트: 공백을 뺀다(네이버가 공백 든 힌트를 받지 않는다). */
-	private static String hint(String term) {
-		return WHITESPACE.matcher(term).replaceAll("");
-	}
-
-	/** 공백을 빼고 대소문자를 무시해 비교한다(네이버가 relKeyword를 공백 없이 대문자로 줄 수 있다). */
+	/** 공백·쉼표를 빼고 대소문자를 무시해 비교한다(네이버가 relKeyword를 공백 없이 대문자로 줄 수 있다). */
 	private static String normalize(String keyword) {
-		return hint(keyword).toLowerCase(Locale.ROOT);
+		return NaverSearchAdClient.normalizeHint(keyword).toLowerCase(Locale.ROOT);
 	}
 
 	/** 1차 결과의 요소 하나. 검색어가 들어 있어 로그에 남기지 않는다. */
