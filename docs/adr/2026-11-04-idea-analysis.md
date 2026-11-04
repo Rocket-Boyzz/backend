@@ -53,14 +53,21 @@ ai#72 계약(사본·`app/trends/schemas.py`로 확인):
 - `AiJobService.refresh`에 **작업 종류별 확장점 `AiJobProgressHandler`**를 두었다(`beforeStore`·`afterStore`). 핸들러가 없는 종류는 동작이 그대로이고, 핸들러 오류는 ERROR 로그만 남기고 조회 응답을 막지 않는다. 스케줄러는 없다(insight-jobs 사용자 결정 1).
 - `afterStore`에서 AI가 `WAITING`이고 네이버 단계를 시작하지 않았으면, **전용 스레드풀**(`rocket.idea-analysis.worker-threads=2`, 대기열 `worker-queue-capacity=50`, 꽉 차면 거절)에 "네이버 조회 → `naver-results` 제출"을 맡기고 조회 요청은 바로 돌아간다. 스레드풀은 Spring `Executor` 빈으로 내지 않는다(Executor 빈이 생기면 Spring Boot 기본 작업 실행기가 꺼진다).
 - **한 번만**: 작업별 단계 `NOT_STARTED → IN_PROGRESS → SUBMITTED`를 `compareAndSet`으로 바꿔 같은 작업의 동시 조회가 단계를 두 번 시작하지 않는다(동시 6조회 테스트). 스레드풀이 거절하면 `NOT_STARTED`로 되돌리고 WARN, 다음 조회 때 다시 한다.
+- **기록은 접수 때만 만든다.** 조회는 있는 기록만 쓰고, 기록이 없는 `WAITING`(지워진 뒤 늦게 온 조회 등)은 단계를 시작하지 않고 WARN을 한 번 남긴다. 지운 기록을 되살리면 네이버 단계를 한 번 더 하게 된다.
+- **본문은 늘 만든다(단계별 격리)**: 요소 추이·성별·연령·합성어·검색광고 묶음마다 예외를 따로 잡아 그 단계의 항목만 `failed`(`HTTP_ERROR`, 검색광고는 그 묶음 `failed`, 성별·연령은 빈 목록)로 바꾼다. 만든 본문은 기록에 남겨 **다시 수집하지 않는다**(재제출은 네이버를 부르지 않는다).
 - **제출 결과별 처리**
   | AI 응답 | 처리 |
   |---|---|
   | 202, 409 `JOB_NOT_WAITING` | `SUBMITTED`(이미 받았음) |
   | 409 `JOB_EXPIRED`, 404 `JOB_NOT_FOUND` | `SUBMITTED` + WARN. 다음 AI 조회가 `FAILED`(`WAIT_EXPIRED`)나 404를 가져와 작업을 끝낸다 |
-  | 400(backend 요청 버그) | 만든 본문을 남기고 `NOT_STARTED`, ERROR 로그 |
-  | 연결 실패·형식 이상(503 `AI_UNAVAILABLE`), 504 `AI_TIMEOUT`, 그 밖의 AI 오류 | 만든 본문을 남기고 `NOT_STARTED`, WARN |
-  본문을 남긴 경우 다음 조회는 **네이버를 다시 부르지 않고 제출만 다시 한다**(테스트). 시간 초과는 AI가 받았을 수도 있지만 다시 보내면 409 `JOB_NOT_WAITING`으로 끝난다. 1차 결과에 쓸 요소가 없는 등 본문을 만들 수 없으면 ERROR 로그를 남기고 다음 조회 때 다시 한다(AI 대기 시간이 지나면 작업이 `WAIT_EXPIRED`로 끝난다).
+  | 400(backend 요청 버그) | 같은 본문을 다시 보내지 않는다. **최소 본문을 바로 한 번** 보낸다(아래). 최소 본문도 400이면 `GAVE_UP`. 처음 400의 ERROR 로그는 한 번 |
+  | 연결 실패·형식 이상(503 `AI_UNAVAILABLE`), 504 `AI_TIMEOUT`, 5xx, 그 밖의 AI 오류 | 실패를 세고 **4·8·16·32초** 뒤에 다시 보낸다(본문 재사용). **5번째 실패에서 `GAVE_UP`**. 다음 시도 시각 전의 조회는 아무것도 하지 않는다. 반복 로그는 처음만 WARN, 그다음은 DEBUG |
+- **재시도 간격·상한(사용자·메인 결정 2026-11-05)**: 간격은 4초에서 두 배씩 늘리고 60초를 넘지 않는다(`IdeaAnalysisProgressHandler.retryDelay`). 실패 5번에서 그만두므로 실제로 쓰는 간격은 4·8·16·32초이고(합계 약 1분), 60초 상한은 횟수를 늘릴 때를 위한 값이다. 이유: 2초 폴링마다 다시 보내면 AI가 불안정할 때 같은 요청이 30분 동안 900번 가고 로그가 쌓인다. 1분 남짓 기다려도 안 되는 AI는 대기 시간(30분) 안에 회복되지 않을 가능성이 크다. 시간 초과(504)는 AI가 받았을 수도 있지만 다시 보내면 409 `JOB_NOT_WAITING`으로 끝난다.
+- **최소 본문**: 같은 `period`, elements 그룹의 항목을 모두 `status: "failed"`·`errorCode: "HTTP_ERROR"`·빈 `weekly`/`gender`/`age`로, compound 그룹 없이, `searchVolume: []`. 네이버를 부르지 않는다. AI는 네이버 결과가 모두 실패한 것으로 보고 고정 문장(template)으로 `COMPLETED`한다. 이유: 400은 본문 모양이 계약과 어긋난 것이라 같은 본문은 몇 번을 보내도 400이다. 사용자가 30분 기다려 `WAIT_EXPIRED`를 보는 대신 트렌드 없는 결과라도 받게 한다. 가장 단순한 본문도 400이면 계약 자체가 어긋난 것이라 그만둔다.
+- **반복하지 않는 오류(판단)**: 1차 결과에 쓸 요소가 없는 경우(`IllegalArgumentException`)는 같은 1차 결과로는 늘 같으므로 **바로 `GAVE_UP`**이다. elements 그룹은 항목이 1개 이상이어야 해 최소 본문도 만들 수 없다. 단계별 격리 밖의 예상하지 못한 수집 오류(코드 버그)는 같은 입력이면 다시 나므로 다시 수집하지 않고 **최소 본문을 한 번** 보낸다. 최소 본문도 만들 수 없으면 `GAVE_UP`.
+- **`GAVE_UP`**: 작업당 한 번 ERROR 로그와 운영자 알림(`AiJobFailureNotifier`, `type: idea_analysis`, `code: NAVER_RESULTS_NOT_SUBMITTED`, `attempts`는 제출 실패 횟수)을 남긴다. 그 뒤 조회는 아무것도 하지 않고, AI 작업은 대기 시간이 지나 `WAIT_EXPIRED`로 끝난다. 그때 작업 조회가 `AI_JOB_FAILED` 알림을 한 번 더 남긴다(같은 작업에 알림 두 번).
+- **어떤 예외(`Error` 포함)로 끝나도 `IN_PROGRESS`가 남지 않는다**: 처리하지 못한 예외는 `finally`에서 실패 한 번으로 세어 간격을 두고 다시 하거나 그만둔다.
+- 스레드풀이 거절하면 시도 횟수를 늘리지 않고 `NOT_STARTED`로 되돌린다(다음 조회 때 바로 다시 한다).
 - requestId: 단계를 시작시킨 조회 요청의 requestId를 네이버·AI 호출 로그(MDC)와 `X-Request-Id`에 쓴다.
 
 ### 5. 완료 결과에 `oneLiner`·`priceStats`를 붙임
@@ -69,8 +76,11 @@ ai#72 계약(사본·`app/trends/schemas.py`로 확인):
 - 끝난(`COMPLETED`·`FAILED`) 작업의 기록은 바로 지운다.
 
 ### 6. 작업별 메모리 기록(`IdeaAnalysisRecords`)
-- 한 줄 소개, 네이버 단계 상태, 다시 보낼 본문을 `ConcurrentHashMap`에 둔다. 보관소와 같은 규칙으로 정리한다: 새 기록을 넣을 때 접수 시각 + `rocket.ai.jobs.ttl`이 지났거나 보관소에 없는(상한 정리·AI 404) 작업의 기록을 지운다. 서버 재시작 때 사라진다(보관소와 같다).
+- 한 줄 소개, 네이버 단계(`NOT_STARTED`·`IN_PROGRESS`·`SUBMITTED`·`GAVE_UP`), 만든 본문(최소 본문인지 포함), 제출 실패 횟수·다음 시도 시각을 `ConcurrentHashMap`에 둔다. **접수 때만 만든다.**
+- 정리: (1) 끝난(`COMPLETED`·`FAILED`) 작업은 결과에 한 줄 소개를 붙인 뒤 바로 지운다. (2) AI가 작업을 모른다(404)며 작업 조회가 보관소에서 지우면 `AiJobProgressHandler.onRemoved`로 함께 지운다. (3) 보관 기간 경과·상한 정리로 보관소에서 사라진 작업은 **새 기록을 넣을 때** 보관소의 jobId 목록(`AiJobStore.jobIds()`)을 한 번 받아 비교하고, 접수 시각 + `rocket.ai.jobs.ttl`이 지난 기록도 함께 지운다. 그래서 (3)의 기록은 다음 접수까지 남을 수 있다(보관소에서 사라진 작업이라 조회되지 않는다). 서버 재시작 때 사라진다(보관소와 같다).
+- 완료 결과를 볼 때 기록이 이미 없으면(같은 작업의 다른 조회가 먼저 완료를 보관하고 지움) 결과를 바꾸지 않는다. 그 결과는 보관소가 버리므로 가격 통계 DB를 부르지 않는다.
 - 한 줄 소개·검색어는 로그에 남기지 않는다(개수·상태·code·requestId만).
+- **운영 주의**: 검색광고 요청 주소의 쿼리에 검색어가 들어 있다. 운영 로그 설정에서 `org.springframework.web.client`(와 JDK HttpClient 로그)를 DEBUG로 켜지 않는다. 켜면 요청 주소가 로그에 남는다.
 
 ### 7. 네이버 호출(`naver` 패키지, RestClient + JDK HttpClient, 새 의존성 없음)
 | 설정 | 환경변수 | 기본값 |
@@ -87,7 +97,7 @@ ai#72 계약(사본·`app/trends/schemas.py`로 확인):
 - **elements 그룹**(정확히 1개): `POST /v1/datalab/shopping/category/keywords` `{ startDate, endDate, timeUnit, category: 식품코드, keyword: [{ name: term, param: [term] }, …최대 5] }`(헤더 `X-Naver-Client-Id`·`X-Naver-Client-Secret`). 요소 순서·term 그대로, `queriedTerm = term`, `categoryName: "식품"`. `results[].data[{period, ratio}]`를 `weekly`로 쓰고(값 없는 주는 네이버가 빼므로 채우지 않음), 비었으면 `no_data`. **대체 낱말(alternatives)은 쓰지 않는다**(지수는 같은 요청 안에서만 비교할 수 있다).
 - **성별·연령**: elements 항목 중 `type`이 `product`가 아니고 추이가 `ok`인 것만 `POST …/keyword/gender`·`/age` `{ startDate, endDate, timeUnit, category: 식품코드, keyword: term }`. `{period, group, ratio}` 그대로 쓰되 AI가 받는 값(f·m, 10~60)만 넘긴다(모르는 값이 섞이면 AI가 본문 전체를 거절한다). 이 조회가 실패하면 그 항목의 성별·연령은 빈 목록이다(항목 상태는 추이 기준, `errorCode`는 추이에만).
 - **compound 그룹**(0~1개): 분류된 세부 카테고리(`result.category`)의 `naverCategoryCode`·이름(path 마지막). `productTerm`은 첫 `product` 요소의 term, 없으면 세부 카테고리 이름. `ingredient`·`form` 요소마다(최대 4) `compoundCandidates` 중 `product`가 `productTerm`인 후보의 `terms[0]`(없으면 첫 후보의 `terms[0]`)을 `queriedTerm`으로, `tried: [queriedTerm]`. 한 요청(`/category/keywords`)으로 조회하고 성별·연령은 없다. 항목이 없으면 그룹을 빼고, 카테고리 코드·이름이 없으면(또는 AI 상한 50자·20자를 넘으면) 그룹을 빼고 WARN.
-- **검색광고** `GET /keywordstool?hintKeywords=a,b,…&showDetail=1`, 헤더 `X-Timestamp`(ms)·`X-API-KEY`·`X-Customer`·`X-Signature` = Base64(HMAC-SHA256(비밀키, `{timestamp}.GET./keywordstool`)). 대상은 (종류, 낱말)이 겹치지 않게 element(요소 term) → combination(`result.combinations`) → compound(합성어 `queriedTerm`) 순서 최대 20개, 공백을 뺀 힌트 5개씩 묶어 조회한다. 공백을 빼고 대소문자를 무시해 같은 `relKeyword`가 있으면 `ok`(값은 정수 또는 `"< 10"` 그대로), 없으면 `no_data`, 그 묶음 요청이 실패하면 `failed`(검색 수에는 `errorCode`가 없다). 키 셋 중 하나라도 없으면 부르지 않고 `searchVolume: []`.
+- **검색광고** `GET /keywordstool?hintKeywords=a,b,…&showDetail=1`, 헤더 `X-Timestamp`(ms)·`X-API-KEY`·`X-Customer`·`X-Signature` = Base64(HMAC-SHA256(비밀키, `{timestamp}.GET./keywordstool`)). 대상은 (종류, 낱말)이 겹치지 않게 element(요소 term) → combination(`result.combinations`) → compound(합성어 `queriedTerm`) 순서 최대 20개, 힌트 5개씩 묶어 조회한다. **힌트는 공백·쉼표를 빼고, URI 변수로 엄격하게 인코딩한다**(`{`·`}`·`%`·`&` 등은 퍼센트 인코딩, `+`는 `%2B`, 힌트 사이 쉼표만 구분자). 주소를 만들다 실패하면 그 묶음의 `failed`다(수집 전체를 끝내지 않는다). **한글 음절·영문·숫자 밖의 문자가 남는 낱말(예: `{신상}`, `1+1`, `50%`)은 검색광고에 보내지 않고 `searchVolume`에서도 뺀다(판단)**: 조회하지 않은 값을 `no_data`로 보내면 "검색이 없다"로 해석되므로 항목을 넣지 않는다. 데이터랩 추이는 본문 JSON이라 그대로 조회한다. 공백을 빼고 대소문자를 무시해 같은 `relKeyword`가 있으면 `ok`(값은 정수 또는 `"< 10"` 그대로), 없으면 `no_data`, 그 묶음 요청이 실패하면 `failed`(검색 수에는 `errorCode`가 없다). 키 셋 중 하나라도 없으면 부르지 않고 `searchVolume: []`.
 - **오류 → `errorCode`**(요청 하나가 실패하면 그 요청의 항목은 모두 같은 코드로 `failed`): 시간 초과(연결 시간 초과 포함) `TIMEOUT`, 401·403·키 미설정 `AUTH`, 429 `RATE_LIMITED`, 그 밖(5xx·형식 오류·연결 실패) `HTTP_ERROR`. 연결 시간 초과를 `TIMEOUT`에 넣은 것은 판단이다(AI 클라이언트는 연결 실패로 본다. 네이버 코드는 트렌드 해석의 참고라 나눌 필요가 작다).
 - 요청은 한 작업 안에서 차례로 보낸다. 한 작업의 데이터랩 호출은 최대 1 + 2×(상품 종류 아닌 요소, 최대 5) + 1 = 12번, 검색광고는 최대 4번이다.
 
@@ -100,7 +110,7 @@ ai#72 계약(사본·`app/trends/schemas.py`로 확인):
 - **WebClient·별도 HTTP 라이브러리**: 새 의존성이 필요해 고르지 않았다.
 
 ## 영향
-- 바뀌는 것: `ideaanalysis`·`naver` 패키지 신설, `AiJobStatus.WAITING`, `StoredAiJob.isActive`, `AiJobResponse`(WAITING → RUNNING), `AiJobService`(확장점), `AiServerClient.sendToJob`, `ErrorCode.ONE_LINER_REQUIRED`, `application.properties`(`rocket.naver.*`·`rocket.idea-analysis.*`), `.env.example`(키 5개). 테스트 지원: `FakeNaverServer`, `FakeAiServerConfiguration`이 네이버 주소·테스트 키를 넣음.
+- 바뀌는 것: `ideaanalysis`·`naver` 패키지 신설, `AiJobStatus.WAITING`, `StoredAiJob.isActive`, `AiJobResponse`(WAITING → RUNNING), `AiJobService`(확장점 `beforeStore`·`afterStore`·`onRemoved`), `AiJobStore.jobIds()`, `AiServerClient.sendToJob`, `ErrorCode.ONE_LINER_REQUIRED`, `application.properties`(`rocket.naver.*`·`rocket.idea-analysis.*`), `.env.example`(키 5개). 테스트 지원: `FakeNaverServer`, `FakeAiServerConfiguration`이 네이버 주소·테스트 키를 넣음.
 - 기존 테스트 변경: `AiServerClientTests`의 "모르는 status" 예시를 `WAITING`에서 `PAUSED`로 바꿨다(`WAITING`이 이제 아는 상태).
 - 수정해야 할 문서: 백엔드 API 명세서 §6·§12(아래 확인 필요 8·12), 공통 ADR-025·034(키 이름), infra Secrets. `2026-10-29-confluence-spec-gaps.md`·README에 반영했다.
 - 후속: frontend(1차 분석 화면 폴링·결과 필드), infra(키 5개), ai#72 병합 뒤 계약 재확인.
@@ -118,4 +128,5 @@ ai#72 계약(사본·`app/trends/schemas.py`로 확인):
 10. **연령 6구간 그대로 전달**: 네이버 10·20·…·60(60대 이상) 구간을 그대로 AI에 보낸다. 소비자 연령대(ADR-027, 5구간)와 다르다. 화면에서 두 구간을 함께 보일 때 맞출지 정해야 한다.
 11. **기업이 카테고리를 바꿔도 트렌드에 반영할 방법이 없다**: `naver-results` 본문에 카테고리 필드가 없고 AI는 분류 결과 카테고리로 해석한다. `needsConfirmation`인 분류를 기업이 고친 뒤 다시 조회하려면 계약 변경이 필요하다. 지금 compound 그룹은 AI가 분류한 카테고리로 조회한다.
 12. **브라우저에 `WAITING`을 `RUNNING`으로 보인다**: 네이버 조회 중인 단계를 화면에 따로 알려야 하면 §12 상태 추가가 필요하다.
-13. **400 응답이 반복될 수 있다**: AI가 `naver-results`를 400으로 거절하면 본문을 고칠 방법이 없어 조회(2초)마다 같은 본문을 다시 보내고 ERROR 로그를 남긴다(대기 시간이 지날 때까지). 설계대로 두었고, 반복 횟수 상한이 필요한지 정해야 한다.
+13. **재시도 간격·상한**: 일시 오류 4·8·16·32초, 5번째 실패에서 `GAVE_UP`(위 4절). 실제 AI 장애 시간을 보고 조정할 수 있다. `GAVE_UP` 뒤에도 AI 작업은 30분 대기 뒤 `WAIT_EXPIRED`로 끝나 같은 작업에 운영자 알림이 두 번 남는다.
+14. **검색광고에 보내지 않는 낱말**: 한글 음절·영문·숫자 밖의 문자가 남는 낱말은 `searchVolume`에서 뺀다. 검색광고가 실제로 받는 문자 범위(예: 공백 외 특수문자)를 확인하면 규칙을 넓힐 수 있다.
