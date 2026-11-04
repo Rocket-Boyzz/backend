@@ -316,9 +316,9 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 
 API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GET /ai-jobs/{jobId}`입니다. 작업 상태·결과는 DB·Redis가 아니라 **backend 서버 메모리**(`ai/job/store/AiJobStore`)에 보관 기간을 두고 임시로 둡니다.
 
-- **갱신은 조회할 때만 합니다.** 작업 조회 때 저장된 작업이 `CREATED`·`RUNNING`이면 AI 서버를 불러 메모리를 갱신하고, 끝난 작업(`COMPLETED`·`FAILED`)은 AI를 다시 부르지 않습니다. 스케줄러가 없으므로 아무도 조회하지 않은 작업은 AI가 끝냈어도 메모리에서는 진행 중으로 남습니다.
+- **갱신은 조회할 때만 합니다.** 작업 조회 때 저장된 작업이 `CREATED`·`RUNNING`이면 AI 서버를 불러 메모리를 갱신하고, 끝난 작업(`COMPLETED`·`FAILED`)은 AI를 다시 부르지 않습니다. 스케줄러가 없으므로 아무도 조회하지 않은 작업은 AI가 끝냈어도 메모리에서는 진행 중으로 남지만, 같은 키로 다시 접수하면 먼저 갱신해 봅니다.
 - **보관 기간 24시간(접수 시각 기준), 최대 2,000건**(`rocket.ai.jobs.*`, 임시값). 상한을 넘으면 가장 오래된 끝난 작업부터 지우고, 진행 중 작업만으로 꽉 차면 새 접수를 503 `AI_UNAVAILABLE`로 거절합니다. **서버를 재시작하면 작업이 사라지고**(조회는 404 `JOB_NOT_FOUND`), 서버가 둘 이상이면 서버마다 따로입니다(지금은 1대 전제).
-- 같은 기업·상품·기간의 진행 중 작업이 있으면 새로 만들지 않고 같은 `jobId`를 202로 줍니다. 동시에 와도 AI는 한 번만 부릅니다(키 해시 잠금).
+- 같은 기업·상품·기간의 진행 중 작업이 있으면 돌려주기 전에 AI에 한 번 물어 갱신하고(작업 조회와 같은 갱신), 아직 진행 중이면 새로 만들지 않고 같은 `jobId`를 202로 줍니다. 끝났거나 AI가 모르면 새 작업을 만들고, 갱신이 실패(503·504)하면 기존 작업을 그대로 돌려줍니다. 같은 키의 접수만 서로 기다려(키별 잠금) 동시에 와도 AI는 한 번만 부르고, 다른 키의 접수는 서로 기다리지 않습니다. AI가 이미 보관 중인 `jobId`를 주면 덮어쓰지 않고 503 `AI_UNAVAILABLE`입니다.
 - **운영자 알림**: 작업이 `FAILED`가 된 것을 처음 본 순간 작업당 한 번 ERROR 로그 `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`를 남깁니다(기업·상품·소비자 ID·지표 값 없음). 알림 채널이 정해지면 `AiJobFailureNotifier` 구현만 바꿉니다.
 - 테스트는 가짜 AI 서버(`support/FakeAiServer`, `FakeAiServerConfiguration`)로 AI 서버 요청·응답을 확인합니다. TC-AUTH-009(다른 기업의 인사이트 접수·작업 조회 거부)는 `auth.feature`에 연결돼 있습니다.
 
