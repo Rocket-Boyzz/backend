@@ -38,6 +38,12 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
 @EnableConfigurationProperties(AiJobProperties.class)
 public class AiJobStore {
 
+	/**
+	 * 진행 중 작업만으로 꽉 차({@link #hasRoom()}이 {@code false}) 새 작업을 받지 않을 때 503 {@code AI_UNAVAILABLE}에 싣는 메시지. 인사이트·설명
+	 * 초안 접수가 같은 문구를 쓴다.
+	 */
+	public static final String CAPACITY_MESSAGE = "AI 요청이 많아 지금은 접수할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+
 	private final AiJobProperties properties;
 
 	private final Clock clock;

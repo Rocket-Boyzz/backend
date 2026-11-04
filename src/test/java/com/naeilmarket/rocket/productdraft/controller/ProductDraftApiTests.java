@@ -377,6 +377,18 @@ class ProductDraftApiTests {
 	}
 
 	@Test
+	@DisplayName("ROC-196: 키워드 목록에 숫자가 섞이면(\"a\", 1) 지금 동작(Jackson이 숫자를 문자열로 바꿔 받음)을 기록한다. 설명 초안 접수와 같아야 한다")
+	void keywordsWithNumber() throws Exception {
+		Fixture f = fixture();
+		UUID draftId = createDraft(f.companyId());
+
+		Map<String, Object> body = validRevision(f);
+		body.put("keywords", List.of("a", 1));
+		saveRevision(f.companyId(), draftId, body).andExpect(status().isCreated());
+		assertThat(storedKeywords(draftId, 1)).containsExactly("a", "1");
+	}
+
+	@Test
 	@DisplayName("키워드는 앞뒤 공백을 빼고 빈 값을 버린 뒤 저장하고, 개수는 정리한 뒤로 센다")
 	void keywordsAreTrimmed() throws Exception {
 		Fixture f = fixture();
