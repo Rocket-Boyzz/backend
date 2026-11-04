@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import com.naeilmarket.rocket.ai.client.AiJobAccepted;
 import com.naeilmarket.rocket.ai.client.AiServerClient;
+import com.naeilmarket.rocket.ai.job.service.AiJobService;
 import com.naeilmarket.rocket.ai.job.store.AiJobStore;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
 import com.naeilmarket.rocket.common.error.BusinessException;
@@ -45,9 +47,12 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * 이 서비스가 보내지 않는다.</li>
  * <li>NO_DATA는 대시보드와 같은 지표 쿼리({@link ProductMetricsQuery#countCore})의 고유 조회자 수로 판단한다(운영 기간과 겹치는 부분만 센다).
  * 소표본은 거절하지 않는다(ADR-039).</li>
- * <li>중복 방지 키는 (기업 ID, 상품 ID, 정규화한 from, to)다. 같은 키의 {@code CREATED}·{@code RUNNING} 작업이 있으면 AI를 부르지 않고 그
- * 작업의 jobId를 202로 준다. 끝난 작업이나 보관 기간이 지난 작업은 중복으로 보지 않는다. 같은 키의 접수는 키 해시로 고른 잠금 하나 안에서 확인·AI
- * 호출·보관을 하므로 동시에 와도 AI를 한 번만 부른다. 서로 다른 키가 같은 잠금을 쓰면 AI 접수 호출 동안 기다린다(AI 접수는 202로 바로 끝난다).</li>
+ * <li>중복 방지 키는 (기업 ID, 상품 ID, 정규화한 from, to)다(요청 기간 그대로라, 운영 기간 밖으로 넓힌 같은 결과는 다른 키다). 같은
+ * 키의 {@code CREATED}·{@code RUNNING} 작업이 있으면 돌려주기 전에 AI에 한 번 물어 갱신하고({@link AiJobService#refresh}, 작업 조회와 같은
+ * 규칙·FAILED 알림 한 번), 아직 진행 중이면 AI 접수를 부르지 않고 그 작업의 jobId를 202로 준다. 갱신 뒤 끝났거나 AI가 작업을 모르면(404) 중복으로
+ * 보지 않고 새 작업을 만든다. AI 조회가 그 밖의 이유로 실패하면 오류를 전달하지 않고 보관된 작업을 그대로 돌려준다. 끝난 작업이나 보관 기간이 지난
+ * 작업도 중복으로 보지 않는다. <b>잠금은 키별이다.</b> 같은 키의 접수만 서로 기다리고(중복 확인·AI 조회·AI 접수·보관이 한 잠금 안이라 동시에 와도 AI
+ * 접수를 한 번만 부른다), 다른 키의 접수는 느린 AI를 기다리지 않는다. 키를 쓰는 접수가 없어지면 맵에서 지워 쌓이지 않는다.</li>
  * <li>AI 접수가 실패하면 보관소에 아무것도 남기지 않는다. AI의 오류는 그대로 전달하되(상태·code·message·details), 400 {@code INVALID_INPUT}은
  * backend가 AI에 보낸 요청이 잘못된 것이므로 500 {@code INTERNAL_ERROR}로 바꾸고 AI 원문은 ERROR 로그에만 남긴다.</li>
  * <li>보관소가 진행 중 작업만으로 꽉 찼으면 AI를 부르기 전에 503 {@code AI_UNAVAILABLE}로 거절한다.</li>
@@ -75,8 +80,6 @@ public class InsightService {
 
 	private static final String AI_INVALID_INPUT = "INVALID_INPUT";
 
-	private static final int LOCK_STRIPES = 64;
-
 	private static final Logger logger = LoggerFactory.getLogger(InsightService.class);
 
 	private final ProductRepository products;
@@ -89,18 +92,19 @@ public class InsightService {
 
 	private final AiServerClient client;
 
-	private final ReentrantLock[] locks = new ReentrantLock[LOCK_STRIPES];
+	private final AiJobService jobs;
+
+	/** 접수 중인 중복 방지 키 → 그 키의 잠금. 키를 쓰는 접수가 없어지면 지운다(쌓이지 않는다). */
+	private final ConcurrentHashMap<String, KeyLock> keyLocks = new ConcurrentHashMap<>();
 
 	public InsightService(ProductRepository products, ProductMetricsQuery metrics, Clock clock, AiJobStore store,
-			AiServerClient client) {
+			AiServerClient client, AiJobService jobs) {
 		this.products = products;
 		this.metrics = metrics;
 		this.clock = clock;
 		this.store = store;
 		this.client = client;
-		for (int i = 0; i < this.locks.length; i++) {
-			this.locks[i] = new ReentrantLock();
-		}
+		this.jobs = jobs;
 	}
 
 	/**
@@ -126,12 +130,14 @@ public class InsightService {
 		requireViewers(product, operating, period);
 
 		String key = dedupeKey(companyId, product.getId(), period);
-		ReentrantLock lock = lockFor(key);
-		lock.lock();
+		KeyLock keyLock = acquire(key);
 		try {
 			Optional<StoredAiJob> active = this.store.findActive(key);
 			if (active.isPresent()) {
-				return response(active.get());
+				Optional<StoredAiJob> reusable = reuseIfStillActive(active.get(), requestId);
+				if (reusable.isPresent()) {
+					return response(reusable.get());
+				}
 			}
 			if (!this.store.hasRoom()) {
 				logger.warn("AI job store is full of unfinished jobs; rejected the insight request: requestId={} size={}",
@@ -139,10 +145,48 @@ public class InsightService {
 				throw new BusinessException(ErrorCode.AI_UNAVAILABLE, CAPACITY_MESSAGE, Map.of());
 			}
 			AiJobAccepted accepted = submitToAi(product.getId(), period, requestId);
-			return response(this.store.add(accepted.jobId(), TYPE, companyId, key, accepted.status()));
+			StoredAiJob stored = this.store.add(accepted.jobId(), TYPE, companyId, key, accepted.status())
+				.orElseThrow(() -> {
+					// 이미 보관 중인 작업의 ID와 같다. 덮어쓰면 다른 작업(다른 기업 것일 수 있음)이 바뀌므로 보관하지 않는다.
+					logger.warn("AI accepted the insight request with a jobId that is already stored; rejected it: requestId={}",
+							requestId);
+					return new BusinessException(ErrorCode.AI_UNAVAILABLE);
+				});
+			return response(stored);
 		}
 		finally {
-			lock.unlock();
+			release(key, keyLock);
+		}
+	}
+
+	/**
+	 * 같은 키로 진행 중이라고 보관된 작업을 돌려주기 전에 AI에 한 번 물어 갱신한다(작업 조회 때와 같은 {@link AiJobService#refresh}).
+	 * 조회하는 사람이 없으면 AI가 끝낸 작업도 메모리에서는 진행 중으로 남기 때문이다.
+	 * <ul>
+	 * <li>갱신 뒤에도 진행 중이면 그 작업을 쓴다.</li>
+	 * <li>끝났으면(COMPLETED·FAILED) 중복으로 보지 않는다(비어 있음, 새 작업). FAILED면 이 갱신이 운영자 알림을 한 번 보낸다.</li>
+	 * <li>AI가 작업을 모르면(404) 보관소에서도 지워지므로 새 작업이다.</li>
+	 * <li>AI 조회가 그 밖의 이유로 실패하면(503·504 등) 오류를 전달하지 않고 보관된 작업을 그대로 쓴다. 작업은 여전히 유효할 수 있고,
+	 * 접수 요청의 실패 원인이 아니기 때문이다(새로 접수해도 같은 AI가 불안정하다). 다음 작업 조회가 다시 갱신한다.</li>
+	 * </ul>
+	 */
+	private Optional<StoredAiJob> reuseIfStillActive(StoredAiJob job, String requestId) {
+		try {
+			StoredAiJob refreshed = this.jobs.refresh(job, requestId);
+			return refreshed.isActive() ? Optional.of(refreshed) : Optional.empty();
+		}
+		catch (BusinessException ex) {
+			if (ex.getErrorCode() == ErrorCode.JOB_NOT_FOUND) {
+				return Optional.empty();
+			}
+			logger.warn("could not refresh the stored insight job; returning it as is: jobId={} requestId={} code={}",
+					job.jobId(), requestId, ex.getErrorCode().name());
+			return Optional.of(job);
+		}
+		catch (ForwardedErrorException ex) {
+			logger.warn("could not refresh the stored insight job; returning it as is: jobId={} requestId={} code={}",
+					job.jobId(), requestId, ex.getCode());
+			return Optional.of(job);
 		}
 	}
 
@@ -192,8 +236,35 @@ public class InsightService {
 		return companyId + "|" + productId + "|" + period.from() + "|" + period.to();
 	}
 
-	private ReentrantLock lockFor(String key) {
-		return this.locks[Math.floorMod(key.hashCode(), this.locks.length)];
+	/**
+	 * 이 키의 잠금을 잡는다. 같은 키의 접수만 서로 기다리고 다른 키의 접수는 기다리지 않는다. 키를 쓰는 접수가 없어지면
+	 * {@link #release}가 맵에서 지운다.
+	 */
+	private KeyLock acquire(String key) {
+		KeyLock keyLock = this.keyLocks.compute(key, (ignored, existing) -> {
+			KeyLock result = (existing != null) ? existing : new KeyLock();
+			result.users++;
+			return result;
+		});
+		keyLock.lock.lock();
+		return keyLock;
+	}
+
+	private void release(String key, KeyLock keyLock) {
+		keyLock.lock.unlock();
+		this.keyLocks.compute(key, (ignored, existing) -> {
+			existing.users--;
+			return (existing.users == 0) ? null : existing;
+		});
+	}
+
+	/** 키 하나의 잠금과 그 키를 쓰는(기다리는 중 포함) 접수 수. 수는 {@code keyLocks.compute} 안에서만 바꾼다. */
+	private static final class KeyLock {
+
+		private final ReentrantLock lock = new ReentrantLock();
+
+		private int users;
+
 	}
 
 	/**

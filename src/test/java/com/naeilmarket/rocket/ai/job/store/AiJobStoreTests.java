@@ -47,7 +47,8 @@ class AiJobStoreTests {
 	@Test
 	@DisplayName("ROC-186: 보관한 작업은 접수 시각·기업·상태와 함께 찾을 수 있다")
 	void addAndFind() {
-		StoredAiJob added = this.store.add("job-1", TYPE, this.companyId, "key-1", AiJobStatus.CREATED);
+		StoredAiJob added = this.store.add("job-1", TYPE, this.companyId, "key-1", AiJobStatus.CREATED)
+			.orElseThrow();
 
 		StoredAiJob found = this.store.find("job-1").orElseThrow();
 		assertThat(found).isEqualTo(added);
@@ -57,6 +58,25 @@ class AiJobStoreTests {
 		assertThat(found.result()).isNull();
 		assertThat(found.error()).isNull();
 		assertThat(this.store.find("job-2")).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-186: 이미 있는 jobId는 덮어쓰지 않고 보관하지 않는다(진행 중·끝난 작업 모두, 원래 작업의 기업·상태가 그대로다)")
+	void existingJobIdIsNotOverwritten() {
+		UUID otherCompany = UUID.randomUUID();
+		this.store.add("job-1", TYPE, this.companyId, "key-1", AiJobStatus.RUNNING);
+
+		assertThat(this.store.add("job-1", TYPE, otherCompany, "key-2", AiJobStatus.CREATED)).isEmpty();
+
+		StoredAiJob kept = this.store.find("job-1").orElseThrow();
+		assertThat(kept.companyId()).isEqualTo(this.companyId);
+		assertThat(kept.status()).isEqualTo(AiJobStatus.RUNNING);
+		assertThat(this.store.findActive("key-2")).isEmpty();
+		assertThat(this.store.size()).isEqualTo(1);
+
+		this.store.apply("job-1", ai("job-1", AiJobStatus.COMPLETED));
+		assertThat(this.store.add("job-1", TYPE, otherCompany, "key-2", AiJobStatus.CREATED)).isEmpty();
+		assertThat(this.store.find("job-1").orElseThrow().status()).isEqualTo(AiJobStatus.COMPLETED);
 	}
 
 	@Test

@@ -71,7 +71,17 @@ public class AiJobService {
 		return job.isActive() ? refresh(job, requestId) : job;
 	}
 
-	private StoredAiJob refresh(StoredAiJob job, String requestId) {
+	/**
+	 * 진행 중인 작업을 AI에 물어 갱신한다(작업 조회 때와 인사이트 재접수 때 같은 규칙을 쓴다). 진행 중에서 {@code FAILED}가 된 것을
+	 * 처음 본 호출만 운영자 알림을 보낸다.
+	 * @param job 보관소에서 읽은 진행 중 작업
+	 * @param requestId 이 요청의 requestId
+	 * @return 갱신한 뒤의 작업(아직 진행 중이거나 끝남)
+	 * @throws BusinessException 404 {@code JOB_NOT_FOUND}(AI가 작업을 모르거나 그사이 보관소에서 사라짐, 보관소에서도 지움), AI 호출
+	 * 실패 시 503 {@code AI_UNAVAILABLE}·504 {@code AI_TIMEOUT}
+	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 준 오류(404 {@code JOB_NOT_FOUND} 제외)
+	 */
+	public StoredAiJob refresh(StoredAiJob job, String requestId) {
 		AiJob ai;
 		try {
 			ai = this.client.getJob(job.jobId(), requestId);

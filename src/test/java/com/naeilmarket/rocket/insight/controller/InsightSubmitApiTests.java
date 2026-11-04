@@ -6,9 +6,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -267,13 +269,127 @@ class InsightSubmitApiTests extends InsightApiTestBase {
 
 		MvcResult first = submit(owned, PERIOD);
 		aiAccepts(newJobId());
+		aiJobIs(jobId, "RUNNING", "");
 		MvcResult second = submit(owned, PERIOD);
 
 		assertThat(first.getResponse().getStatus()).isEqualTo(202);
 		assertThat(second.getResponse().getStatus()).isEqualTo(202);
 		assertThat(acceptedJobId(second)).isEqualTo(jobId);
+		assertThat(text(second, "$.status")).isEqualTo("RUNNING");
 		assertThat(text(second, "$.statusUrl")).isEqualTo("/api/v1/ai-jobs/" + jobId);
 		assertThat(aiPostCount()).isEqualTo(1);
+		// 돌려주기 전에 AI에 한 번 물어 상태를 갱신한다.
+		assertThat(aiGetCount(jobId)).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("ROC-186: 조회 없이 AI가 끝낸 작업은 재접수 때 갱신해 보고 중복으로 보지 않아 새 jobId를 만든다")
+	void resubmitAfterUnpolledCompletionCreatesNewJob() throws Exception {
+		Owned owned = ownedProductWithViewers(2);
+		String first = newJobId();
+		aiAccepts(first);
+		submit(owned, PERIOD);
+
+		aiJobIs(first, "COMPLETED", ",\"traceId\":\"run-1\",\"result\":{\"insight\":{\"summary\":\"요약\"}}");
+		String second = newJobId();
+		aiAccepts(second);
+		MvcResult result = submit(owned, PERIOD);
+
+		assertThat(result.getResponse().getStatus()).as(bodyOf(result)).isEqualTo(202);
+		assertThat(acceptedJobId(result)).isEqualTo(second);
+		assertThat(text(result, "$.status")).isEqualTo("CREATED");
+		assertThat(aiPostCount()).isEqualTo(2);
+		// 갱신한 첫 작업은 끝난 것으로 보관돼 조회에서 AI를 다시 부르지 않고 결과를 준다.
+		int calls = aiGetCount(first);
+		MvcResult oldJob = getJob(owned.token(), first);
+		assertThat(text(oldJob, "$.status")).isEqualTo("COMPLETED");
+		assertThat(aiGetCount(first)).isEqualTo(calls);
+	}
+
+	@Test
+	@DisplayName("ROC-186: 조회 없이 FAILED로 끝난 작업은 재접수 때 알림 로그를 한 번 남기고 새 작업을 만든다")
+	void resubmitAfterUnpolledFailureNotifiesOnceAndCreatesNewJob(CapturedOutput output) throws Exception {
+		Owned owned = ownedProductWithViewers(2);
+		String first = newJobId();
+		aiAccepts(first);
+		submit(owned, PERIOD);
+
+		aiJobIs(first, "FAILED", ",\"traceId\":\"run-9\",\"error\":{\"code\":\"INSIGHT_VALIDATION_FAILED\","
+				+ "\"message\":\"실패\",\"details\":{\"traceId\":\"run-9\",\"attempts\":3}}");
+		String second = newJobId();
+		aiAccepts(second);
+		MvcResult result = submit(owned, PERIOD);
+
+		assertThat(acceptedJobId(result)).isEqualTo(second);
+		assertThat(text(getJob(owned.token(), first), "$.status")).isEqualTo("FAILED");
+		String all = output.getAll();
+		assertThat(countOf(all, "AI_JOB_FAILED")).isEqualTo(1);
+		assertThat(all).contains("jobId=" + first).contains("requestId=" + result.getResponse().getHeader("X-Request-Id"));
+	}
+
+	@Test
+	@DisplayName("ROC-186: 재접수 때 AI가 작업을 모른다(404 JOB_NOT_FOUND)고 하면 그 작업을 지우고 새 작업을 만든다")
+	void resubmitWhenAiLostJobCreatesNewJob() throws Exception {
+		Owned owned = ownedProductWithViewers(1);
+		String first = newJobId();
+		aiAccepts(first);
+		submit(owned, PERIOD);
+
+		this.ai.respond("GET", jobPath(first), 404,
+				"{\"error\":{\"code\":\"JOB_NOT_FOUND\",\"message\":\"작업이 없습니다.\",\"details\":{}}}");
+		String second = newJobId();
+		aiAccepts(second);
+		MvcResult result = submit(owned, PERIOD);
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(202);
+		assertThat(acceptedJobId(result)).isEqualTo(second);
+		assertThat(getJob(owned.token(), first).getResponse().getStatus()).isEqualTo(404);
+	}
+
+	@Test
+	@DisplayName("ROC-186: 재접수 때 AI 조회가 실패(503 등)하면 오류 대신 기존 진행 중 작업을 그대로 돌려주고 AI 접수는 부르지 않는다")
+	void resubmitWhenAiLookupFailsReturnsExistingJob() throws Exception {
+		Owned owned = ownedProductWithViewers(1);
+		String first = newJobId();
+		aiAccepts(first);
+		submit(owned, PERIOD);
+
+		this.ai.respond("GET", jobPath(first), 503,
+				"{\"error\":{\"code\":\"AI_BUDGET_EXCEEDED\",\"message\":\"한도\",\"details\":{}}}");
+		MvcResult result = submit(owned, PERIOD);
+
+		assertThat(result.getResponse().getStatus()).as(bodyOf(result)).isEqualTo(202);
+		assertThat(acceptedJobId(result)).isEqualTo(first);
+		assertThat(aiPostCount()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("ROC-186: AI가 이미 보관 중인 jobId로 접수 응답을 주면 덮어쓰지 않고 503 AI_UNAVAILABLE로 거절한다")
+	void existingJobIdIsNeverOverwritten() throws Exception {
+		Owned first = ownedProductWithViewers(1);
+		String jobId = newJobId();
+		aiAccepts(jobId);
+		assertThat(acceptedJobId(submit(first, PERIOD))).isEqualTo(jobId);
+
+		Owned other = ownedProductWithViewers(1);
+		aiAccepts(jobId);
+		MvcResult collided = submit(other, PERIOD);
+
+		assertThat(collided.getResponse().getStatus()).isEqualTo(503);
+		assertThat(errorCode(collided)).isEqualTo("AI_UNAVAILABLE");
+		// 처음 작업은 그대로 첫 기업의 것이고, 다른 기업은 볼 수 없다.
+		aiJobIs(jobId, "RUNNING", "");
+		assertThat(getJob(first.token(), jobId).getResponse().getStatus()).isEqualTo(200);
+		MvcResult forbidden = getJob(other.token(), jobId);
+		assertThat(forbidden.getResponse().getStatus()).isEqualTo(403);
+	}
+
+	private static int countOf(String text, String needle) {
+		int count = 0;
+		for (int index = text.indexOf(needle); index >= 0; index = text.indexOf(needle, index + needle.length())) {
+			count++;
+		}
+		return count;
 	}
 
 	@Test
@@ -317,17 +433,30 @@ class InsightSubmitApiTests extends InsightApiTestBase {
 		String jobId = newJobId();
 		this.ai.respondAfter("POST", INSIGHTS_PATH, 202,
 				"{\"jobId\":\"" + jobId + "\",\"type\":\"insight\",\"status\":\"CREATED\"}", 400);
+		aiJobIs(jobId, "RUNNING", "");
 
 		int threads = 6;
 		ExecutorService pool = Executors.newFixedThreadPool(threads);
 		try {
+			CountDownLatch ready = new CountDownLatch(threads);
+			CountDownLatch go = new CountDownLatch(1);
 			List<Callable<MvcResult>> calls = new ArrayList<>();
 			for (int i = 0; i < threads; i++) {
-				calls.add(() -> submit(owned, PERIOD));
+				calls.add(() -> {
+					ready.countDown();
+					go.await();
+					return submit(owned, PERIOD);
+				});
 			}
+			List<Future<MvcResult>> futures = new ArrayList<>();
+			for (Callable<MvcResult> call : calls) {
+				futures.add(pool.submit(call));
+			}
+			assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+			go.countDown();
 			List<String> jobIds = new ArrayList<>();
-			for (Future<MvcResult> future : pool.invokeAll(calls)) {
-				MvcResult result = future.get();
+			for (Future<MvcResult> future : futures) {
+				MvcResult result = future.get(20, TimeUnit.SECONDS);
 				assertThat(result.getResponse().getStatus()).as(bodyOf(result)).isEqualTo(202);
 				jobIds.add(acceptedJobId(result));
 			}
@@ -337,6 +466,43 @@ class InsightSubmitApiTests extends InsightApiTestBase {
 			pool.shutdownNow();
 		}
 		assertThat(aiPostCount()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("ROC-186: 서로 다른 기간·상품의 접수는 서로를 기다리지 않는다(한쪽 AI 접수가 느려도 다른 쪽은 바로 끝난다)")
+	void differentKeysDoNotWaitForEachOther() throws Exception {
+		Owned slow = ownedProductWithViewers(1);
+		Owned fast = ownedProductWithViewers(1);
+		String slowJob = newJobId();
+		String fastJob = newJobId();
+		this.ai.respondWhenBodyContains("POST", INSIGHTS_PATH, slow.product().id().toString(), 202,
+				"{\"jobId\":\"" + slowJob + "\",\"type\":\"insight\",\"status\":\"CREATED\"}", 2000);
+		this.ai.respondWhenBodyContains("POST", INSIGHTS_PATH, fast.product().id().toString(), 202,
+				"{\"jobId\":\"" + fastJob + "\",\"type\":\"insight\",\"status\":\"CREATED\"}", 0);
+
+		ExecutorService pool = Executors.newSingleThreadExecutor();
+		try {
+			Future<MvcResult> slowResult = pool.submit(() -> submit(slow, PERIOD));
+			// 느린 쪽 요청이 AI에 닿을 때까지 기다린다(이 시점부터 그 접수가 AI 응답을 기다리는 중이다).
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+			while (aiPostCount() == 0 && System.nanoTime() < deadline) {
+				Thread.sleep(10);
+			}
+			assertThat(aiPostCount()).isEqualTo(1);
+
+			long startedAt = System.nanoTime();
+			MvcResult fastResult = submit(fast, PERIOD);
+			long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+			assertThat(fastResult.getResponse().getStatus()).as(bodyOf(fastResult)).isEqualTo(202);
+			assertThat(acceptedJobId(fastResult)).isEqualTo(fastJob);
+			assertThat(elapsedMillis).as("느린 접수를 기다리지 않은 시간(ms)").isLessThan(1000);
+			assertThat(slowResult.isDone()).as("느린 접수는 아직 AI 응답을 기다리는 중").isFalse();
+			assertThat(acceptedJobId(slowResult.get(20, TimeUnit.SECONDS))).isEqualTo(slowJob);
+		}
+		finally {
+			pool.shutdownNow();
+		}
 	}
 
 	// ===== AI 오류 =====

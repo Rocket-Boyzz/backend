@@ -80,19 +80,24 @@ public class AiJobStore {
 	}
 
 	/**
-	 * 접수한 작업을 보관한다. 상한 이상이면 가장 오래된 끝난 작업부터 지운다.
+	 * 접수한 작업을 보관한다. 상한 이상이면 가장 오래된 끝난 작업부터 지운다. 같은 {@code jobId}가 이미 있으면(진행 중·끝난 작업 모두)
+	 * 덮어쓰지 않고 아무것도 바꾸지 않는다. 덮어쓰면 다른 기업의 작업이 이 기업의 것으로 바뀔 수 있다.
 	 * @param dedupeKey 같은 기업·상품·기간을 가리키는 키. 값 자체는 기업·상품 ID를 담으므로 로그에 남기지 않는다
 	 * @param status AI가 접수 응답으로 준 상태
+	 * @return 보관한 작업. 같은 {@code jobId}가 이미 있어 보관하지 않았으면 비어 있다
 	 */
-	public synchronized StoredAiJob add(String jobId, String type, UUID companyId, String dedupeKey,
+	public synchronized Optional<StoredAiJob> add(String jobId, String type, UUID companyId, String dedupeKey,
 			AiJobStatus status) {
 		purgeExpired();
+		if (this.jobs.containsKey(jobId)) {
+			return Optional.empty();
+		}
 		while (this.jobs.size() >= this.properties.maxEntries() && evictOldestFinished()) {
 			// 지울 수 있는 끝난 작업이 없으면 멈춘다(진행 중 작업은 지우지 않는다).
 		}
 		Entry entry = new Entry(jobId, type, companyId, dedupeKey, status, this.clock.instant());
 		this.jobs.put(jobId, entry);
-		return entry.snapshot();
+		return Optional.of(entry.snapshot());
 	}
 
 	/**
