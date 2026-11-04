@@ -156,10 +156,13 @@ public class ProposedMetricsBuilder {
 		return new Previous(cell.conversionRate(), cell.uniqueBuyers(), cell.uniqueViewers(), null);
 	}
 
+	/** 고유 노출자가 0명이면 null이다(ROC-157 2.4절). 분자는 노출과 조회가 모두 있는 소비자라 비율은 0~1이다. */
 	private static Impression impression(CoreCounts counts) {
-		// 1을 넘을 수 있다(목록 노출 없이 상세로 들어온 조회자). 자르지 않는다
+		if (counts.uniqueImpressed() == 0) {
+			return null;
+		}
 		return new Impression(counts.uniqueImpressed(),
-				ConversionRate.of(counts.uniqueViewers(), counts.uniqueImpressed()));
+				ConversionRate.of(counts.impressedViewers(), counts.uniqueImpressed()));
 	}
 
 	private static List<PeriodInterval> trendIntervals(List<TrendPoint> trend) {

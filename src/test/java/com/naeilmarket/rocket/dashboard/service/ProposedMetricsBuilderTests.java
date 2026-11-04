@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.naeilmarket.rocket.consumer.entity.AgeGroup;
 import com.naeilmarket.rocket.consumer.entity.Gender;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.GroupInterval;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Impression;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Judgement;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
@@ -47,7 +48,7 @@ class ProposedMetricsBuilderTests {
 			week(NOV_2, 7, 60, 20), week(NOV_9, 3, 150, 70));
 
 	/** 전체 400명 중 150명 구매(0.375). 30대(·여) 100명 중 70명, 20대(·여) 300명 중 80명. */
-	private static final CoreCounts CORE = new CoreCounts(500, 200, 400, 150, 800);
+	private static final CoreCounts CORE = new CoreCounts(500, 200, 400, 150, 800, 400);
 
 	private static final Segments SEGMENTS = SegmentCells.fill(List.of(
 			new SegmentCounts(AgeGroup.THIRTIES, null, 100, 70), new SegmentCounts(AgeGroup.TWENTIES, null, 300, 80),
@@ -84,7 +85,7 @@ class ProposedMetricsBuilderTests {
 		assertThat(proposed.previous().uniqueViewers()).isEqualTo(60);
 		assertThat(proposed.previous().viewRate()).isNull();
 
-		assertThat(proposed.impression().uniqueViewers()).isEqualTo(800);
+		assertThat(proposed.impression().uniqueImpressed()).isEqualTo(800);
 		assertThat(proposed.impression().viewRate().toString()).isEqualTo("0.5");
 
 		assertThat(proposed.judgements()).extracting(JudgementCard::key).containsExactly("sample", "trend", "target");
@@ -109,7 +110,7 @@ class ProposedMetricsBuilderTests {
 		assertThat(this.builder.build(CORE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, position).pricePosition())
 			.isSameAs(position);
 		assertThat(this.builder
-			.build(new CoreCounts(0, 0, 0, 0, 0), List.of(), List.of(), Segments.EMPTY, position)
+			.build(new CoreCounts(0, 0, 0, 0, 0, 0), List.of(), List.of(), Segments.EMPTY, position)
 			.pricePosition()).isSameAs(position);
 		assertThat(this.builder.build(CORE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null).pricePosition()).isNull();
 	}
@@ -117,12 +118,11 @@ class ProposedMetricsBuilderTests {
 	@Test
 	@DisplayName("ROC-138: 데이터 없음이면 구간·직전 칸은 null, 배열은 비고, 세 판정은 모두 판정 보류다")
 	void noData() {
-		Proposed proposed = this.builder.build(new CoreCounts(0, 0, 0, 0, 0), List.of(), List.of(), Segments.EMPTY, null);
+		Proposed proposed = this.builder.build(new CoreCounts(0, 0, 0, 0, 0, 0), List.of(), List.of(), Segments.EMPTY, null);
 
 		assertThat(proposed.conversionInterval()).isNull();
 		assertThat(proposed.previous()).isNull();
-		assertThat(proposed.impression().uniqueViewers()).isZero();
-		assertThat(proposed.impression().viewRate()).isNull();
+		assertThat(proposed.impression()).isNull();
 		assertThat(proposed.trendIntervals()).isEmpty();
 		assertThat(proposed.segmentIntervals()).isEmpty();
 		assertThat(proposed.keyTargetGroups()).isEmpty();
@@ -170,8 +170,8 @@ class ProposedMetricsBuilderTests {
 	@Test
 	@DisplayName("ROC-138: 상품 전체가 소표본이면 핵심 타깃은 판정 보류다(고른 기간 기준, ADR-039). 표본은 30~99명이면 예비다")
 	void smallCoreAndPreliminarySample() {
-		Proposed small = this.builder.build(new CoreCounts(20, 5, 20, 5, 0), List.of(), List.of(), SEGMENTS, null);
-		Proposed preliminary = this.builder.build(new CoreCounts(45, 5, 45, 5, 0), List.of(), List.of(),
+		Proposed small = this.builder.build(new CoreCounts(20, 5, 20, 5, 0, 0), List.of(), List.of(), SEGMENTS, null);
+		Proposed preliminary = this.builder.build(new CoreCounts(45, 5, 45, 5, 0, 0), List.of(), List.of(),
 				Segments.EMPTY, null);
 
 		assertThat(small.judgements().get(2).judgement())
@@ -183,15 +183,28 @@ class ProposedMetricsBuilderTests {
 	}
 
 	@Test
-	@DisplayName("ROC-138: 노출 대비 조회율은 1을 넘을 수 있고(자르지 않음), 노출이 없으면 null이다")
+	@DisplayName("ROC-138: 노출 대비 조회율 = 노출과 조회가 모두 있는 소비자 ÷ 고유 노출자(0~1, 소수 셋째 자리 HALF_UP, 끝 0 제거). 노출이 없으면 impression이 null이다")
 	void impressionViewRate() {
-		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 100), List.of(), List.of(), Segments.EMPTY, null)
+		// 조회자가 노출자보다 많아도(노출 없이 조회만 한 소비자) 분자는 노출·조회 모두 있는 소비자라 1을 넘지 않는다
+		Impression half = this.builder.build(new CoreCounts(150, 0, 150, 0, 100, 50), List.of(), List.of(),
+				Segments.EMPTY, null)
+			.impression();
+		assertThat(half.uniqueImpressed()).isEqualTo(100);
+		assertThat(half.viewRate().toString()).isEqualTo("0.5");
+		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 3, 1), List.of(), List.of(), Segments.EMPTY, null)
 			.impression()
 			.viewRate()
-			.toString()).isEqualTo("1.5");
-		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 0), List.of(), List.of(), Segments.EMPTY, null)
+			.toString()).isEqualTo("0.333");
+		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 3, 3), List.of(), List.of(), Segments.EMPTY, null)
 			.impression()
-			.viewRate()).isNull();
+			.viewRate()
+			.toString()).isEqualTo("1");
+		assertThat(this.builder.build(new CoreCounts(0, 0, 0, 0, 3, 0), List.of(), List.of(), Segments.EMPTY, null)
+			.impression()
+			.viewRate()
+			.toString()).isEqualTo("0");
+		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 0, 0), List.of(), List.of(), Segments.EMPTY, null)
+			.impression()).isNull();
 	}
 
 	@Test
@@ -219,7 +232,7 @@ class ProposedMetricsBuilderTests {
 		ProposedMetricsBuilder custom = new ProposedMetricsBuilder(new SmallSampleRule(10), 50,
 				new BigDecimal("1.5"));
 
-		Proposed proposed = custom.build(new CoreCounts(45, 5, 45, 5, 0), List.of(), List.of(), Segments.EMPTY, null);
+		Proposed proposed = custom.build(new CoreCounts(45, 5, 45, 5, 0, 0), List.of(), List.of(), Segments.EMPTY, null);
 
 		assertThat(proposed.sample().label()).isEqualTo("표본 예비 (10~49명)");
 		assertThat(proposed.judgements().get(0).basis())

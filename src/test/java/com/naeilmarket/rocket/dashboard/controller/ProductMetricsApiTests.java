@@ -205,12 +205,14 @@ class ProductMetricsApiTests {
 		// (proposed.impression, FR-047)에만 쓴다. core·trend·segments에는 쓰지 않는다
 		List<String> paths = new ArrayList<>();
 		collectKeyPaths(JsonPath.parse(body).json(), "", paths);
-		assertThat(paths).as("응답 키 경로").contains("proposed.impression.uniqueViewers");
+		assertThat(paths).as("응답 키 경로").contains("proposed.impression.uniqueImpressed");
 		assertThat(paths).noneMatch((path) -> path.toLowerCase(Locale.ROOT).contains("cart"));
 		assertThat(paths).filteredOn((path) -> path.toLowerCase(Locale.ROOT).contains("impression"))
 			.isNotEmpty()
 			.allMatch((path) -> path.startsWith("proposed.impression"));
-		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(2);
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueImpressed")).isEqualTo(2);
+		// 노출한 2명(browsing·viewer) 중 조회도 한 소비자는 viewer 1명이다
+		assertThat(JsonPath.<Number>read(body, "$.proposed.impression.viewRate").doubleValue()).isEqualTo(0.5);
 	}
 
 	@Test

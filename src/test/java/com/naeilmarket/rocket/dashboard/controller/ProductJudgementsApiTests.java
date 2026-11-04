@@ -73,7 +73,7 @@ class ProductJudgementsApiTests {
 
 	private static final String PREVIOUS_RATE = "\"previous\":\\{\"conversionRate\":";
 
-	private static final String IMPRESSION_VIEW_RATE = "\"impression\":\\{\"uniqueViewers\":[0-9]+,\"viewRate\":";
+	private static final String IMPRESSION_VIEW_RATE = "\"impression\":\\{\"uniqueImpressed\":[0-9]+,\"viewRate\":";
 
 	@Autowired
 	private MockMvc mvc;
@@ -137,7 +137,7 @@ class ProductJudgementsApiTests {
 		assertThat(rawNumberAfter(body, PREVIOUS_RATE)).isEqualTo("null");
 		assertThat((Object) JsonPath.read(body, "$.proposed.previous.viewRate")).isNull();
 		// 노출 500명, 조회 270명
-		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(500);
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueImpressed")).isEqualTo(500);
 		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("0.54");
 
 		assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].key")).containsExactly("sample", "trend",
@@ -237,15 +237,16 @@ class ProductJudgementsApiTests {
 		}
 		// 노출만 있으면 데이터 없음이지만 고유 노출자는 센다(조회 0명이라 조회율 0)
 		String impressionsBody = okBody(metrics(impressionsOnly));
-		assertThat((Integer) JsonPath.read(impressionsBody, "$.proposed.impression.uniqueViewers")).isEqualTo(3);
+		assertThat((Integer) JsonPath.read(impressionsBody, "$.proposed.impression.uniqueImpressed")).isEqualTo(3);
 		assertThat(rawNumberAfter(impressionsBody, IMPRESSION_VIEW_RATE)).isEqualTo("0");
+		// 고유 노출자 0명이면 impression 자체가 null이다(키는 남는다)
 		String noneBody = okBody(metrics(none));
-		assertThat((Integer) JsonPath.read(noneBody, "$.proposed.impression.uniqueViewers")).isZero();
-		assertThat(rawNumberAfter(noneBody, IMPRESSION_VIEW_RATE)).isEqualTo("null");
+		assertThat((Map<String, Object>) JsonPath.read(noneBody, "$.proposed")).containsKey("impression");
+		assertThat((Object) JsonPath.read(noneBody, "$.proposed.impression")).isNull();
 	}
 
 	@Test
-	@DisplayName("ROC-138: 노출 대비 조회율 = 고유 조회자 ÷ 고유 노출자. 노출이 없으면 null이고, 고른 기간 밖의 노출은 세지 않는다")
+	@DisplayName("ROC-138: 노출 대비 조회율 = 노출과 조회가 모두 있는 소비자 ÷ 고유 노출자. 노출이 없으면 impression이 null이고, 고른 기간 밖의 노출은 세지 않는다")
 	void impressionViewRate() throws Exception {
 		Owned noImpression = ownedProduct();
 		viewAndBuy(noImpression.product(), 40, 0, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
@@ -258,24 +259,47 @@ class ProductJudgementsApiTests {
 		// 고른 기간 밖(10-23)의 노출은 세지 않는다
 		String outsideBody = okBody(metrics(allImpressed, "from", "2026-10-24", "to", "2026-11-11"));
 
-		assertThat((Integer) JsonPath.read(noImpressionBody, "$.proposed.impression.uniqueViewers")).isZero();
-		assertThat(rawNumberAfter(noImpressionBody, IMPRESSION_VIEW_RATE)).isEqualTo("null");
-		assertThat((Integer) JsonPath.read(allImpressedBody, "$.proposed.impression.uniqueViewers")).isEqualTo(40);
+		assertThat((Object) JsonPath.read(noImpressionBody, "$.proposed.impression")).isNull();
+		assertThat((Integer) JsonPath.read(allImpressedBody, "$.proposed.impression.uniqueImpressed")).isEqualTo(40);
 		assertThat(rawNumberAfter(allImpressedBody, IMPRESSION_VIEW_RATE)).isEqualTo("1");
-		assertThat((Integer) JsonPath.read(outsideBody, "$.proposed.impression.uniqueViewers")).isZero();
+		assertThat((Object) JsonPath.read(outsideBody, "$.proposed.impression")).isNull();
 	}
 
 	@Test
-	@DisplayName("ROC-138: 노출 대비 조회율은 자르지 않아 1을 넘을 수 있다")
-	void impressionViewRateAboveOne() throws Exception {
+	@DisplayName("ROC-138: 노출 없이 조회만 한 소비자는 노출 대비 조회율의 분자에서 뺀다(노출 20명 중 10명 조회, 노출 없는 조회 30명 → 0.5)")
+	void impressionViewRateExcludesViewersWithoutImpression() throws Exception {
 		Owned owned = ownedProduct();
-		List<UUID> viewers = viewAndBuy(owned.product(), 40, 0, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
-		this.data.events(owned.product(), viewers.subList(0, 20), "impression", kst(OCT_23, 11));
+		List<UUID> impressed = this.data.insertConsumers(20, AgeGroup.TWENTIES, Gender.FEMALE);
+		this.data.events(owned.product(), impressed, "impression", kst(OCT_23, 11));
+		this.data.events(owned.product(), impressed.subList(0, 10), "product_view", kst(OCT_23, 12));
+		this.data.events(owned.product(), this.data.insertConsumers(30, AgeGroup.TWENTIES, Gender.FEMALE),
+				"product_view", kst(OCT_23, 12));
 
 		String body = okBody(metrics(owned));
 
-		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueViewers")).isEqualTo(20);
-		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("2");
+		// core의 고유 조회자는 40명이지만 노출 대비 조회율은 0~1이다
+		assertThat((Integer) JsonPath.read(body, "$.core.uniqueViewers")).isEqualTo(40);
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueImpressed")).isEqualTo(20);
+		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("0.5");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 노출·조회 순서는 보지 않고, 노출은 있는데 조회가 고른 기간 밖이면 분자에서 뺀다")
+	void impressionViewRateIgnoresOrderAndNeedsViewInPeriod() throws Exception {
+		Owned owned = ownedProduct();
+		// 조회 뒤에 노출한 10명
+		List<UUID> viewedFirst = this.data.insertConsumers(10, AgeGroup.TWENTIES, Gender.FEMALE);
+		this.data.events(owned.product(), viewedFirst, "product_view", kst(OCT_23, 12));
+		this.data.events(owned.product(), viewedFirst, "impression", kst(OCT_23, 14));
+		// 노출은 기간 안인데 조회는 기간 밖(11-10)인 20명
+		List<UUID> viewedLater = this.data.insertConsumers(20, AgeGroup.TWENTIES, Gender.FEMALE);
+		this.data.events(owned.product(), viewedLater, "impression", kst(OCT_23, 11));
+		this.data.events(owned.product(), viewedLater, "product_view", kst(NOV_10, 12));
+
+		String body = okBody(metrics(owned, "from", "2026-10-23", "to", "2026-10-23"));
+
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueImpressed")).isEqualTo(30);
+		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("0.333");
 	}
 
 	@Test

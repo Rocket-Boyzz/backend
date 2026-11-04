@@ -106,7 +106,7 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * 한다.
 	 * @param conversionInterval 상품 전체 전환율(고유 구매자 ÷ 고유 조회자)의 윌슨 95% 구간. 고유 조회자 0명이면 {@code null}
 	 * @param previous 직전 칸 = 응답 {@code trend}(요청 {@code unit})의 끝에서 두 번째 칸. 칸이 2개 미만이면 {@code null}
-	 * @param impression 노출과 노출 대비 조회율
+	 * @param impression 노출과 노출 대비 조회율. 고른 기간에 고유 노출자가 0명이면(운영 기간과 겹치지 않을 때 포함) {@code null}이고 키는 응답에 남는다
 	 * @param pricePosition 테스트 상품 100g(ml)당 가격의 카테고리 안 위치. 조회 기간·이벤트와 관계없고(데이터 없음이어도 낸다), 낼 수 없으면
 	 * {@code null}
 	 * @param sample 표본 충분도(상품 전체 고유 조회자, 고른 기간 기준 ADR-039)
@@ -152,12 +152,13 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 
 	/**
 	 * 노출(목록·검색 등에서 상품이 보인 것, {@code impression} 이벤트).
-	 * @param uniqueViewers <b>고유 노출자</b> 수 = 기간 안 {@code impression} 이벤트의 서로 다른 소비자 수. 이름은 frontend 타입을 따랐지만
-	 * {@link Core#uniqueViewers()}(상세 조회자)와 뜻이 다르다
-	 * @param viewRate 노출 대비 조회율 = {@code core.uniqueViewers} ÷ 고유 노출자(참고 지표, FR-047). 노출자 0명이면 {@code null}. 목록 노출
-	 * 없이 상세로 들어온 조회자가 있으면 1을 넘을 수 있고 자르지 않는다
+	 * @param uniqueImpressed <b>고유 노출자</b> 수 = 기간 안 그 상품의 {@code impression} 이벤트가 있는 서로 다른 소비자 수(1 이상, 0명이면
+	 * {@code impression} 자체가 {@code null}). {@link Core#uniqueViewers()}(상세 조회자)와 뜻이 다르다
+	 * @param viewRate 노출 대비 조회율(0~1, {@link ProductMetricsResponse#conversionRate()}와 같은 반올림, 참고 지표, FR-047, ai
+	 * {@code docs/metrics/dashboard-metrics.md} 2.4절) = <b>기간 안 그 상품의 {@code impression}과 {@code product_view}가 모두 있는</b> 서로
+	 * 다른 소비자 수 ÷ 고유 노출자. 노출 없이 조회만 한 소비자는 분자에서 빠지므로 항상 0~1이다. 노출·조회 순서는 보지 않는다
 	 */
-	public record Impression(long uniqueViewers, BigDecimal viewRate) {
+	public record Impression(long uniqueImpressed, BigDecimal viewRate) {
 	}
 
 	/**

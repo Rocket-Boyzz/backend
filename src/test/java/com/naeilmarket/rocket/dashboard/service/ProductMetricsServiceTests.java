@@ -72,7 +72,7 @@ class ProductMetricsServiceTests {
 	@Test
 	@DisplayName("ROC-136: 데이터 없음(기간 안 조회·구매 0건)이면 고객군 SQL을 부르지 않고 segments는 세 배열이 빈 객체다")
 	void noDataSkipsSegmentsQuery() {
-		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(0, 0, 0, 0, 0));
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(0, 0, 0, 0, 0, 0));
 
 		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, null);
 
@@ -93,7 +93,7 @@ class ProductMetricsServiceTests {
 	@Test
 	@DisplayName("ROC-136: 데이터가 있으면 고객군 SQL을 계산 기간(운영 기간과 겹친 KST 날짜 범위)으로 한 번 부른다")
 	void dataQueriesSegmentsOnceWithCountedRange() {
-		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 0));
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 0, 0));
 		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
 		when(this.query.countSegments(this.productId, RANGE_START, RANGE_END)).thenReturn(List.of());
 
@@ -106,7 +106,7 @@ class ProductMetricsServiceTests {
 	@Test
 	@DisplayName("ROC-138: unit=day면 기간 추이 판정용 주 칸 추이 SQL을 같은 기간으로 한 번 더 부른다")
 	void dayUnitQueriesWeekTrendOnceMore() {
-		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 0));
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 0, 0));
 		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
 		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
 
@@ -119,7 +119,7 @@ class ProductMetricsServiceTests {
 	@Test
 	@DisplayName("ROC-138: unit=week면 이미 센 주 칸 추이를 판정에 쓰고 추이 SQL을 한 번만 부른다")
 	void weekUnitReusesTrend() {
-		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 0));
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 0, 0));
 		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
 		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
 
@@ -131,14 +131,15 @@ class ProductMetricsServiceTests {
 	@Test
 	@DisplayName("ROC-138: 데이터 없음이면 추이·수집 점검 SQL을 부르지 않고 proposed는 판정 카드 3장이 있는 객체다")
 	void noDataSkipsTrendAndCollectionCheck() {
-		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(0, 0, 0, 0, 3));
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(0, 0, 0, 0, 3, 0));
 
 		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, "day");
 
 		verify(this.query, never()).countTrend(any(), any(), any(), any(), any());
 		verify(this.query, never()).countBuyersWithoutView(any(), any(), any());
 		assertThat(response.proposed().judgements()).hasSize(3);
-		assertThat(response.proposed().impression().uniqueViewers()).isEqualTo(3);
+		assertThat(response.proposed().impression().uniqueImpressed()).isEqualTo(3);
+		assertThat(response.proposed().impression().viewRate().toString()).isEqualTo("0");
 	}
 
 	@Test
@@ -146,13 +147,13 @@ class ProductMetricsServiceTests {
 	void collectionCheckOnlyWithBuyers() {
 		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
 		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
-		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 0));
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 0, 0));
 
 		service().metrics(owner(), this.productId, null, null, "week");
 
 		verify(this.query, never()).countBuyersWithoutView(any(), any(), any());
 
-		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 1, 1, 1, 0));
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 1, 1, 1, 0, 0));
 
 		service().metrics(owner(), this.productId, null, null, "week");
 
@@ -162,7 +163,7 @@ class ProductMetricsServiceTests {
 	@Test
 	@DisplayName("ROC-138: 테스트 상품에 전체 중량이 없으면(V8 전 승인) 카테고리·가격 통계를 읽지 않고 pricePosition은 null이다")
 	void noTotalAmountSkipsPriceStats() {
-		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(0, 0, 0, 0, 0));
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(0, 0, 0, 0, 0, 0));
 
 		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, null);
 

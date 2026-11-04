@@ -2,6 +2,8 @@ package com.naeilmarket.rocket.dashboard.persistence;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -19,8 +21,12 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.naeilmarket.rocket.TestcontainersConfiguration;
+import com.naeilmarket.rocket.dashboard.MetricsTestData;
+import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
 import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 
+import static com.naeilmarket.rocket.dashboard.MetricsTestData.kst;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -31,6 +37,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
 class ProductMetricsQueryTests {
+
+	private static final LocalDate DAY = LocalDate.of(2026, 10, 23);
 
 	private static final String INDEX = "behaviorEvent_productId_eventType_occurredAt_idx";
 
@@ -51,6 +59,34 @@ class ProductMetricsQueryTests {
 
 		String text = String.join("\n", plan);
 		assertThat(text).as(text).contains(INDEX).doesNotContain("Seq Scan");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 핵심 지표 SQL은 consumerId별로 묶어 행 수·고유 수·고유 노출자·노출과 조회가 모두 있는 소비자 수를 센다")
+	void coreSqlCountsImpressedViewers() {
+		MetricsTestData data = new MetricsTestData(this.jdbc);
+		TestProduct product = data.insertListedProduct(data.insertCompany(), kst(DAY.minusDays(1), LocalTime.NOON));
+		UUID viewedTwiceAndBought = data.insertConsumer();
+		UUID impressedOnly = data.insertConsumer();
+		UUID viewedOnly = data.insertConsumer();
+		UUID impressionOutsidePeriod = data.insertConsumer();
+		UUID boughtOnly = data.insertConsumer();
+		data.view(product, viewedTwiceAndBought, kst(DAY, LocalTime.of(12, 0)));
+		data.view(product, viewedTwiceAndBought, kst(DAY, LocalTime.of(13, 0)));
+		data.event(product, viewedTwiceAndBought, "impression", kst(DAY, LocalTime.of(14, 0)));
+		data.purchase(product, viewedTwiceAndBought, kst(DAY, LocalTime.of(15, 0)));
+		data.event(product, impressedOnly, "impression", kst(DAY, LocalTime.of(11, 0)));
+		data.view(product, viewedOnly, kst(DAY, LocalTime.of(12, 0)));
+		data.view(product, impressionOutsidePeriod, kst(DAY, LocalTime.of(12, 0)));
+		data.event(product, impressionOutsidePeriod, "impression", kst(DAY.plusDays(1), LocalTime.NOON));
+		data.purchase(product, boughtOnly, kst(DAY, LocalTime.of(16, 0)));
+		data.event(product, boughtOnly, "cart_add", kst(DAY, LocalTime.of(10, 0)));
+
+		CoreCounts counts = new ProductMetricsQuery(this.jdbc).countCore(product.id(),
+				kst(DAY, LocalTime.MIDNIGHT), kst(DAY.plusDays(1), LocalTime.MIDNIGHT));
+
+		// 조회 행 4(2+1+1)·구매 행 2, 조회자 3·구매자 2, 고유 노출자 2(기간 밖 노출 제외), 노출과 조회 모두 1(노출만·조회만·기간 밖 노출 제외)
+		assertThat(counts).isEqualTo(new CoreCounts(4, 2, 3, 2, 2, 1));
 	}
 
 	@Test

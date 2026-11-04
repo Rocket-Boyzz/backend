@@ -21,7 +21,8 @@ import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 /**
  * 대시보드 지표 집계 SQL(지표 정의 초안 ROC-157 1·2절). 원천은 {@code behaviorEvent}뿐이고 지표는 {@code product_view}·
  * {@code virtual_purchase}만 센다({@code cart_add}는 쓰지 않는다, BR-008). {@code impression}은 노출 대비 조회율의 고유 노출자
- * ({@link CoreCounts#uniqueImpressed()}, ROC-138)에만 센다.
+ * ({@link CoreCounts#uniqueImpressed()})와 노출·조회가 모두 있는 소비자({@link CoreCounts#impressedViewers()}, ROC-138·ROC-157
+ * 2.4절)에만 센다.
  *
  * <p>
  * 지킬 것:
@@ -40,20 +41,30 @@ import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 public class ProductMetricsQuery {
 
 	/**
-	 * 핵심 지표와 고유 노출자(ROC-138)를 한 번에 센다. {@code impression}을 더해도 조건 모양(상품 같음·이벤트 종류 목록·발생 시각 범위)은 같아
-	 * V1 인덱스를 탄다. 데이터 없음 판단({@link CoreCounts#hasEvents()})은 조회·구매만 본다.
+	 * 핵심 지표와 노출 대비 조회율의 값(ROC-138, 지표 정의 ROC-157 2.4절)을 한 번에 센다. 안쪽에서 소비자({@code consumerId})별로 한 번
+	 * 묶어 종류별 행 수를 세고, 바깥에서 그 합(조회·구매 행 수)과 소비자 수를 센다. 노출과 조회가 모두 있는 소비자 수({@code impressedViewers})는
+	 * 이렇게 묶어야 한 번에 센다. 노출·조회의 순서는 보지 않는다. 조건 모양(상품 같음·이벤트 종류 목록·발생 시각 범위)은 안쪽 쿼리에 그대로 있어
+	 * V1 인덱스를 탄다. 데이터 없음 판단({@link CoreCounts#hasEvents()})은 조회·구매만 본다. 행이 없어도 합은 0이다.
 	 */
 	private static final String CORE_SQL = """
-			select count(*) filter (where "eventType" = 'product_view') as views,
-			       count(*) filter (where "eventType" = 'virtual_purchase') as purchases,
-			       count(distinct "consumerId") filter (where "eventType" = 'product_view') as "uniqueViewers",
-			       count(distinct "consumerId") filter (where "eventType" = 'virtual_purchase') as "uniqueBuyers",
-			       count(distinct "consumerId") filter (where "eventType" = 'impression') as "uniqueImpressed"
-			from "behaviorEvent"
-			where "productId" = ?
-			  and "eventType" in ('product_view', 'virtual_purchase', 'impression')
-			  and "occurredAt" >= ?
-			  and "occurredAt" < ?
+			select coalesce(sum(c.views), 0)::bigint as views,
+			       coalesce(sum(c.purchases), 0)::bigint as purchases,
+			       count(*) filter (where c.views > 0) as "uniqueViewers",
+			       count(*) filter (where c.purchases > 0) as "uniqueBuyers",
+			       count(*) filter (where c.impressions > 0) as "uniqueImpressed",
+			       count(*) filter (where c.impressions > 0 and c.views > 0) as "impressedViewers"
+			from (
+			    select "consumerId",
+			           count(*) filter (where "eventType" = 'product_view') as views,
+			           count(*) filter (where "eventType" = 'virtual_purchase') as purchases,
+			           count(*) filter (where "eventType" = 'impression') as impressions
+			    from "behaviorEvent"
+			    where "productId" = ?
+			      and "eventType" in ('product_view', 'virtual_purchase', 'impression')
+			      and "occurredAt" >= ?
+			      and "occurredAt" < ?
+			    group by "consumerId"
+			) c
 			""";
 
 	/**
@@ -190,7 +201,8 @@ public class ProductMetricsQuery {
 	public CoreCounts countCore(UUID productId, Instant fromInclusive, Instant toExclusive) {
 		CoreCounts counts = this.jdbc.queryForObject(CORE_SQL,
 				(rs, rowNum) -> new CoreCounts(rs.getLong("views"), rs.getLong("purchases"),
-						rs.getLong("uniqueViewers"), rs.getLong("uniqueBuyers"), rs.getLong("uniqueImpressed")),
+						rs.getLong("uniqueViewers"), rs.getLong("uniqueBuyers"), rs.getLong("uniqueImpressed"),
+						rs.getLong("impressedViewers")),
 				productId, utc(fromInclusive), utc(toExclusive));
 		return Objects.requireNonNull(counts);
 	}
@@ -287,13 +299,16 @@ public class ProductMetricsQuery {
 	/**
 	 * 기간 안 {@code product_view} 행 수, {@code virtual_purchase} 행 수(주문 항목 수, {@code quantity} 합이 아님), 각각의 서로 다른
 	 * {@code consumerId} 수.
-	 * @param uniqueImpressed 기간 안 {@code impression}의 서로 다른 {@code consumerId} 수(고유 노출자, ROC-138). 데이터 없음 판단에는 쓰지
-	 * 않는다
+	 * @param uniqueImpressed 기간 안 그 상품의 {@code impression}이 있는 서로 다른 {@code consumerId} 수(고유 노출자, ROC-138). 데이터
+	 * 없음 판단에는 쓰지 않는다
+	 * @param impressedViewers 기간 안 그 상품의 {@code impression}과 {@code product_view}가 모두 있는 서로 다른 {@code consumerId} 수
+	 * (순서는 보지 않는다). 노출 대비 조회율의 분자이고 {@code uniqueImpressed} 이하다
 	 */
-	public record CoreCounts(long views, long purchases, long uniqueViewers, long uniqueBuyers, long uniqueImpressed) {
+	public record CoreCounts(long views, long purchases, long uniqueViewers, long uniqueBuyers, long uniqueImpressed,
+			long impressedViewers) {
 
 		/** 계산할 기간이 없을 때(운영 기간과 겹치지 않음). */
-		public static final CoreCounts NONE = new CoreCounts(0, 0, 0, 0, 0);
+		public static final CoreCounts NONE = new CoreCounts(0, 0, 0, 0, 0, 0);
 
 		/** 기간 안에 조회나 구매가 한 건이라도 있는가. 둘 다 0건이면 "데이터 없음"이다(초안 5.3절). 노출만 있어도 데이터 없음이다. */
 		public boolean hasEvents() {
