@@ -12,8 +12,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -22,16 +20,17 @@ import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
 
 /**
- * 가짜 AI 서버({@link FakeAiServer})를 {@code rocket.ai.base-url}로 둔 API 테스트의 공통 설정(ROC-196). 이 클래스를 상속한 테스트는
- * 같은 {@link DynamicPropertySource} 메서드를 쓰므로 Spring 테스트 컨텍스트(와 AI 작업 메모리 저장소)를 함께 쓴다. 가짜 서버의 응답과
- * 요청 기록은 테스트마다 지우고, 시계는 테스트가 끝나면 되돌린다.
+ * 가짜 AI 서버({@link FakeAiServerConfiguration})를 쓰는 API 테스트의 공통 준비(ROC-196). 인사이트 테스트(ROC-186)와 같은 설정을 가져와
+ * 같은 Spring 테스트 컨텍스트(와 AI 작업 메모리 보관소·가짜 서버)를 함께 쓴다. 가짜 서버의 응답과 요청 기록은 테스트마다 지우고, 시계는 테스트가
+ * 끝나면 되돌린다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({ TestcontainersConfiguration.class, FakeAiServerConfiguration.class })
 public abstract class FakeAiServerApiTestSupport {
 
-	protected static final FakeAiServer AI = FakeAiServer.start();
+	@Autowired
+	protected FakeAiServer ai;
 
 	@Autowired
 	protected MockMvc mvc;
@@ -45,14 +44,9 @@ public abstract class FakeAiServerApiTestSupport {
 	@Autowired
 	protected MutableClock clock;
 
-	@DynamicPropertySource
-	static void aiServerProperties(DynamicPropertyRegistry registry) {
-		registry.add("rocket.ai.base-url", AI::baseUrl);
-	}
-
 	@BeforeEach
 	void resetFakeAiServer() {
-		AI.reset();
+		this.ai.reset();
 	}
 
 	@AfterEach
