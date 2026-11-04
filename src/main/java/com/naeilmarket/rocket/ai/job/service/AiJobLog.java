@@ -21,7 +21,8 @@ import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
  *
  * <p><b>식별자만 남긴다.</b> 한 줄 소개·상품 입력·AI result·오류 message/details, 기업·상품 ID는 넣지 않는다. jobId는 보관 전에
  * {@code [A-Za-z0-9_-]{1,64}}로 검사한 값, type은 상수, requestId는 {@code RequestIdFilter}가 만든 값이다. traceId만 AI가 준 문자열 그대로라
- * 식별자 모양이 아니면 {@value #UNRECOGNIZED}로 바꾼다(줄바꿈으로 로그 줄을 꾸밀 수 없게, {@code AiServerClient}의 code 처리와 같은 방식).
+ * 식별자 모양이 아니면 {@value #UNRECOGNIZED}로 바꾼다(줄바꿈으로 로그 줄을 꾸밀 수 없게, {@code AiServerClient}의 code 처리와 같은 방식). 운영자 알림
+ * {@code AI_JOB_FAILED}도 {@link #traceId(String)}로 같은 검사를 한다.
  */
 public final class AiJobLog {
 
@@ -48,21 +49,23 @@ public final class AiJobLog {
 	}
 
 	/**
-	 * 조회 갱신 결과. 상태가 바뀌었거나 traceId가 달라졌을(처음 알게 된 경우 포함) 때만 남긴다.
+	 * 조회 갱신 결과. 상태가 바뀌었거나 보관된 traceId가 달라졌을(처음 알게 된 경우 포함) 때만 남긴다. 바뀜 판단은 보관소의 최상위
+	 * traceId({@link StoredAiJob#traceId()})로만 한다. 이미 끝난 작업은 이전 값과 지금 값이 같아 다시 남지 않는다.
 	 * @param previousStatus 갱신 전 상태
-	 * @param previousTraceId 갱신 전 traceId. 몰랐으면 {@code null}
+	 * @param previousTraceId 갱신 전 보관된 traceId. 몰랐으면 {@code null}
 	 * @param updated 갱신 뒤 작업
+	 * @param traceId 로그에 남길 traceId. 작업의 traceId, 없으면 오류 details의 traceId({@code AI_JOB_FAILED}와 같은 값)
 	 * @param requestId 이 조회 요청의 requestId(접수 때와 다른 값이다. jobId로 이어 찾는다)
 	 */
 	static void updatedIfChanged(AiJobStatus previousStatus, String previousTraceId, StoredAiJob updated,
-			String requestId) {
+			String traceId, String requestId) {
 		boolean statusChanged = previousStatus != updated.status();
 		boolean traceIdChanged = updated.traceId() != null && !updated.traceId().equals(previousTraceId);
 		if (!statusChanged && !traceIdChanged) {
 			return;
 		}
 		logger.info("AI_JOB_UPDATED jobId={} type={} from={} to={} traceId={} requestId={}", updated.jobId(),
-				updated.type(), previousStatus, updated.status(), traceId(updated.traceId()), requestId);
+				updated.type(), previousStatus, updated.status(), traceId(traceId), requestId);
 	}
 
 	/** 로그에 남길 traceId. 모르면 {@code null}, 식별자 모양이 아니면 {@value #UNRECOGNIZED}. */

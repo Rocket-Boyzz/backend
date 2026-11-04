@@ -113,7 +113,8 @@ public class AiJobService {
 		AiJobProgressHandler handler = this.handlers.get(job.type());
 		AiJob toStore = (handler != null) ? handler.beforeStore(job, ai) : ai;
 		Update update = this.store.apply(job.jobId(), toStore).orElseThrow(AiJobService::notFound);
-		AiJobLog.updatedIfChanged(update.previousStatus(), update.previousTraceId(), update.job(), requestId);
+		AiJobLog.updatedIfChanged(update.previousStatus(), update.previousTraceId(), update.job(),
+				traceId(update.job(), update.job().error()), requestId);
 		if (update.newlyFailed()) {
 			notifyFailed(update.job(), requestId);
 		}
