@@ -33,7 +33,7 @@ public class RequestIdFilter extends OncePerRequestFilter {
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
 			throws ServletException, IOException {
-		String requestId = "req_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+		String requestId = newRequestId();
 		request.setAttribute(ATTRIBUTE, requestId);
 		response.setHeader(HEADER, requestId);
 		MDC.put(MDC_KEY, requestId);
@@ -43,6 +43,13 @@ public class RequestIdFilter extends OncePerRequestFilter {
 		finally {
 			MDC.remove(MDC_KEY);
 		}
+	}
+
+	/**
+	 * 새 requestId({@code req_} + 16진수 12자). 요청 밖(백그라운드 스레드)에서 AI 서버를 부를 때도 같은 형식을 쓴다.
+	 */
+	public static String newRequestId() {
+		return "req_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 	}
 
 	public static String currentRequestId(HttpServletRequest request) {

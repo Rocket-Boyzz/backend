@@ -51,6 +51,21 @@ public class GlobalExceptionHandler {
 		return respond(code, ex.getMessage(), ex.getDetails(), request);
 	}
 
+	/**
+	 * 다른 서버(AI 서버)가 공통 오류 형식으로 돌려준 오류를 그 상태·code·message·details 그대로 내보낸다(공통 ADR-011).
+	 * requestId는 backend 요청의 값이다. 로그에는 상태와 code만 남기고 상대 서버가 쓴 message·details는 남기지 않는다.
+	 */
+	@ExceptionHandler(ForwardedErrorException.class)
+	ResponseEntity<ErrorResponse> handleForwarded(ForwardedErrorException ex, HttpServletRequest request) {
+		if (ex.getStatus().is5xxServerError()) {
+			logger.error("code={} status={} reason=forwarded from upstream", ex.getCode(), ex.getStatus().value());
+		}
+		else {
+			logger.warn("code={} status={} reason=forwarded from upstream", ex.getCode(), ex.getStatus().value());
+		}
+		return respond(ex.getStatus(), ex.getCode(), ex.getMessage(), ex.getDetails(), request);
+	}
+
 	@ExceptionHandler(MethodArgumentNotValidException.class)
 	ResponseEntity<ErrorResponse> handleBodyValidation(MethodArgumentNotValidException ex,
 			HttpServletRequest request) {
@@ -120,12 +135,16 @@ public class GlobalExceptionHandler {
 
 	private ResponseEntity<ErrorResponse> respond(ErrorCode code, String message, Map<String, Object> details,
 			HttpServletRequest request) {
-		AccessLogFilter.recordErrorCode(request, code.name());
-		ErrorResponse body = ErrorResponse.of(code.name(), message, RequestIdFilter.currentRequestId(request),
-				details);
+		return respond(code.status(), code.name(), message, details, request);
+	}
+
+	private ResponseEntity<ErrorResponse> respond(HttpStatusCode status, String code, String message,
+			Map<String, Object> details, HttpServletRequest request) {
+		AccessLogFilter.recordErrorCode(request, code);
+		ErrorResponse body = ErrorResponse.of(code, message, RequestIdFilter.currentRequestId(request), details);
 		// Accept가 JSON을 허용하지 않아도 오류는 JSON으로 쓴다. 지정하지 않으면 형식 협상에 실패해
 		// 빈 본문이나 Whitelabel 페이지가 나간다.
-		return ResponseEntity.status(code.status()).contentType(MediaType.APPLICATION_JSON).body(body);
+		return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
 	}
 
 	/**
