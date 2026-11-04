@@ -39,6 +39,7 @@ import com.naeilmarket.rocket.common.security.Ownership;
  * <li>작업이 {@code FAILED}가 된 것을 처음 본 호출만 운영자 알림({@link AiJobFailureNotifier})을 보낸다. 알림이 실패해도 응답은 준다.</li>
  * <li>작업 종류별 후처리({@link AiJobProgressHandler})가 있으면 갱신 앞뒤에 부른다(1차 분석의 네이버 단계, ROC-195). 없는 종류는 동작이 그대로다.
  * 진행 중에는 {@code WAITING}(1차 분석이 네이버 조회를 기다림)도 포함한다.</li>
+ * <li>갱신으로 상태나 traceId가 바뀌었을 때만 {@code AI_JOB_UPDATED}(INFO, {@link AiJobLog})를 남긴다. 2초 폴링마다 남기지 않는다(ROC-118).</li>
  * </ul>
  */
 @Service
@@ -85,7 +86,8 @@ public class AiJobService {
 
 	/**
 	 * 진행 중인 작업을 AI에 물어 갱신한다(작업 조회 때와 인사이트 재접수 때 같은 규칙을 쓴다). 진행 중에서 {@code FAILED}가 된 것을
-	 * 처음 본 호출만 운영자 알림을 보낸다. 그 종류의 후처리({@link AiJobProgressHandler})가 있으면 보관 전후에 부른다.
+	 * 처음 본 호출만 운영자 알림을 보낸다. 그 종류의 후처리({@link AiJobProgressHandler})가 있으면 보관 전후에 부른다. 상태나 traceId가
+	 * 바뀌었으면 {@code AI_JOB_UPDATED}를 한 번 남긴다.
 	 * @param job 보관소에서 읽은 진행 중 작업
 	 * @param requestId 이 요청의 requestId
 	 * @return 갱신한 뒤의 작업(아직 진행 중이거나 끝남)
@@ -111,6 +113,7 @@ public class AiJobService {
 		AiJobProgressHandler handler = this.handlers.get(job.type());
 		AiJob toStore = (handler != null) ? handler.beforeStore(job, ai) : ai;
 		Update update = this.store.apply(job.jobId(), toStore).orElseThrow(AiJobService::notFound);
+		AiJobLog.updatedIfChanged(update.previousStatus(), update.previousTraceId(), update.job(), requestId);
 		if (update.newlyFailed()) {
 			notifyFailed(update.job(), requestId);
 		}

@@ -20,6 +20,7 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
 import com.naeilmarket.rocket.ai.client.AiServerClient;
 import com.naeilmarket.rocket.ai.job.service.AiJobFailure;
 import com.naeilmarket.rocket.ai.job.service.AiJobFailureNotifier;
+import com.naeilmarket.rocket.ai.job.service.AiJobLog;
 import com.naeilmarket.rocket.ai.job.store.AiJobStore;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
 import com.naeilmarket.rocket.category.entity.Category;
@@ -51,6 +52,7 @@ import static com.naeilmarket.rocket.productdraft.service.ProductInputRules.isBl
  * 준다. {@link AiJobStore#findActive}에 걸리지 않고, 보관소 Javadoc이 {@code null}을 허용한다고 적지 않았기 때문이다.</li>
  * <li>접수 응답부터 {@code FAILED}면 작업 조회가 AI를 다시 부르지 않으므로(끝난 작업) 여기서 운영자 알림({@link AiJobFailureNotifier})을 한 번
  * 보낸다.</li>
+ * <li>보관한 직후 {@code AI_JOB_ACCEPTED}를 jobId·requestId와 함께 남긴다({@link AiJobLog}, ROC-118). 상품 입력은 남기지 않는다.</li>
  * <li>초안·결과는 DB에 저장하지 않는다(ADR-007). 금지어가 든 초안을 다시 만들게 하지 않는다(ADR-014).</li>
  * </ul>
  */
@@ -123,6 +125,7 @@ public class IntroDraftService {
 						requestId);
 				return new BusinessException(ErrorCode.AI_UNAVAILABLE);
 			});
+		AiJobLog.accepted(stored, requestId);
 		if (stored.status() == AiJobStatus.FAILED) {
 			notifyFailedAtAcceptance(stored, requestId);
 		}
