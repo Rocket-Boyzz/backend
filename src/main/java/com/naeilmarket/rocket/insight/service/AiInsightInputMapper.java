@@ -12,6 +12,7 @@ import java.util.Objects;
 import org.springframework.stereotype.Component;
 
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.CategoryBaseline;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.GroupInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Impression;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Interval;
@@ -35,16 +36,17 @@ import static com.naeilmarket.rocket.insight.service.InsightMetricNames.named;
  * <ul>
  * <li>이름은 {@code {앞말} {지표}}({@link InsightMetricNames}). 어느 앞말에 어느 지표가 붙는지는 명세 4절 표를 따른다: 상품 전체·추이 칸은 조회 수·가상
  * 구매 수까지, 고객군(연령대·성별·연령대×성별)은 고유 수·전환율, 구간은 상품 전체·추이 칸·연령대·성별에만(교차 칸 제외).</li>
- * <li>비율(전환율·구간·노출 대비 조회율·가격 차이)은 대시보드 값 × 100이다. 이미 소수 셋째 자리로 반올림된 값이라 다시 반올림하지 않는다.
+ * <li>비율(전환율·구간·노출 대비 조회율·가격 차이·기존 상품 평균 전환율)은 대시보드 값 × 100이다. 배수({@code 기존 상품 대비 상대 반응(배)})는 × 100 하지 않고 그대로다. 이미 소수 셋째 자리로 반올림된 값이라 다시 반올림하지 않는다.
  * {@link BigDecimal#movePointRight}는 자리만 옮기고 소수 자릿수가 음수가 되지 않으므로 JSON에 지수 표기가 나가지 않는다. 개수·금액은 정수 그대로다.</li>
  * <li><b>값이 없는 지표는 키를 넣지 않는다</b>({@code null}도 {@code 0}도 아니다): 조회자 0명 칸·고객군의 전환율과 구간, 노출 없음의 노출 지표 2개, 가격 위치
- * 없음의 가격 지표 5개, 카테고리 비교 지표 2개(ROC-161 전). 조회자·구매자·조회 수·구매 수 0은 그대로 넣는다.</li>
+ * 없음의 가격 지표 5개, 카테고리 비교 없음(기존 평균이 없거나 ratio가 없음)의 비교 지표 2개(ROC-199). 조회자·구매자·조회 수·구매 수 0은 그대로 넣는다.</li>
  * <li>지표 순서는 정해져 있다(상품 전체 → 추이 칸 → 연령대 → 성별 → 연령대×성별). 같은 입력은 같은 순서다.</li>
  * <li>{@code smallSampleGroups}는 {@code smallSample}인 고객군 칸의 이름(앞말 포함, 0명·교차 칸 포함)이고, {@code keyTargetGroups}는
  * {@code proposed.keyTargetGroups}에 칸이 속한 축의 앞말을 붙인 것이다. 어느 축과도 맞지 않는 이름은 짐작하지 않고
  * {@link IllegalStateException}으로 멈춘다(서버 계산과 이 변환이 어긋난 것이다).</li>
- * <li>{@code judgements}는 {@code proposed.judgements}를 그대로 넣는다.</li>
- * <li>넣지 않는 것: 개인 단위 값, 기업 ID, 상품명, 기업 입력 문장, {@code previous}, {@code trend[].days}.</li>
+ * <li>{@code judgements}는 {@code proposed.judgements}를 그대로 넣는다(ROC-199부터 sample·category·trend·target·price 5장).</li>
+ * <li>넣지 않는 것: 개인 단위 값, 기업 ID, 상품명, 기업 입력 문장, {@code previous}, {@code trend[].days}, 카테고리 이름·테스트 상품 평균(ai 명세에
+ * 없다).</li>
  * </ul>
  * 추이 칸의 {@code 고유 가상 구매자 수}는 명세 이름 그대로 {@code trend[].uniqueBuyers}다. 핵심 지표의 고유 구매자와 뜻이 다르다(전환한 조회자,
  * {@link TrendPoint}).
@@ -113,7 +115,14 @@ public class AiInsightInputMapper {
 			metrics.put(InsightMetricNames.categoryP75Price(unit), count(price.p75Price()));
 			putPercent(metrics, InsightMetricNames.PRICE_DIFF_RATE, price.diffRate());
 		}
-		// 카테고리 비교 지표 2개는 ROC-161(proposed.categoryBaseline) 전이라 넣지 않는다.
+		CategoryBaseline baseline = proposed.categoryBaseline();
+		if (baseline != null) {
+			putPercent(metrics, InsightMetricNames.CATEGORY_BASELINE_RATE, baseline.conversionRate());
+			// 배수는 대시보드 값(소수 둘째 자리) 그대로다. 퍼센트가 아니라 × 100 하지 않는다
+			if (baseline.ratio() != null) {
+				metrics.put(InsightMetricNames.CATEGORY_RELATIVE_RESPONSE, baseline.ratio());
+			}
+		}
 	}
 
 	private static void addTrend(Map<String, BigDecimal> metrics, List<TrendPoint> trend,

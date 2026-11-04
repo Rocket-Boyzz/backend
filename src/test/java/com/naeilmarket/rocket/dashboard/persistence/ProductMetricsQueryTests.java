@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.dashboard.MetricsTestData;
 import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CategoryBaselineCounts;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
 import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 
@@ -100,6 +101,91 @@ class ProductMetricsQueryTests {
 
 		// 조회 행 4(2+1+1)·구매 행 2, 조회자 3·구매자 2, 고유 노출자 2(기간 밖 노출 제외), 노출과 조회 모두 1(노출만·조회만·기간 밖 노출 제외)
 		assertThat(counts).isEqualTo(new CoreCounts(4, 2, 3, 2, 2, 1));
+	}
+
+	private static final String PRODUCT_CATEGORY_INDEX = "product_categoryId_status_idx";
+
+	private static final String EVENT_CATEGORY_INDEX = "behaviorEvent_categoryId_eventType_occurredAt_idx";
+
+	@Test
+	@DisplayName("ROC-199: 카테고리 비교 SQL은 상품(카테고리·상태)과 이벤트(카테고리·종류·발생 시각)를 V1 인덱스로 찾고 표 전체를 읽지 않는다")
+	void categoryBaselineSqlUsesIndexes() {
+		List<String> plan = new TransactionTemplate(this.transactionManager).execute((status) -> {
+			this.jdbc.execute("set local enable_seqscan = off");
+			return new NamedParameterJdbcTemplate(this.jdbc).queryForList(
+					"explain " + ProductMetricsQuery.categoryBaselineSql(),
+					ProductMetricsQuery.categoryBaselineParameters(1, UUID.randomUUID(),
+							Instant.parse("2026-10-25T15:00:00Z"), Instant.parse("2026-11-08T15:00:00Z")),
+					String.class);
+		});
+
+		String text = String.join("\n", plan);
+		assertThat(text).as(text).doesNotContain("Seq Scan");
+		assertThat(text).as(text).contains(PRODUCT_CATEGORY_INDEX).contains(EVENT_CATEGORY_INDEX);
+		assertThat(Pattern.compile(Pattern.quote(EVENT_CATEGORY_INDEX)).matcher(text).results().count()).as(text)
+			.isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("ROC-199: 카테고리 비교 SQL은 같은 세부 카테고리의 진열 중인 기존 상품과 다른 기업 테스트 상품을 상품마다 센 고유 수의 합으로 센다. 자사·내린 상품·다른 카테고리·기간 밖 이벤트는 세지 않는다")
+	void categoryBaselineCountsSumsPerProduct() {
+		MetricsTestData data = new MetricsTestData(this.jdbc);
+		int category = data.insertLeafCategory("g");
+		UUID companyK = data.insertCompany();
+		UUID companyB = data.insertCompany();
+		UUID companyC = data.insertCompany();
+		UUID companyD = data.insertCompany();
+		Instant listedAt = kst(DAY.minusDays(1), LocalTime.NOON);
+		// 기존 상품 둘: 조회 3·구매 1, 조회 2·구매 2 → 조회 5·구매 3. 같은 소비자가 둘 다 조회해도 상품마다 센다
+		List<UUID> shared = data.insertConsumers(3);
+		TestProduct existing1 = data.insertExistingTestProduct(category);
+		viewAndBuy(data, existing1, shared, 1);
+		TestProduct existing2 = data.insertExistingTestProduct(category);
+		viewAndBuy(data, existing2, shared.subList(0, 2), 2);
+		// 다른 기업 테스트 상품: B 조회 4·구매 2, C 조회 3·구매 1, D는 구매만 2명(조회자가 없는 기업은 기업 수에 세지 않는다)
+		viewAndBuy(data, data.insertListedProduct(companyB, listedAt, category, 3000, null, null),
+				data.insertConsumers(4), 2);
+		viewAndBuy(data, data.insertListedProduct(companyC, listedAt, category, 3000, null, null),
+				data.insertConsumers(3), 1);
+		TestProduct purchaseOnly = data.insertListedProduct(companyD, listedAt, category, 3000, null, null);
+		data.purchases(purchaseOnly, data.insertConsumers(2), kst(DAY, LocalTime.of(15, 0)));
+		// 세지 않는 것: 요청 기업(K)의 테스트 상품, 내린 기존·테스트 상품, 다른 세부 카테고리의 기존 상품, 기간 밖 이벤트
+		viewAndBuy(data, data.insertListedProduct(companyK, listedAt, category, 3000, null, null),
+				data.insertConsumers(5), 5);
+		TestProduct hiddenExisting = data.insertExistingTestProduct(category);
+		viewAndBuy(data, hiddenExisting, data.insertConsumers(5), 5);
+		data.hide(hiddenExisting, kst(DAY.plusDays(1), LocalTime.NOON));
+		TestProduct hiddenTest = data.insertListedProduct(data.insertCompany(), listedAt, category, 3000, null, null);
+		viewAndBuy(data, hiddenTest, data.insertConsumers(5), 5);
+		data.hide(hiddenTest, kst(DAY.plusDays(1), LocalTime.NOON));
+		viewAndBuy(data, data.insertExistingTestProduct(data.insertLeafCategory("g")), data.insertConsumers(5), 5);
+		List<UUID> outside = data.insertConsumers(5);
+		data.events(existing1, outside, "product_view", kst(DAY.plusDays(1), LocalTime.NOON));
+
+		CategoryBaselineCounts counts = new ProductMetricsQuery(this.jdbc).countCategoryBaseline(category, companyK,
+				kst(DAY, LocalTime.MIDNIGHT), kst(DAY.plusDays(1), LocalTime.MIDNIGHT));
+
+		// 기존 조회 5·구매 3, 테스트 조회 7(4+3)·구매 5(2+1+2), 조회자가 있는 다른 기업 2곳(B·C)
+		assertThat(counts).isEqualTo(new CategoryBaselineCounts(5, 3, 7, 5, 2));
+	}
+
+	@Test
+	@DisplayName("ROC-199: 카테고리 비교 SQL은 비교 상품에 이벤트가 없으면 0이다(NONE과 같다)")
+	void categoryBaselineCountsNoneWithoutEvents() {
+		MetricsTestData data = new MetricsTestData(this.jdbc);
+		int category = data.insertLeafCategory("g");
+		data.insertExistingTestProduct(category);
+
+		CategoryBaselineCounts counts = new ProductMetricsQuery(this.jdbc).countCategoryBaseline(category,
+				data.insertCompany(), kst(DAY, LocalTime.MIDNIGHT), kst(DAY.plusDays(1), LocalTime.MIDNIGHT));
+
+		assertThat(counts).isEqualTo(CategoryBaselineCounts.NONE);
+	}
+
+	/** 소비자들이 그 날 12:00에 조회하고, 앞의 buyers명이 15:00에 구매한다. */
+	private static void viewAndBuy(MetricsTestData data, TestProduct product, List<UUID> consumers, int buyers) {
+		data.events(product, consumers, "product_view", kst(DAY, LocalTime.NOON));
+		data.purchases(product, consumers.subList(0, buyers), kst(DAY, LocalTime.of(15, 0)));
 	}
 
 	@Test

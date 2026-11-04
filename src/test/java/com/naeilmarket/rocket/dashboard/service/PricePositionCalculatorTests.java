@@ -54,6 +54,23 @@ class PricePositionCalculatorTests {
 	}
 
 	@Test
+	@DisplayName("ROC-199: 가격 읽기는 반올림 전 정확한 분수(가격 × 100, 중앙값 × 중량)를 함께 담아 가격 차이 기준과 반올림 없이 비교한다")
+	void readingKeepsExactFraction() {
+		PriceReading reading = reading(5000, "240", "g", true, "g", PIE_CAKE);
+
+		assertThat(reading.priceTimes100()).isEqualByComparingTo("500000");
+		assertThat(reading.medianTimesAmount()).isEqualByComparingTo("447120");
+		// 정확한 가격 차이 52,880 ÷ 447,120 = 0.118271...
+		assertThat(reading.diffRateAtLeast(new BigDecimal("0.118"))).isTrue();
+		assertThat(reading.diffRateAtLeast(new BigDecimal("0.1183"))).isFalse();
+		assertThat(reading.diffRateAtLeast(BigDecimal.ZERO)).isTrue();
+		// 2,000g · 42,848원은 diffRate 응답이 0.15로 반올림되지만 정확한 값은 0.15 미만이다. 42,849원은 정확히 0.15다
+		assertThat(reading(42848, "2000", "g", true, "g", PIE_CAKE).position().diffRate().toString()).isEqualTo("0.15");
+		assertThat(reading(42848, "2000", "g", true, "g", PIE_CAKE).diffRateAtLeast(new BigDecimal("0.15"))).isFalse();
+		assertThat(reading(42849, "2000", "g", true, "g", PIE_CAKE).diffRateAtLeast(new BigDecimal("0.15"))).isTrue();
+	}
+
+	@Test
 	@DisplayName("ROC-138: ml 카테고리는 amountUnit ml이다")
 	void milliliterCategory() {
 		assertThat(calculate(5000, "240", "ml", true, "ml", PIE_CAKE).amountUnit()).isEqualTo("ml");
@@ -93,6 +110,12 @@ class PricePositionCalculatorTests {
 	}
 
 	private static PricePosition calculate(int price, String totalAmount, String productUnit, boolean leaf,
+			String categoryUnit, CategoryPriceStatValues stats) {
+		PriceReading reading = reading(price, totalAmount, productUnit, leaf, categoryUnit, stats);
+		return (reading != null) ? reading.position() : null;
+	}
+
+	private static PriceReading reading(int price, String totalAmount, String productUnit, boolean leaf,
 			String categoryUnit, CategoryPriceStatValues stats) {
 		return PricePositionCalculator.calculate(price, new BigDecimal(totalAmount), productUnit, leaf, categoryUnit,
 				() -> stats);

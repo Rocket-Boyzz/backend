@@ -14,6 +14,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.CategoryBaseline;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.CollectionInfo;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Core;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.GroupInterval;
@@ -29,6 +30,7 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Range;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Sample;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.SegmentPoint;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TestProductsBaseline;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.service.SmallSampleRule;
 import com.naeilmarket.rocket.insight.dto.AiInsightInput;
@@ -281,12 +283,60 @@ class AiInsightInputMapperTests {
 	}
 
 	@Test
-	@DisplayName("ROC-187: 카테고리 비교 지표 2개는 ROC-161 전이라 늘 넣지 않는다")
-	void categoryComparisonIsAlwaysOmitted() {
+	@DisplayName("ROC-199: 카테고리 비교가 없으면(categoryBaseline null) 비교 지표 2개 키를 넣지 않는다")
+	void nullCategoryBaselineOmitsKeys() {
 		PricePosition position = new PricePosition(new BigDecimal("0.118"), 1863, 1370, 1888, 2083, "g");
 
 		assertThat(map(response().pricePosition(position)).metrics().keySet())
-			.noneMatch((name) -> name.contains("기존 상품"));
+			.doesNotContain("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)", "기존 상품 대비 상대 반응(배)");
+	}
+
+	@Test
+	@DisplayName("ROC-199: 카테고리 비교 지표 2개는 ai 명세 이름 그대로이고, 전환율은 × 100(다시 반올림하지 않음), 배는 대시보드 값 그대로다(× 100 하지 않는다)")
+	void categoryBaselineKeys() {
+		Map<String, BigDecimal> metrics = map(response().categoryBaseline(baseline("0.2", "1.25"))).metrics();
+
+		assertThat(metrics.get("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)")).isEqualByComparingTo("20");
+		assertThat(metrics.get("기존 상품 대비 상대 반응(배)")).isEqualByComparingTo("1.25");
+		assertThat(metrics.keySet().stream().filter((name) -> name.contains("기존 상품"))).hasSize(2);
+		// 소수 셋째 자리 전환율은 자리만 옮긴다(0.103 → 10.3), 배는 둘째 자리 그대로(0.63)
+		Map<String, BigDecimal> other = map(response().categoryBaseline(baseline("0.103", "0.63"))).metrics();
+		assertThat(other.get("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)")).isEqualByComparingTo("10.3");
+		assertThat(other.get("기존 상품 대비 상대 반응(배)")).isEqualByComparingTo("0.63");
+	}
+
+	@Test
+	@DisplayName("ROC-199: 기존 평균이 없거나(조회자 0명) ratio가 없으면 그 키만 넣지 않는다. null도 0도 넣지 않는다")
+	void categoryBaselineOmitsMissingValues() {
+		Map<String, BigDecimal> noAverage = map(response().categoryBaseline(baseline(null, null))).metrics();
+		Map<String, BigDecimal> noRatio = map(response().categoryBaseline(baseline("0.5", null))).metrics();
+
+		assertThat(noAverage.keySet()).doesNotContain("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)",
+				"기존 상품 대비 상대 반응(배)");
+		assertThat(noRatio).containsKey("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)")
+			.doesNotContainKey("기존 상품 대비 상대 반응(배)");
+		assertThat(noRatio.get("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)")).isEqualByComparingTo("50");
+	}
+
+	@Test
+	@DisplayName("ROC-199: 테스트 상품 평균·카테고리 이름·기존 조회자 수는 input에 넣지 않는다(ai 명세에 없다)")
+	void testProductsAreNotSent() throws Exception {
+		CategoryBaseline withTests = new CategoryBaseline("파이/케익", new BigDecimal("0.2"), 100, false,
+				new BigDecimal("1.25"), new Judgement("higher", "positive", "높음"),
+				new TestProductsBaseline(new BigDecimal("0.3"), 50, false));
+
+		AiInsightInput input = map(response().categoryBaseline(withTests));
+		String json = JSON.writeValueAsString(input);
+
+		assertThat(input.metrics().keySet().stream().filter((name) -> name.contains("카테고리"))).containsExactly(
+				"같은 카테고리 기존 상품 평균 가상 구매 전환율(%)");
+		assertThat(json).doesNotContain("파이/케익").doesNotContain("testProducts").doesNotContain("categoryName");
+	}
+
+	private static CategoryBaseline baseline(String rate, String ratio) {
+		return new CategoryBaseline("파이/케익", (rate != null) ? new BigDecimal(rate) : null, (rate != null) ? 100 : 0,
+				rate == null, (ratio != null) ? new BigDecimal(ratio) : null,
+				new Judgement("insufficient", "neutral", "판정 보류"), null);
 	}
 
 	// ===== 순서·제외 =====
@@ -431,7 +481,7 @@ class AiInsightInputMapperTests {
 				new Core(130, 17, 100, 15, false), new BigDecimal("0.15"),
 				List.of(new TrendPoint(OCT_19, 6, 40, 5, 32, 4, new BigDecimal("0.125"), false),
 						new TrendPoint(OCT_26, 7, 0, 0, 0, 0, null, true)),
-				segments, new Interval(new BigDecimal("0.093"), new BigDecimal("0.233")), null, null,
+				segments, new Interval(new BigDecimal("0.093"), new BigDecimal("0.233")), null, null, null,
 				List.of(new PeriodInterval(OCT_19, new BigDecimal("0.05"), new BigDecimal("0.281")),
 						new PeriodInterval(OCT_26, null, null)),
 				segmentIntervals, List.of());
@@ -440,59 +490,66 @@ class AiInsightInputMapperTests {
 	/** 응답 하나를 조금씩 바꿔 가며 쓰려는 테스트용 값 묶음. 바꾼 복사본을 돌려준다. */
 	private record Fixture(Range range, Core core, BigDecimal conversionRate, List<TrendPoint> trend,
 			Segments segments, Interval overallInterval, Impression impression, PricePosition pricePosition,
-			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals, List<String> keyTargetGroups) {
+			CategoryBaseline categoryBaseline, List<PeriodInterval> trendIntervals,
+			List<GroupInterval> segmentIntervals, List<String> keyTargetGroups) {
 
 		Fixture unit(String unit) {
 			return new Fixture(new Range(this.range.from(), this.range.to(), unit, this.range.timezone()), this.core,
 					this.conversionRate, this.trend, this.segments, this.overallInterval, this.impression,
-					this.pricePosition, this.trendIntervals, this.segmentIntervals, this.keyTargetGroups);
+					this.pricePosition, this.categoryBaseline, this.trendIntervals, this.segmentIntervals, this.keyTargetGroups);
 		}
 
 		Fixture core(Core core) {
 			return new Fixture(this.range, core, this.conversionRate, this.trend, this.segments, this.overallInterval,
-					this.impression, this.pricePosition, this.trendIntervals, this.segmentIntervals,
+					this.impression, this.pricePosition, this.categoryBaseline, this.trendIntervals, this.segmentIntervals,
 					this.keyTargetGroups);
 		}
 
 		Fixture conversionRate(String rate) {
 			return new Fixture(this.range, this.core, (rate != null) ? new BigDecimal(rate) : null, this.trend,
-					this.segments, this.overallInterval, this.impression, this.pricePosition, this.trendIntervals,
+					this.segments, this.overallInterval, this.impression, this.pricePosition, this.categoryBaseline, this.trendIntervals,
 					this.segmentIntervals, this.keyTargetGroups);
 		}
 
 		Fixture overallInterval(String lower, String upper) {
 			Interval interval = (lower != null) ? new Interval(new BigDecimal(lower), new BigDecimal(upper)) : null;
 			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments, interval,
-					this.impression, this.pricePosition, this.trendIntervals, this.segmentIntervals,
+					this.impression, this.pricePosition, this.categoryBaseline, this.trendIntervals, this.segmentIntervals,
 					this.keyTargetGroups);
 		}
 
 		Fixture impression(Impression impression) {
 			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments,
-					this.overallInterval, impression, this.pricePosition, this.trendIntervals, this.segmentIntervals,
+					this.overallInterval, impression, this.pricePosition, this.categoryBaseline, this.trendIntervals, this.segmentIntervals,
 					this.keyTargetGroups);
 		}
 
 		Fixture pricePosition(PricePosition pricePosition) {
 			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments,
-					this.overallInterval, this.impression, pricePosition, this.trendIntervals, this.segmentIntervals,
+					this.overallInterval, this.impression, pricePosition, this.categoryBaseline, this.trendIntervals, this.segmentIntervals,
 					this.keyTargetGroups);
+		}
+
+		Fixture categoryBaseline(CategoryBaseline categoryBaseline) {
+			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments,
+					this.overallInterval, this.impression, this.pricePosition, categoryBaseline, this.trendIntervals,
+					this.segmentIntervals, this.keyTargetGroups);
 		}
 
 		Fixture segments(Segments segments) {
 			return new Fixture(this.range, this.core, this.conversionRate, this.trend, segments, this.overallInterval,
-					this.impression, this.pricePosition, this.trendIntervals, List.of(), this.keyTargetGroups);
+					this.impression, this.pricePosition, this.categoryBaseline, this.trendIntervals, List.of(), this.keyTargetGroups);
 		}
 
 		Fixture keyTargetGroups(List<String> keyTargetGroups) {
 			return new Fixture(this.range, this.core, this.conversionRate, this.trend, this.segments,
-					this.overallInterval, this.impression, this.pricePosition, this.trendIntervals,
+					this.overallInterval, this.impression, this.pricePosition, this.categoryBaseline, this.trendIntervals,
 					this.segmentIntervals, keyTargetGroups);
 		}
 
 		ProductMetricsResponse build() {
 			Proposed proposed = new Proposed(this.overallInterval, new Previous(new BigDecimal("0.125"), 4, 32, null),
-					this.impression, this.pricePosition,
+					this.impression, this.pricePosition, this.categoryBaseline,
 					new Sample(new Judgement("judgeable", "positive", "판정 가능"), "표본 판정 가능", "판정 가능"),
 					this.trendIntervals, this.segmentIntervals, this.keyTargetGroups, JUDGEMENTS);
 			return new ProductMetricsResponse(UUID.randomUUID(), this.range,

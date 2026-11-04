@@ -16,6 +16,7 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition
  * <li>테스트 상품의 100g당 가격은 반올림하지 않는다. diffRate는 (price × 100 − median × totalAmount) ÷ (median × totalAmount)를 정확한
  * 분수로 두고 소수 셋째 자리 HALF_UP 한 번만 반올림한다. 나누는 값은 반올림해 저장된 {@code medianPrice}다(ai 문서 4절).</li>
  * <li>{@code unitPrice}는 화면 표시용으로 원 단위 HALF_UP이다. diffRate 계산에는 쓰지 않는다.</li>
+ * <li>가격 검토 판정(ROC-199)이 반올림 전 값으로 비교하도록 정확한 분수를 {@link PriceReading}에 함께 담는다.</li>
  * <li>낼 수 없으면 {@code null}이다(이유는 응답·로그에 넣지 않는다): 테스트 상품 중량·단위 없음(V8 전 승인), 세부 카테고리가 아니거나 없음,
  * 테스트 상품 단위 ≠ 카테고리 단위, 통계가 {@code ok}가 아니거나 중앙값·분위수가 없거나 중앙값이 0 이하. 앞의 셋이면 통계를 계산하지 않는다.</li>
  * </ul>
@@ -39,7 +40,7 @@ final class PricePositionCalculator {
 	 * @param categoryUnit 카테고리 단위. 카테고리가 없으면 {@code null}
 	 * @param stats 그 카테고리의 통계 계산(저장하지 않음). 앞의 조건을 채울 때만 부른다
 	 */
-	static PricePosition calculate(int price, BigDecimal totalAmount, String productUnit, boolean leafCategory,
+	static PriceReading calculate(int price, BigDecimal totalAmount, String productUnit, boolean leafCategory,
 			String categoryUnit, Supplier<CategoryPriceStatValues> stats) {
 		if (totalAmount == null || totalAmount.signum() <= 0 || productUnit == null || !leafCategory
 				|| !productUnit.equals(categoryUnit)) {
@@ -54,8 +55,8 @@ final class PricePositionCalculator {
 		BigDecimal medianTimesAmount = BigDecimal.valueOf(values.medianPrice()).multiply(totalAmount);
 		BigDecimal diffRate = ConversionRate.rounded(per100Numerator.subtract(medianTimesAmount), medianTimesAmount);
 		long unitPrice = per100Numerator.divide(totalAmount, 0, RoundingMode.HALF_UP).longValueExact();
-		return new PricePosition(diffRate, values.medianPrice(), values.refLowPrice(), values.refHighPrice(),
-				unitPrice, productUnit);
+		return new PriceReading(new PricePosition(diffRate, values.medianPrice(), values.refLowPrice(),
+				values.refHighPrice(), unitPrice, productUnit), per100Numerator, medianTimesAmount);
 	}
 
 }

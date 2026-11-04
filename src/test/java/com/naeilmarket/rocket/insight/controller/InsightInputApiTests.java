@@ -95,7 +95,11 @@ class InsightInputApiTests extends InsightApiTestBase {
 		assertThat(decimal(actual.get("연령대 30대 가상 구매 전환율(%)"))).isEqualByComparingTo("60");
 		assertThat(decimal(actual.get("카테고리 중앙값 대비 가격 차이(%)"))).isEqualByComparingTo("11.8");
 		assertThat(actual).containsKey("테스트 상품 100g당 가격(원)").containsKey("고유 노출자 수");
-		assertThat(actual.keySet()).noneMatch((name) -> name.contains("기존 상품"));
+		// 같은 세부 카테고리 기존 상품 40명 중 8명 구매(0.2 → 20%), 이 상품 33/135 ÷ 0.2 = 1.22배(배는 × 100 하지 않는다)
+		assertThat(decimal(actual.get("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)"))).isEqualByComparingTo("20");
+		assertThat(decimal(actual.get("기존 상품 대비 상대 반응(배)"))).isEqualByComparingTo("1.22");
+		// 테스트 상품 평균은 ai 명세에 없어 넣지 않는다
+		assertThat(actual.keySet()).noneMatch((name) -> name.contains("테스트 상품 평균"));
 	}
 
 	@Test
@@ -110,8 +114,8 @@ class InsightInputApiTests extends InsightApiTestBase {
 		String sent = lastAiPost().body();
 		assertThat((Object) JsonPath.read(sent, "$.input.judgements"))
 			.isEqualTo((Object) JsonPath.read(dashboard, "$.proposed.judgements"));
-		assertThat((List<String>) JsonPath.read(sent, "$.input.judgements[*].key")).containsExactly("sample", "trend",
-				"target");
+		assertThat((List<String>) JsonPath.read(sent, "$.input.judgements[*].key")).containsExactly("sample", "category",
+				"trend", "target", "price");
 		assertThat((List<String>) JsonPath.read(sent, "$.input.keyTargetGroups"))
 			.containsExactly("연령대 30대", "연령대·성별 30대·여");
 		assertThat((List<String>) JsonPath.read(dashboard, "$.proposed.keyTargetGroups")).containsExactly("30대",
@@ -313,6 +317,17 @@ class InsightInputApiTests extends InsightApiTestBase {
 			putPercent(expected, "카테고리 중앙값 대비 가격 차이(%)", JsonPath.read(dashboard, "$.proposed.pricePosition.diffRate"));
 		}
 
+		Object baseline = JsonPath.read(dashboard, "$.proposed.categoryBaseline");
+		if (baseline != null) {
+			putPercent(expected, "같은 카테고리 기존 상품 평균 가상 구매 전환율(%)",
+					JsonPath.read(dashboard, "$.proposed.categoryBaseline.conversionRate"));
+			// 배수는 대시보드 응답 값 그대로다(퍼센트가 아니라 × 100 하지 않는다)
+			Object ratio = JsonPath.read(dashboard, "$.proposed.categoryBaseline.ratio");
+			if (ratio != null) {
+				expected.put("기존 상품 대비 상대 반응(배)", decimal(ratio));
+			}
+		}
+
 		List<Map<String, Object>> trend = JsonPath.read(dashboard, "$.trend");
 		List<Map<String, Object>> trendIntervals = JsonPath.read(dashboard, "$.proposed.trendIntervals");
 		for (int i = 0; i < trend.size(); i++) {
@@ -403,6 +418,8 @@ class InsightInputApiTests extends InsightApiTestBase {
 		List<UUID> thirtiesFemale = viewAndBuy(product, 40, 24, NOV_3, AgeGroup.THIRTIES, Gender.FEMALE);
 		List<UUID> twentiesMale = viewAndBuy(product, 30, 3, NOV_3, AgeGroup.TWENTIES, Gender.MALE);
 		List<UUID> teensMale = viewAndBuy(product, 5, 0, NOV_4, AgeGroup.TEENS, Gender.MALE);
+		// 같은 세부 카테고리 기존 상품: 40명 조회 8명 구매(기존 평균 0.2). 카테고리 비교 지표 2개가 input에 들어간다(ROC-199)
+		viewAndBuy(this.data.insertExistingTestProduct(categoryId), 40, 8, NOV_3, AgeGroup.TWENTIES, Gender.FEMALE);
 		List<UUID> impressionOnly = this.data.insertConsumers(100);
 		for (List<UUID> group : List.of(twentiesFemale, thirtiesFemale, twentiesMale, teensMale, impressionOnly)) {
 			this.data.events(product, group, "impression", MetricsTestData.kst(NOV_3, LocalTime.of(11, 0)));

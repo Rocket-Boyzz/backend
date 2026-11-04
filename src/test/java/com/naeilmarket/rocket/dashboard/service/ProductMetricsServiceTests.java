@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.naeilmarket.rocket.category.entity.Category;
 import com.naeilmarket.rocket.category.persistence.CategoryPriceStatQuery;
 import com.naeilmarket.rocket.category.persistence.CategoryRepository;
 import com.naeilmarket.rocket.common.security.AccountRole;
@@ -22,6 +23,7 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CategoryBaselineCounts;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
 import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
@@ -144,7 +146,7 @@ class ProductMetricsServiceTests {
 
 		verify(this.query, never()).countTrend(any(), any(), any(), any(), any());
 		verify(this.query, never()).countBuyersWithoutView(any(), any(), any());
-		assertThat(response.proposed().judgements()).hasSize(3);
+		assertThat(response.proposed().judgements()).hasSize(5);
 		assertThat(response.proposed().impression().uniqueImpressed()).isEqualTo(3);
 		assertThat(response.proposed().impression().viewRate().toString()).isEqualTo("0");
 	}
@@ -231,16 +233,97 @@ class ProductMetricsServiceTests {
 		verify(this.priceStats, never()).compute(anyInt(), anyInt());
 	}
 
+	// ===== 카테고리 비교(ROC-199) =====
+
+	private static final int CATEGORY_ID = 7;
+
+	private void leafCategory(boolean leaf) {
+		Category category = mock(Category.class);
+		when(category.isLeaf()).thenReturn(leaf);
+		when(category.getName()).thenReturn("파이/케익");
+		when(this.categories.findById(CATEGORY_ID)).thenReturn(Optional.of(category));
+	}
+
+	@Test
+	@DisplayName("ROC-199: 세부 카테고리 상품이면 카테고리 비교 SQL을 계산 기간(운영 기간과 겹친 KST 날짜 범위)과 요청 기업으로 한 번 부르고 기존·테스트 평균을 싣는다")
+	void leafCategoryQueriesBaselineOnceWithCountedRange() {
+		leafCategory(true);
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 40, 10, 0, 0));
+		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
+		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
+		when(this.query.countCategoryBaseline(CATEGORY_ID, this.companyId, RANGE_START, RANGE_END))
+			.thenReturn(new CategoryBaselineCounts(100, 20, 50, 10, 2));
+
+		ProductMetricsResponse response = service(CATEGORY_ID).metrics(owner(), this.productId, null, null, "week");
+
+		verify(this.query, times(1)).countCategoryBaseline(CATEGORY_ID, this.companyId, RANGE_START, RANGE_END);
+		assertThat(response.proposed().categoryBaseline().categoryName()).isEqualTo("파이/케익");
+		assertThat(response.proposed().categoryBaseline().conversionRate().toString()).isEqualTo("0.2");
+		assertThat(response.proposed().categoryBaseline().testProducts().uniqueViewers()).isEqualTo(50);
+	}
+
+	@Test
+	@DisplayName("ROC-199: 다른 기업이 2곳 미만이면 testProducts는 null이다")
+	void fewerThanTwoCompaniesOmitsTestProducts() {
+		leafCategory(true);
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 40, 10, 0, 0));
+		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
+		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
+		when(this.query.countCategoryBaseline(CATEGORY_ID, this.companyId, RANGE_START, RANGE_END))
+			.thenReturn(new CategoryBaselineCounts(100, 20, 50, 10, 1));
+
+		ProductMetricsResponse response = service(CATEGORY_ID).metrics(owner(), this.productId, null, null, "week");
+
+		assertThat(response.proposed().categoryBaseline().testProducts()).isNull();
+		assertThat(response.proposed().categoryBaseline().uniqueViewers()).isEqualTo(100);
+	}
+
+	@Test
+	@DisplayName("ROC-199: 데이터 없음(이 상품 조회·구매 0건)이어도 운영 기간과 겹치면 카테고리 비교 SQL을 부른다(기존 평균은 이 상품 데이터와 무관하다)")
+	void noDataStillQueriesBaseline() {
+		leafCategory(true);
+		when(this.query.countCategoryBaseline(CATEGORY_ID, this.companyId, RANGE_START, RANGE_END))
+			.thenReturn(new CategoryBaselineCounts(100, 50, 0, 0, 0));
+
+		ProductMetricsResponse response = service(CATEGORY_ID).metrics(owner(), this.productId, null, null, "week");
+
+		assertThat(response.proposed().categoryBaseline().conversionRate().toString()).isEqualTo("0.5");
+		assertThat(response.proposed().categoryBaseline().ratio()).isNull();
+	}
+
+	@Test
+	@DisplayName("ROC-199: 운영 기간과 겹치지 않거나 세부 카테고리가 아니거나 카테고리가 없으면 카테고리 비교 SQL을 부르지 않고 categoryBaseline은 null이다")
+	void skipsBaselineQuery() {
+		leafCategory(false);
+
+		ProductMetricsResponse noOverlap = service(CATEGORY_ID).metrics(owner(), this.productId, "2026-10-01",
+				"2026-10-20", null);
+		ProductMetricsResponse notLeaf = service(CATEGORY_ID).metrics(owner(), this.productId, null, null, null);
+		ProductMetricsResponse noCategory = service(null).metrics(owner(), this.productId, null, null, null);
+
+		verify(this.query, never()).countCategoryBaseline(anyInt(), any(), any(), any());
+		assertThat(noOverlap.proposed().categoryBaseline()).isNull();
+		assertThat(notLeaf.proposed().categoryBaseline()).isNull();
+		assertThat(noCategory.proposed().categoryBaseline()).isNull();
+		assertThat(notLeaf.proposed().judgements().get(1).judgement().code()).isEqualTo("insufficient");
+	}
+
 	private ProductMetricsService service() {
+		return service(null);
+	}
+
+	/** @param categoryId 테스트 상품의 카테고리. {@code null}이면 카테고리가 없는 상품(카테고리 비교 없음)이다 */
+	private ProductMetricsService service(Integer categoryId) {
 		Product product = mock(Product.class);
 		when(product.getId()).thenReturn(this.productId);
+		when(product.getCategoryId()).thenReturn(categoryId);
 		when(product.getCompanyId()).thenReturn(this.companyId);
 		when(product.getListedAt()).thenReturn(LISTED_AT);
 		ProductRepository products = mock(ProductRepository.class);
 		when(products.findById(this.productId)).thenReturn(Optional.of(product));
 		SmallSampleRule smallSample = new SmallSampleRule(30);
 		return new ProductMetricsService(products, this.query, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofDays(7),
-				smallSample, new ProposedMetricsBuilder(smallSample, 100, new BigDecimal("1.2")),
+				smallSample, new ProposedMetricsBuilder(smallSample, 100, new BigDecimal("1.2"), new BigDecimal("0.15")),
 				new CollectionCheckRule(new BigDecimal("0.1")), this.categories, this.priceStats);
 	}
 

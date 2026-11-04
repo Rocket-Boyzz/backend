@@ -99,7 +99,7 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	/**
 	 * 서버 판정 묶음(ROC-138, 공통 ADR-029·040 제안, ADR 2026-11-03-dashboard-judgements). 필드 이름은 frontend
 	 * {@code ProposedDashboardMetrics}(design/ROC-57)를 따른다. 판정 기준값(30·100명, 1.2배)은 제안값이라 설정이고, 문구는 임시다.
-	 * 카테고리 대비({@code categoryBaseline}, ROC-161)·한 줄 요약({@code summary})·판정 카드 price는 넣지 않는다.
+	 * 한 줄 요약({@code summary})은 넣지 않는다. 카테고리 비교({@code categoryBaseline}, ROC-199)와 판정 카드 category·price는 있다.
 	 *
 	 * <p>
 	 * 비율·구간 값은 모두 0~1이고({@code pricePosition.diffRate} 제외) {@link #conversionRate()}와 같은 반올림이다. 판정 비교는 반올림 전 값으로
@@ -110,14 +110,16 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * @param impression 노출과 노출 대비 조회율. 고른 기간에 고유 노출자가 0명이면(운영 기간과 겹치지 않을 때 포함) {@code null}이고 키는 응답에 남는다
 	 * @param pricePosition 테스트 상품 100g(ml)당 가격의 카테고리 안 위치. 조회 기간·이벤트와 관계없고(데이터 없음이어도 낸다), 낼 수 없으면
 	 * {@code null}
+	 * @param categoryBaseline 같은 세부 카테고리 기존 상품·다른 기업 테스트 상품의 평균과 비교(ROC-199, 공통 ADR-049 제안). 세부 카테고리(depth 3)가 아니거나
+	 * 카테고리가 없거나 고른 기간이 운영 기간과 겹치지 않으면 {@code null}이고 키는 남는다
 	 * @param sample 표본 충분도(상품 전체 고유 조회자, 고른 기간 기준 ADR-039)
 	 * @param trendIntervals 응답 {@code trend}의 칸마다 전환율(전환한 조회자 ÷ 고유 조회자) 윌슨 95% 구간. {@code trend}와 같은 순서·개수
 	 * @param segmentIntervals 연령대 5칸 다음 성별 2칸의 전환율 윌슨 95% 구간(연령대×성별 제외, frontend 주석). {@code segments}가 비면 빈 배열
 	 * @param keyTargetGroups 핵심 타깃 후보 고객군 이름. 연령대 → 성별 → 연령대×성별 순서. 없으면 빈 배열
-	 * @param judgements 판정 카드. 늘 3장이고 순서는 sample → trend → target
+	 * @param judgements 판정 카드. 늘 5장이고 순서는 sample → category → trend → target → price
 	 */
 	public record Proposed(Interval conversionInterval, Previous previous, Impression impression,
-			PricePosition pricePosition, Sample sample,
+			PricePosition pricePosition, CategoryBaseline categoryBaseline, Sample sample,
 			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals, List<String> keyTargetGroups,
 			List<JudgementCard> judgements) {
 	}
@@ -181,6 +183,32 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	}
 
 	/**
+	 * 카테고리 비교(ROC-199, 공통 ADR-049 제안, ADR 2026-11-04-dashboard-category-baseline). 비교 대상은 이 테스트 상품과 같은 세부 카테고리의 진열 중인 기존
+	 * 상품 평균이고, 다른 기업 테스트 상품 평균은 보여 주기만 한다. 평균은 상품마다 센 고유 구매자 합 ÷ 고유 조회자 합이고 상품별 값·상품 개수는 싣지 않는다.
+	 * 최상위 {@code comparison}(API 명세서 §10)은 쓰지 않는다. 판정 비교는 반올림 전 값으로 한다.
+	 * @param categoryName 세부 카테고리 이름
+	 * @param conversionRate 기존 상품 평균 전환율(0~1, {@link ProductMetricsResponse#conversionRate()}와 같은 반올림). 기존 상품 고유 조회자 합이 0이면
+	 * {@code null}
+	 * @param uniqueViewers 기존 상품의 상품별 고유 조회자 합
+	 * @param smallSample {@code uniqueViewers}가 소표본 기준(설정, 기본 30명) 미만이면 {@code true}. 값은 소표본이어도 싣고 판정만 보류한다
+	 * @param ratio 이 상품 전환율 ÷ 기존 평균(배, 소수 둘째 자리 HALF_UP). 이 상품 조회자 0명이거나 기존 평균이 없거나 0이면 {@code null}
+	 * @param judgement 카테고리 대비 반응 판정(higher·similar·lower·insufficient). 판정 카드 {@code category}와 같은 값
+	 * @param testProducts 다른 기업 테스트 상품 평균. 조회자가 있는 다른 기업의 테스트 상품이 2곳 미만이면 {@code null}
+	 */
+	public record CategoryBaseline(String categoryName, BigDecimal conversionRate, long uniqueViewers,
+			boolean smallSample, BigDecimal ratio, Judgement judgement, TestProductsBaseline testProducts) {
+	}
+
+	/**
+	 * 다른 기업 테스트 상품 평균. 보여 주기만 하고 판정에는 쓰지 않는다.
+	 * @param conversionRate 평균 전환율. 고유 조회자 합이 0이면 {@code null}
+	 * @param uniqueViewers 상품별 고유 조회자 합
+	 * @param smallSample {@code uniqueViewers}가 소표본 기준 미만이면 {@code true}
+	 */
+	public record TestProductsBaseline(BigDecimal conversionRate, long uniqueViewers, boolean smallSample) {
+	}
+
+	/**
 	 * 공통 판정 형식(공통 ADR-040 제안 {@code { tone, label }})에 코드 값을 더한 것.
 	 * @param code 판정 코드(예: judgeable·rising·candidates). 문구가 바뀌어도 그대로다
 	 * @param tone positive·neutral·caution·negative
@@ -199,7 +227,7 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 
 	/**
 	 * 판정 카드(공통 ADR-040·037 제안).
-	 * @param key sample·trend·target
+	 * @param key sample·category·trend·target·price
 	 * @param label 카드 제목(임시)
 	 * @param basis 판정 근거 문장(서버 문장, 임시)
 	 */

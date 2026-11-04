@@ -7,8 +7,7 @@ package com.naeilmarket.rocket.insight.service;
  *
  * <p>
  * 이름 = {@code {앞말} {지표}}. 앞말이 없으면 지표만 쓴다. 단위는 이름 끝에 둔다: 비율 {@code (%)}, 금액 {@code (원)}, 배수 {@code (배)}.
- * 카테고리 비교 지표({@code 같은 카테고리 기존 상품 평균 가상 구매 전환율(%)}, {@code 기존 상품 대비 상대 반응(배)})는 ROC-161 뒤에 더하므로 아직
- * 이름을 두지 않는다.
+ * 카테고리 비교 지표 2개({@link #CATEGORY_BASELINE_RATE}, {@link #CATEGORY_RELATIVE_RESPONSE})는 ROC-199에서 더했다(ai 명세 4절 이름 그대로).
  */
 final class InsightMetricNames {
 
@@ -45,6 +44,12 @@ final class InsightMetricNames {
 	static final String IMPRESSION_VIEW_RATE = "노출 대비 조회율(%)";
 
 	static final String PRICE_DIFF_RATE = "카테고리 중앙값 대비 가격 차이(%)";
+
+	/** 같은 세부 카테고리 기존 상품 평균 전환율. 테스트 상품 평균은 ai 명세에 없어 넣지 않는다. */
+	static final String CATEGORY_BASELINE_RATE = "같은 카테고리 기존 상품 평균 가상 구매 전환율(%)";
+
+	/** 이 상품 전환율 ÷ 기존 상품 평균. 퍼센트가 아니라 배수라 × 100 하지 않는다. */
+	static final String CATEGORY_RELATIVE_RESPONSE = "기존 상품 대비 상대 반응(배)";
 
 	private InsightMetricNames() {
 	}
