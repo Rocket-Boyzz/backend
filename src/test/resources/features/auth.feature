@@ -46,7 +46,7 @@ Feature: 권한 분리
     When 상품 A1의 대시보드를 요청하면
     Then 응답 상태 코드는 200이다
 
-  @TC-AUTH-009 @P0 @BR-006 @AC-10 @NFR-006 @BE @API @todo
+  @TC-AUTH-009 @P0 @BR-006 @AC-10 @NFR-006 @BE @API
   Scenario: 기업 A가 기업 B 상품의 AI 인사이트를 요청하면 거부하고 AI 서버를 부르지 않는다
     Given 기업 A와 기업 B가 있고 상품 B1은 기업 B의 상품이다
     And 기업 A 계정으로 로그인해 있고
@@ -55,7 +55,7 @@ Feature: 권한 분리
     And 오류 코드는 FORBIDDEN_COMPANY다
     And AI 서버에 인사이트 요청이 가지 않는다
 
-  @TC-AUTH-009 @P0 @BR-006 @AC-10 @NFR-006 @BE @API @todo
+  @TC-AUTH-009 @P0 @BR-006 @AC-10 @NFR-006 @BE @API
   Scenario: 기업 A가 기업 B의 AI 작업 ID로 결과를 조회하면 거부한다
     Given 기업 B가 상품 B1의 AI 인사이트를 요청해 작업 J1이 만들어졌고
     And 기업 A 계정으로 로그인해 있고
