@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.cucumber.java.ParameterType;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -39,11 +40,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * <li>"대시보드"는 지표 API {@code GET /company/products/{productId}/metrics}다(ROC-134). 응답은 {@link ResponseSteps}에 맡겨 상태
  * 코드·오류 코드 문장이 본다.</li>
  * <li>상품은 하루 전(지금 시계 기준)에 진열된 것으로 넣는다. 운영 기간(진열일 ~ 오늘)이 비지 않게 하려는 것이다.</li>
+ * <li>역할 문장(TC-AUTH-006)의 "기업 대시보드 조회"는 지표 API, "운영자 요청 목록 조회"는 {@code GET /operator/product-reviews}다(API
+ * 명세서 §7·§10). 기업이면 feature 메모대로 자사 상품으로, 소비자·운영자면 새 기업의 진열 상품으로 요청해 없는 상품이 아니라 역할 때문에
+ * 거부되는지 본다.</li>
  * </ul>
  */
 public class AuthSteps {
 
 	private static final String COMPANY_PRODUCTS = "/api/v1/company/products";
+
+	private static final String OPERATOR_PRODUCT_REVIEWS = "/api/v1/operator/product-reviews";
 
 	private static final Duration LISTED_BEFORE_NOW = Duration.ofDays(1);
 
@@ -77,7 +83,49 @@ public class AuthSteps {
 
 	private final Map<String, String> companyTokens = new HashMap<>();
 
-	private String loggedInCompany;
+	private UUID loggedInAccountId;
+
+	private AccountRole loggedInRole;
+
+	private String loggedInToken;
+
+	/** 문장의 계정 유형. 다른 낱말은 문장에 맞지 않는다. */
+	@ParameterType("소비자|기업|운영자")
+	public AccountRole accountRole(String word) {
+		return switch (word) {
+			case "소비자" -> AccountRole.CONSUMER;
+			case "기업" -> AccountRole.COMPANY;
+			default -> AccountRole.OPERATOR;
+		};
+	}
+
+	/** 문장의 API 이름. 다른 이름은 문장에 맞지 않는다. */
+	@ParameterType("기업 대시보드 조회|운영자 요청 목록 조회")
+	public ApiFeature apiFeature(String name) {
+		return "기업 대시보드 조회".equals(name) ? ApiFeature.COMPANY_DASHBOARD : ApiFeature.OPERATOR_REVIEW_LIST;
+	}
+
+	/** 별칭 없는 계정. 그 역할의 계정을 새로 만들고 그 계정으로 로그인한다. */
+	@Given("{accountRole} 계정으로 로그인해 있고")
+	public void loggedInAs(AccountRole role) {
+		UUID id = switch (role) {
+			case CONSUMER -> data().insertConsumer();
+			case COMPANY -> data().insertCompany();
+			case OPERATOR -> insertOperator();
+		};
+		logIn(id, role, this.tokens.issueAccessToken(id, role));
+	}
+
+	@When("{apiFeature} API를 요청하면")
+	public void requestApi(ApiFeature feature) throws Exception {
+		String path = switch (feature) {
+			case COMPANY_DASHBOARD -> metricsPath(dashboardProductForLoggedInAccount());
+			case OPERATOR_REVIEW_LIST -> OPERATOR_PRODUCT_REVIEWS;
+		};
+		this.response.remember(this.mvc
+			.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + loggedInToken()))
+			.andReturn());
+	}
 
 	/** 두 기업을 새로 만들고, 그중 한 기업의 진열된 상품을 넣는다. 소유 기업이 두 기업 중 하나가 아니면 문장끼리 맞지 않아 실패한다. */
 	@Given("기업 {word}와 기업 {word}가 있고 상품 {word}은 기업 {word}의 상품이다")
@@ -95,16 +143,16 @@ public class AuthSteps {
 	@Given("기업 {word} 계정으로 로그인해 있고")
 	public void companyLoggedIn(String company) {
 		UUID id = this.companies.computeIfAbsent(company, (alias) -> data().insertCompany());
-		this.companyTokens.put(company, this.tokens.issueAccessToken(id, AccountRole.COMPANY));
-		this.loggedInCompany = company;
+		String token = this.tokens.issueAccessToken(id, AccountRole.COMPANY);
+		this.companyTokens.put(company, token);
+		logIn(id, AccountRole.COMPANY, token);
 	}
 
 	@When("상품 {word}의 대시보드를 요청하면")
 	public void requestDashboard(String product) throws Exception {
 		TestProduct target = product(product);
 		this.response.remember(this.mvc
-			.perform(get(COMPANY_PRODUCTS + "/" + target.id() + "/metrics").header(HttpHeaders.AUTHORIZATION,
-					"Bearer " + loggedInToken()))
+			.perform(get(metricsPath(target)).header(HttpHeaders.AUTHORIZATION, "Bearer " + loggedInToken()))
 			.andReturn());
 	}
 
@@ -139,9 +187,32 @@ public class AuthSteps {
 		return this.companyTokens.get(alias);
 	}
 
+	private void logIn(UUID accountId, AccountRole role, String token) {
+		this.loggedInAccountId = accountId;
+		this.loggedInRole = role;
+		this.loggedInToken = token;
+	}
+
 	private String loggedInToken() {
-		assertThat(this.loggedInCompany).as("앞 문장에서 로그인한 기업").isNotNull();
-		return companyToken(this.loggedInCompany);
+		assertThat(this.loggedInToken).as("앞 문장에서 로그인한 계정").isNotNull();
+		return this.loggedInToken;
+	}
+
+	/** 기업이면 자사 상품, 소비자·운영자면 새 기업의 상품. */
+	private TestProduct dashboardProductForLoggedInAccount() {
+		assertThat(this.loggedInRole).as("앞 문장에서 로그인한 계정").isNotNull();
+		UUID ownerId = (this.loggedInRole == AccountRole.COMPANY) ? this.loggedInAccountId : data().insertCompany();
+		return data().insertListedProduct(ownerId, this.clock.instant().minus(LISTED_BEFORE_NOW));
+	}
+
+	private UUID insertOperator() {
+		return this.jdbc.queryForObject("""
+				insert into operator ("loginId", "passwordHash") values (?, 'not-a-real-hash') returning id""",
+				UUID.class, "op_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+	}
+
+	private static String metricsPath(TestProduct product) {
+		return COMPANY_PRODUCTS + "/" + product.id() + "/metrics";
 	}
 
 	private TestProduct product(String alias) {
@@ -167,6 +238,13 @@ public class AuthSteps {
 		else if (node instanceof List<?> list) {
 			list.forEach((value) -> collectKeys(value, keys));
 		}
+	}
+
+	/** 역할 문장이 가리키는 API. */
+	public enum ApiFeature {
+
+		COMPANY_DASHBOARD, OPERATOR_REVIEW_LIST
+
 	}
 
 }
