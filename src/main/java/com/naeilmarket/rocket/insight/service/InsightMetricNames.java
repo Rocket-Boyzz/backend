@@ -49,9 +49,9 @@ final class InsightMetricNames {
 	private InsightMetricNames() {
 	}
 
-	/** {@code {앞말} {지표}}. 앞말이 없으면 지표만이다. */
+	/** {@code {앞말} {지표}}. 상품 전체 지표는 앞말이 없어 이 이름 상수를 그대로 쓴다. */
 	static String named(String prefix, String metric) {
-		return (prefix == null || prefix.isEmpty()) ? metric : prefix + " " + metric;
+		return prefix + " " + metric;
 	}
 
 	/** 추이 칸의 앞말. {@code period}는 칸 시작일(YYYY-MM-DD)이다. */

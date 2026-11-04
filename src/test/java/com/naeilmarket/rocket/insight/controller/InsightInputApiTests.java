@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -16,8 +17,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.jayway.jsonpath.JsonPath;
+import com.naeilmarket.rocket.ai.client.AiServerClient;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.consumer.entity.AgeGroup;
 import com.naeilmarket.rocket.consumer.entity.Gender;
@@ -27,6 +30,7 @@ import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -62,6 +66,10 @@ class InsightInputApiTests extends InsightApiTestBase {
 	/** 지표 SQL을 몇 번 부르는지 센다(실제 동작은 그대로). 인사이트 접수가 대시보드와 같은 계산을 한 번만 하는지 본다. */
 	@MockitoSpyBean
 	ProductMetricsQuery metricsQuery;
+
+	/** AI를 부르는 순간 트랜잭션이 열려 있는지 본다(실제 동작은 그대로). */
+	@MockitoSpyBean
+	AiServerClient aiClient;
 
 	// ===== 완료 기준 1: 대시보드와 같은 값 =====
 
@@ -195,8 +203,8 @@ class InsightInputApiTests extends InsightApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-187: 중복 접수(진행 중 작업 재사용)에서도 지표를 계산하지만 AI 접수는 한 번만 부른다")
-	void duplicateStillComputesButCallsAiOnce() throws Exception {
+	@DisplayName("ROC-187: 중복 접수(진행 중 작업 재사용)는 같은 jobId를 주고 AI 접수는 한 번만 부른다(지표 계산 횟수는 현재 허용한 동작이라 고정하지 않는다)")
+	void duplicateCallsAiOnce() throws Exception {
 		Scenario scenario = scenario();
 		String jobId = newJobId();
 		aiAccepts(jobId);
@@ -206,8 +214,31 @@ class InsightInputApiTests extends InsightApiTestBase {
 		MvcResult second = submit(scenario.owned(), PERIOD);
 
 		assertThat(acceptedJobId(second)).isEqualTo(jobId);
-		verify(this.metricsQuery, times(2)).countCore(any(), any(), any());
 		assertThat(aiPostCount()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("ROC-187: 지표 계산은 트랜잭션 안에서, AI 호출은 트랜잭션 밖에서 한다(AI 호출 동안 DB 연결·트랜잭션을 잡지 않는다)")
+	void callsAiOutsideTransaction() throws Exception {
+		Scenario scenario = scenario();
+		aiAccepts(newJobId());
+		AtomicReference<Boolean> metricsInTransaction = new AtomicReference<>();
+		AtomicReference<Boolean> aiInTransaction = new AtomicReference<>();
+		doAnswer((invocation) -> {
+			metricsInTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
+			return invocation.callRealMethod();
+		}).when(this.metricsQuery).countCore(any(), any(), any());
+		doAnswer((invocation) -> {
+			aiInTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
+			return invocation.callRealMethod();
+		}).when(this.aiClient).submit(any(), any(), any());
+
+		MvcResult result = submit(scenario.owned(), PERIOD);
+
+		assertThat(result.getResponse().getStatus()).as(bodyOf(result)).isEqualTo(202);
+		// 지표 계산이 트랜잭션 안이라는 것이 확인돼야 "AI 호출은 밖"이라는 확인이 의미가 있다.
+		assertThat(metricsInTransaction.get()).isTrue();
+		assertThat(aiInTransaction.get()).isNotNull().isFalse();
 	}
 
 	// ===== 권한·NO_DATA: AI를 부르지 않는다 =====

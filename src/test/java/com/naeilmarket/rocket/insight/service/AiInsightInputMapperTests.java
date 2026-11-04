@@ -139,6 +139,20 @@ class AiInsightInputMapperTests {
 	}
 
 	@Test
+	@DisplayName("ROC-187: 소수 자릿수가 음수인 값(2E+1)도 ×100 뒤 JSON에서 지수 표기 없이 2000으로 나간다")
+	void negativeScaleValueIsWrittenWithoutExponent() throws Exception {
+		// 대시보드 값은 ConversionRate가 지수 표기를 막아 주지만, 변환이 곱셈(multiply)으로 바뀌면 2.00E+3이 되므로 이 변환 자체를 따로 본다.
+		PricePosition position = new PricePosition(new BigDecimal("2E+1"), 1863, 1370, 1888, 2083, "g");
+
+		AiInsightInput input = map(response().pricePosition(position));
+
+		assertThat(input.metrics().get("카테고리 중앙값 대비 가격 차이(%)")).isEqualByComparingTo("2000");
+		String json = JSON.writeValueAsString(input);
+		assertThat(json).doesNotContainPattern(":-?[0-9.]+[eE][+-]?[0-9]");
+		assertThat(JSON.readTree(json).get("metrics").get("카테고리 중앙값 대비 가격 차이(%)").asString()).isEqualTo("2000");
+	}
+
+	@Test
 	@DisplayName("ROC-187: 조회자·구매자 0명이어도 개수 키는 0으로 넣는다(조회 수·가상 구매 수 포함)")
 	void zeroCountsAreIncluded() {
 		Fixture zero = response().core(new Core(0, 0, 0, 0, true)).conversionRate(null).overallInterval(null, null);
