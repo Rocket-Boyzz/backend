@@ -4,7 +4,7 @@
 - 날짜: 2026-11-04
 - 범위: backend
 - 결정한 사람: 문주현
-- 관련: Jira ROC-186(이 작업), ROC-185(AI 서버 호출 클라이언트, `2026-11-04-ai-server-client.md`)·ROC-187(AI 입력용 집계 변환, push/pull 미정), Confluence 백엔드 API 명세서 §11·§12(3440715, 초안) · 공통 ADR-007(AI 결과는 DB에 저장하지 않음)·ADR-013(202 + 작업 조회)·ADR-014(재시도는 AI 서버, 3번 모두 실패하면 운영자 알림)·ADR-016·ADR-039(소표본은 거절하지 않음)·ADR-037(결과 필드 제안)·ADR-040(제안: 접수 거절 403·422·503, 인사이트는 주 단위)·ADR-043(제안: 서버 메모리 TTL 보관, Redis 없음)·ADR-045(AI 오류 변환), ai 저장소 develop(a2e71cc) `app/main.py`·`app/jobs.py`, frontend develop `src/pages/insights/insightTypes.ts`·`useInsightJob.ts`, `2026-10-29-confluence-spec-gaps.md`
+- 관련: Jira ROC-186(이 작업), ROC-185(AI 서버 호출 클라이언트, `2026-11-04-ai-server-client.md`)·ROC-187(AI 입력용 집계 변환, 당시 push/pull 미정 → push로 확정, 2026-11-04-insight-input.md), Confluence 백엔드 API 명세서 §11·§12(3440715, 초안) · 공통 ADR-007(AI 결과는 DB에 저장하지 않음)·ADR-013(202 + 작업 조회)·ADR-014(재시도는 AI 서버, 3번 모두 실패하면 운영자 알림)·ADR-016·ADR-039(소표본은 거절하지 않음)·ADR-037(결과 필드 제안)·ADR-040(제안: 접수 거절 403·422·503, 인사이트는 주 단위)·ADR-043(제안: 서버 메모리 TTL 보관, Redis 없음)·ADR-045(AI 오류 변환), ai 저장소 develop(a2e71cc) `app/main.py`·`app/jobs.py`, frontend develop `src/pages/insights/insightTypes.ts`·`useInsightJob.ts`, `2026-10-29-confluence-spec-gaps.md`
 
 ## 배경
 기업은 대시보드에서 상품·기간을 골라 AI 인사이트를 요청한다. AI는 오래 걸리므로 접수는 202 + `jobId`로 바로 끝내고 결과는 작업 조회로 받는다(ADR-013). ROC-185가 AI를 부르는 클라이언트(`AiServerClient`)를 만들었고, 이 작업(ROC-186)은 그 위에 브라우저용 API 둘과 작업 상태를 두는 곳을 만든다.
@@ -12,7 +12,7 @@
 - 접수 `POST /company/products/{productId}/insights`(§11): 요청 `{ from, to }` → 202 `{ jobId, type: "insight", status: "CREATED", statusUrl }`. 거절은 403 `FORBIDDEN_COMPANY`·422 `NO_DATA`("아직 수집된 반응이 없습니다.")·503 `AI_BUDGET_EXCEEDED`(AI가 접수 응답으로 줌).
 - 작업 조회 `GET /ai-jobs/{jobId}`(§12): 작업을 만든 기업만. 200 `{ jobId, type, status, traceId, createdAt?, result?, error? }`, 다른 기업 403 `FORBIDDEN_COMPANY`, 없거나 보관 기간이 지났으면 404 `JOB_NOT_FOUND`.
 - 공통 ADR-043(제안): AI 작업 상태·결과는 backend 서버 메모리에 TTL을 두고 보관한다(DB·Redis 없음). 같은 기업·상품·기간의 `CREATED`·`RUNNING` 작업이 있으면 새로 만들지 않고 같은 `jobId`를 202로 준다. 끝난 작업이 있으면 새 작업을 만든다.
-- ai develop(a2e71cc): `POST /ai/v1/insights` 본문 `{ productId, from, to, unit }`(camelCase) → 202 `{ jobId, type, status }`, `GET /ai/v1/jobs/{id}` → `{ jobId, type, status, traceId, result?, error? }`. ai 작업은 TTL 없이 남는다. ai PR #67의 입력 본문(`input`, push 방식)은 ROC-187 범위라 이 작업은 보내지 않는다.
+- ai develop(a2e71cc): `POST /ai/v1/insights` 본문 `{ productId, from, to, unit }`(camelCase) → 202 `{ jobId, type, status }`, `GET /ai/v1/jobs/{id}` → `{ jobId, type, status, traceId, result?, error? }`. ai 작업은 TTL 없이 남는다. ai PR #67의 입력 본문(`input`, push 방식)은 ROC-187 범위라 이 작업은 보내지 않았다(ROC-187에서 더함).
 
 ## 결정
 
@@ -40,7 +40,7 @@
 ### 2. 접수 `POST /company/products/{productId}/insights`
 - **확인 순서(대시보드와 같다)**: 기업 아님 403 `FORBIDDEN`(경로 규칙) → 상품 없음 404 `PRODUCT_NOT_FOUND` → 다른 기업 상품·기업과 연결되지 않은 기존 상품 403 `FORBIDDEN_COMPANY` → 기간 형식·순서 400 `INVALID_RANGE` → 고른 기간에 고유 조회자 0명 422 `NO_DATA` → 중복 확인 → AI 접수. 소유 확인은 토큰의 기업 ID와 `product.companyId`로 하고 AI를 부르기 전에 끝낸다. 상품 상태로 막지 않는다(내린 상품도 소유 기업은 접수할 수 있다).
 - **요청 본문**: `{ from?, to? }`(둘 다 선택). 대시보드의 쿼리 `from`·`to`와 같은 규칙(`RequestedPeriod`)이다: 앞뒤 공백을 지운 `YYYY-MM-DD`만 받고, 생략하면 운영 기간(진열일 ~ 오늘, 내린 상품은 내린 날)으로 채우며, 시작일이 종료일보다 늦으면 400 `INVALID_RANGE`(`details.fields`). 본문을 JSON 값 그대로 받아 소유 확인 뒤에 검사한다(남의 상품에는 본문과 관계없이 403, 자사 상품 내리기 API와 같은 방식). 본문이 없으면 둘 다 생략이고, JSON이 아니면 400 `INVALID_INPUT`, JSON이 객체가 아니면 400 `INVALID_INPUT`, `from`·`to`가 문자열이 아니면(예: 숫자) 형식이 틀린 값이라 400 `INVALID_RANGE`다.
-- **AI에 보내는 본문**(ROC-187이 `input`을 더했다 → [2026-11-04-insight-input.md](2026-11-04-insight-input.md)): `{ productId, from, to, unit: "week" }`. 인사이트는 항상 주 단위다(ADR-040). `from`·`to`는 정규화한 요청 기간 그대로(운영 기간과 교집합을 내지 않는다)이고, 기업·소비자 ID와 지표 값은 보내지 않는다. AI 입력용 집계(`input`)는 ROC-187이 정한다. `X-Request-Id`는 요청의 requestId다(요청 스레드에서 꺼내 인자로 넘긴다).
+- **AI에 보내는 본문**: `{ productId, from, to, unit: "week", input }`(`input`은 ROC-187이 더했다 → [2026-11-04-insight-input.md](2026-11-04-insight-input.md)). 인사이트는 항상 주 단위다(ADR-040). `from`·`to`는 정규화한 요청 기간 그대로(운영 기간과 교집합을 내지 않는다)이고, 기업·소비자 ID·상품명은 보내지 않는다. `X-Request-Id`는 요청의 requestId다(요청 스레드에서 꺼내 인자로 넘긴다).
 - **NO_DATA**(ROC-187부터 `ProductMetricsQuery.countCore`를 직접 부르지 않고 대시보드 계산 결과의 `core.uniqueViewers`로 판단한다. 결과는 같다): 같은 기간 대시보드 계산의 **고유 조회자**가 0명이면 422다(운영 기간과 겹치는 부분만 센다. 겹치는 날이 없어도 0명). 구매만 있고 조회가 없는 기간도 고유 조회자 0명이라 NO_DATA다(대시보드의 "데이터 없음"(조회·구매 0건)보다 좁다. ADR-040 3장이 고유 조회자 0명이라고 적었다). **소표본은 거절하지 않는다**(ADR-039).
 - **중복 방지**: 키는 (기업 ID, 상품 ID, 정규화한 `from`, `to`)다. 같은 키의 `CREATED`·`RUNNING` 작업이 보관소에 있으면 **돌려주기 전에 AI에 한 번 물어 갱신한다**(작업 조회와 같은 갱신 함수 `AiJobService.refresh`를 재사용하므로 `FAILED` 알림은 작업당 한 번이다). 조회하는 사람이 없으면 AI가 끝낸 작업도 메모리에서는 진행 중으로 남기 때문이다.
   - 갱신 뒤에도 진행 중이면 AI 접수를 부르지 않고 그 작업의 `jobId`를 202로 준다(응답의 `status`는 갱신한 상태).

@@ -41,7 +41,7 @@
 - **`input.range.unitLabel`** 은 `"주"`다. 주 단위가 아닌 대시보드 응답으로는 변환하지 않는다(`IllegalStateException`).
 
 ### 4. 대시보드와 같은 값이라는 확인
-API 테스트(`InsightInputApiTests`)가 같은 상품·기간의 `GET .../metrics?unit=week` 응답에서 이름 규칙대로 기대 지표를 펼쳐 AI 요청 본문의 `input.metrics`와 키 집합·값을 모두 비교하고(숫자 비교는 `compareTo`, `15`와 `15.0`은 같은 값), `judgements`·`keyTargetGroups`·`smallSampleGroups`·`range`·`collectionBasis`를 대조한다. 본문에 소비자 ID·기업 ID·상품명·기업 입력 문장이 없는지, 권한 확인에 실패한 요청과 NO_DATA는 AI를 부르지 않는지, 접수 한 번에 `countCore`가 한 번인지(중복 접수는 두 번째 접수가 계산은 하되 AI 접수는 한 번)도 본다.
+API 테스트(`InsightInputApiTests`)가 같은 상품·기간의 `GET .../metrics?unit=week` 응답에서 이름 규칙대로 기대 지표를 펼쳐 AI 요청 본문의 `input.metrics`와 키 집합·값을 모두 비교하고(숫자 비교는 `compareTo`, `15`와 `15.0`은 같은 값), `judgements`·`keyTargetGroups`·`smallSampleGroups`·`range`·`collectionBasis`를 대조한다. 본문에 소비자 ID·기업 ID·상품명·기업 입력 문장이 없는지, 권한 확인에 실패한 요청과 NO_DATA는 AI를 부르지 않는지, 접수 한 번에 `countCore`가 한 번인지, 지표 계산은 트랜잭션 안·AI 호출은 트랜잭션 밖인지, 중복 접수가 같은 `jobId`를 주고 AI 접수를 한 번만 부르는지도 본다(중복 접수의 계산 횟수는 고정하지 않는다).
 
 ## 고려한 대안
 - **AI가 backend AI 전용 API를 부름(pull, AI 서버 API 명세서 §8 `get_aggregated_metrics`)**: AI → backend 인증·내부 경로·AI 서버의 backend 주소 설정이 새로 필요하고, 접수 시점과 조회 시점의 값이 달라질 수 있어 ai#67이 택하지 않았다.
@@ -52,9 +52,9 @@ API 테스트(`InsightInputApiTests`)가 같은 상품·기간의 `GET .../metri
 - **값이 없는 지표를 `null`·`0`으로 넣음**: `0`은 "전환율 0%"로 읽혀 사실과 달라지고, `null`은 AI 수치 검사가 숫자가 아닌 값으로 거절한다(ai#67 5절). 키를 뺀다.
 
 ## 영향
-- 바뀌는 것: `insight` 패키지에 `AiInsightInput`·`AiInsightInputMapper`·`InsightMetricNames` 추가, `InsightService` 생성자가 `ProductMetricsService`·`AiInsightInputMapper`를 받음(`ProductMetricsQuery` 제거), AI 요청 본문에 `input` 추가. NO_DATA 판단이 `countCore` 직접 호출에서 대시보드 계산 결과(`core.uniqueViewers`)로 바뀌었다(결과는 같다: 운영 기간과 겹치는 부분의 고유 조회자 0명).
+- 바뀌는 것: `insight` 패키지에 `AiInsightInput`·`AiInsightInputMapper`·`InsightMetricNames` 추가, `InsightService` 생성자가 `ProductMetricsService`·`AiInsightInputMapper`를 받음(`ProductMetricsQuery` 제거), AI 요청 본문에 `input` 추가. NO_DATA 판단이 `countCore` 직접 호출에서 대시보드 계산 결과(`core.uniqueViewers`)로 바뀌었다(결과는 같다: 운영 기간과 겹치는 부분의 고유 조회자 0명). 다만 NO_DATA로 끝나는 요청도 이제 지표 서비스를 거치므로, 운영 기간과 겹치지 않아 지표 SQL을 건너뛰던 경우에도 상품 재조회·카테고리 조회·가격 통계 계산은 한다(422 결과는 같다).
 - 접수 응답·확인 순서·중복 규칙·키별 잠금·400 `INVALID_INPUT` → 500 변환은 그대로다(ROC-186 테스트 모두 통과, 본문 모양을 확인하던 한 테스트만 `input` 키를 더해 고쳤다).
-- 접수 요청 한 번에 지표 SQL이 대시보드 조회와 같은 수만큼 돈다(최대 6개). 인사이트는 기업이 가끔 누르는 요청이라 부담이 작지만, 중복 접수도 계산하므로 연타하면 그만큼 돈다.
+- 접수 요청 한 번에 지표 SQL이 대시보드 조회와 같은 수만큼 돈다(`unit=week`이면 최대 5개: core, 추이, 고객군, 수집 점검, 가격 통계 계산. 주 칸 추이 SQL은 `unit=day`일 때만 한 번 더 돈다). 인사이트는 기업이 가끔 누르는 요청이라 부담이 작지만, 중복 접수도 계산하므로 연타하면 그만큼 돈다.
 - 수정해야 할 문서: 공통 ADR-030(입력 경로·필드 이름·0명 고객군 표기를 닫는 초안은 ai 쪽 ROC-94가 만든다), AI 서버 API 명세서 §6·§8(pull·`get_aggregated_metrics` → push·`input`), 백엔드 API 명세서 §11(AI 본문). 이 저장소의 `2026-10-29-confluence-spec-gaps.md`·README에 반영했다.
 - 후속: ai ROC-94(11/6, `InsightRequest.input` 수용), ROC-161(카테고리 비교 지표 2개와 `category` 판정 카드를 같은 방식으로 더함), 가격 평가(FR-039)가 정해지면 `가격 평가 응답 수`·`가격 평가 '비싸다' 비율(%)` 추가, 이름을 바꾸거나 지표를 더하면 ai에 알림.
 
