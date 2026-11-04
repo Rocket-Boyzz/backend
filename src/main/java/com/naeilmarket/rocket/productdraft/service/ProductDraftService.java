@@ -62,16 +62,6 @@ public class ProductDraftService {
 
 	static final int MAX_PAGE_SIZE = 100;
 
-	static final int MIN_TEST_PRICE = 100;
-
-	static final int MAX_KEYWORDS = 10;
-
-	/** 전체 중량의 소수 자릿수 상한. DB numeric(10,2)와 같다(ROC-180). */
-	static final int TOTAL_AMOUNT_SCALE = 2;
-
-	/** 전체 중량 상한. DB numeric(10,2)에 들어가는 가장 큰 값이다(ROC-180). */
-	static final BigDecimal MAX_TOTAL_AMOUNT = new BigDecimal("99999999.99");
-
 	private final ProductDraftRepository drafts;
 
 	private final ProductRevisionRepository revisions;
@@ -216,22 +206,22 @@ public class ProductDraftService {
 	private RevisionContent validate(UUID companyId, RevisionInput input) {
 		List<Map<String, String>> missing = new ArrayList<>();
 		if (isBlank(input.name())) {
-			missing.add(field("name", "상품명을 입력해 주세요."));
+			missing.add(field("name", ProductInputRules.NAME_REQUIRED));
 		}
 		if (isAbsent(input.categoryId())) {
-			missing.add(field("categoryId", "카테고리를 선택해 주세요."));
+			missing.add(field("categoryId", ProductInputRules.CATEGORY_REQUIRED));
 		}
 		if (isAbsent(input.price())) {
-			missing.add(field("price", "테스트 가격을 입력해 주세요."));
+			missing.add(field("price", ProductInputRules.PRICE_REQUIRED));
 		}
 		if (isAbsent(input.totalAmount())) {
-			missing.add(field("totalAmount", "전체 중량을 입력해 주세요."));
+			missing.add(field("totalAmount", ProductInputRules.TOTAL_AMOUNT_REQUIRED));
 		}
 		if (isBlank(input.unitLabel())) {
-			missing.add(field("unitLabel", "용량/구성을 입력해 주세요."));
+			missing.add(field("unitLabel", ProductInputRules.UNIT_LABEL_REQUIRED));
 		}
 		if (isBlank(input.keyFeatures())) {
-			missing.add(field("keyFeatures", "핵심 특징을 입력해 주세요."));
+			missing.add(field("keyFeatures", ProductInputRules.KEY_FEATURES_REQUIRED));
 		}
 		if (isBlank(input.description())) {
 			missing.add(field("description", "상품 상세 설명을 입력해 주세요."));
@@ -240,23 +230,21 @@ public class ProductDraftService {
 			missing.add(field("mainProductImageId", "대표 이미지를 선택해 주세요."));
 		}
 		if (!missing.isEmpty()) {
-			throw new BusinessException(ErrorCode.REQUIRED_FIELD_MISSING, ErrorCode.REQUIRED_FIELD_MISSING.message(),
-					Map.of("fields", missing));
+			throw ProductInputRules.requiredFieldMissing(missing);
 		}
 
 		// 소수(100.9, 1e2)·문자열("100")을 정수로 바꾸지 않는다. 잘라서 저장하면 기업이 입력한 가격과 달라진다.
 		List<Map<String, String>> invalidNumbers = new ArrayList<>();
 		if (!input.categoryId().isInt()) {
-			invalidNumbers.add(field("categoryId", "카테고리 ID는 정수로 입력해 주세요."));
+			invalidNumbers.add(field("categoryId", ProductInputRules.CATEGORY_NOT_INTEGER));
 		}
 		if (!input.price().isInt()) {
-			invalidNumbers.add(field("price", "테스트 가격은 원 단위 정수로 입력해 주세요."));
+			invalidNumbers.add(field("price", ProductInputRules.PRICE_NOT_INTEGER));
 		}
 		// 전체 중량은 가격과 같은 단계에서 형식만 본다. 0 이하도 여기서 거른다(가격의 INVALID_TEST_PRICE 같은 별도 코드는 없다).
-		Optional<BigDecimal> totalAmount = parseTotalAmount(input.totalAmount());
+		Optional<BigDecimal> totalAmount = ProductInputRules.parseTotalAmount(input.totalAmount());
 		if (totalAmount.isEmpty()) {
-			invalidNumbers.add(field("totalAmount", "전체 중량은 0보다 크고 " + MAX_TOTAL_AMOUNT.toPlainString()
-					+ " 이하인 숫자(소수 둘째 자리까지)로 입력해 주세요.")); // "둘째"는 TOTAL_AMOUNT_SCALE과 맞춘다
+			invalidNumbers.add(field("totalAmount", ProductInputRules.TOTAL_AMOUNT_INVALID));
 		}
 		if (!invalidNumbers.isEmpty()) {
 			throw invalidInput(invalidNumbers);
@@ -264,23 +252,18 @@ public class ProductDraftService {
 		int categoryId = input.categoryId().intValue();
 		int price = input.price().intValue();
 
-		if (price < MIN_TEST_PRICE) {
+		if (price < ProductInputRules.MIN_TEST_PRICE) {
 			throw new BusinessException(ErrorCode.INVALID_TEST_PRICE);
 		}
 
-		List<String> keywords = cleanKeywords(input.keywords());
-		if (keywords.size() > MAX_KEYWORDS) {
+		List<String> keywords = ProductInputRules.cleanKeywords(input.keywords());
+		if (keywords.size() > ProductInputRules.MAX_KEYWORDS) {
 			throw new BusinessException(ErrorCode.TOO_MANY_KEYWORDS);
 		}
 
 		List<Map<String, String>> invalid = new ArrayList<>();
 		Optional<Category> category = this.categories.findById(categoryId);
-		if (category.isEmpty()) {
-			invalid.add(field("categoryId", "없는 카테고리입니다."));
-		}
-		else if (!category.get().isLeaf()) {
-			invalid.add(field("categoryId", "세부 카테고리를 선택해 주세요."));
-		}
+		ProductInputRules.categoryProblem(category).ifPresent((reason) -> invalid.add(field("categoryId", reason)));
 		Optional<UUID> imageId = usableImageId(companyId, input.mainProductImageId().strip());
 		if (imageId.isEmpty()) {
 			invalid.add(field("mainProductImageId", "없는 이미지입니다."));
@@ -294,22 +277,6 @@ public class ProductDraftService {
 		return new RevisionContent(input.name().strip(), categoryId, price, totalAmount.get(),
 				category.get().getAmountUnit(), input.unitLabel().strip(), input.keyFeatures().strip(), keywords,
 				input.description().strip(), imageId.get());
-	}
-
-	/**
-	 * 전체 중량이 0보다 크고 {@value #TOTAL_AMOUNT_SCALE}자리 이하 소수이며 {@link #MAX_TOTAL_AMOUNT} 이하인 JSON 숫자면 그 값(scale 2),
-	 * 아니면 비어 있다. 문자열("600")·불리언·배열·객체는 숫자로 바꾸지 않는다. 뒤쪽 0(600.50)과 지수 표기(6e2)는 같은 값으로 받는다.
-	 */
-	private static Optional<BigDecimal> parseTotalAmount(JsonNode value) {
-		if (!value.isNumber()) {
-			return Optional.empty();
-		}
-		BigDecimal amount = value.decimalValue();
-		if (amount.signum() <= 0 || amount.compareTo(MAX_TOTAL_AMOUNT) > 0
-				|| amount.stripTrailingZeros().scale() > TOTAL_AMOUNT_SCALE) {
-			return Optional.empty();
-		}
-		return Optional.of(amount.setScale(TOTAL_AMOUNT_SCALE));
 	}
 
 	/**
@@ -328,16 +295,6 @@ public class ProductDraftService {
 			.map(ProductImage::getCompanyId)
 			.filter(companyId::equals)
 			.map((owner) -> imageId);
-	}
-
-	/**
-	 * 키워드는 앞뒤 공백을 빼고 빈 값(null 포함)을 버린다. 순서·중복은 그대로 둔다. 개수 제한은 정리한 뒤의 개수로 본다.
-	 */
-	private static List<String> cleanKeywords(List<String> keywords) {
-		if (keywords == null) {
-			return List.of();
-		}
-		return keywords.stream().filter(Objects::nonNull).map(String::strip).filter((k) -> !k.isEmpty()).toList();
 	}
 
 	/** 1~MAX_PAGE_SIZE 정수면 그 값, 아니면 0. 운영자 심사 목록(ProductReviewService)도 같은 규칙을 쓴다. */
@@ -361,21 +318,19 @@ public class ProductDraftService {
 	}
 
 	private static BusinessException invalidInput(List<Map<String, String>> fields) {
-		return new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
-				Map.of("fields", fields));
+		return ProductInputRules.invalidInput(fields);
 	}
 
 	private static Map<String, String> field(String name, String reason) {
-		return Map.of("field", name, "reason", reason);
+		return ProductInputRules.field(name, reason);
 	}
 
 	private static boolean isBlank(String value) {
-		return value == null || value.isBlank();
+		return ProductInputRules.isBlank(value);
 	}
 
-	// 키가 없거나 JSON null. 문자열("")·소수 등 다른 값은 누락이 아니라 형식 오류로 본다.
 	private static boolean isAbsent(JsonNode value) {
-		return value == null || value.isNull() || value.isMissingNode();
+		return ProductInputRules.isAbsent(value);
 	}
 
 	/**
