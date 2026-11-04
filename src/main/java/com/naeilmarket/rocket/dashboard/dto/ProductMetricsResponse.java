@@ -105,7 +105,8 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * 비율·구간 값은 모두 0~1이고({@code pricePosition.diffRate} 제외) {@link #conversionRate()}와 같은 반올림이다. 판정 비교는 반올림 전 값으로
 	 * 한다.
 	 * @param conversionInterval 상품 전체 전환율(고유 구매자 ÷ 고유 조회자)의 윌슨 95% 구간. 고유 조회자 0명이면 {@code null}
-	 * @param previous 직전 칸 = 응답 {@code trend}(요청 {@code unit})의 끝에서 두 번째 칸. 칸이 2개 미만이면 {@code null}
+	 * @param previous 직전 칸 = 응답 {@code trend}(요청 {@code unit})의 끝에서 두 번째 칸. 칸이 2개 미만이면 {@code null}. 다른 필드는 그 칸 값
+	 * 그대로이고 {@code viewRate}만 칸의 노출 집계로 센다
 	 * @param impression 노출과 노출 대비 조회율. 고른 기간에 고유 노출자가 0명이면(운영 기간과 겹치지 않을 때 포함) {@code null}이고 키는 응답에 남는다
 	 * @param pricePosition 테스트 상품 100g(ml)당 가격의 카테고리 안 위치. 조회 기간·이벤트와 관계없고(데이터 없음이어도 낸다), 낼 수 없으면
 	 * {@code null}
@@ -145,7 +146,9 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * 직전 칸(주 단위는 직전 주, 일 단위는 전날)의 값. 카드의 변화량 줄에 쓴다. 값은 그 {@code trend} 칸 그대로다.
 	 * @param conversionRate 그 칸의 전환율. 조회자 0명이면 {@code null}
 	 * @param uniqueBuyers 그 칸의 전환한 조회자({@link TrendPoint#uniqueBuyers()}와 같은 뜻, {@code core}와 다름)
-	 * @param viewRate 칸별 노출 집계가 없어 늘 {@code null}이다(ADR 미정 항목)
+	 * @param viewRate 그 칸의 노출 대비 조회율(0~1, {@link Impression#viewRate()}와 같은 식·반올림). 칸의 날짜 범위(기간 경계에 잘린 칸은 잘린 범위)를 기간으로
+	 * 세므로 칸 안에 노출과 조회가 모두 있는 소비자 ÷ 칸의 고유 노출자다. 칸의 고유 노출자가 0명이면 {@code null}. {@code trend} 칸에는 없고 이 값만
+	 * 따로 센다
 	 */
 	public record Previous(BigDecimal conversionRate, long uniqueBuyers, long uniqueViewers, BigDecimal viewRate) {
 	}

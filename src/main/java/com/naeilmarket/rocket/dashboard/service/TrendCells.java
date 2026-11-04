@@ -42,7 +42,8 @@ final class TrendCells {
 		for (LocalDate period = unit.periodStart(range.from()); !period.isAfter(range.to()); period = unit
 			.nextPeriodStart(period)) {
 			TrendCounts count = byPeriod.remove(period);
-			int days = daysInRange(range, period, unit.nextPeriodStart(period));
+			KstDateRange cell = cellRange(range, unit, period);
+			int days = (int) ChronoUnit.DAYS.between(cell.from(), cell.to()) + 1;
 			cells.add((count != null) ? point(period, days, count, smallSample)
 					: new TrendPoint(period, days, 0, 0, 0, 0, null, smallSample.isSmallSample(0)));
 		}
@@ -52,11 +53,15 @@ final class TrendCells {
 		return cells;
 	}
 
-	/** [periodStart, nextPeriodStart)와 R(양 끝 포함)이 겹치는 날 수. */
-	private static int daysInRange(KstDateRange range, LocalDate periodStart, LocalDate nextPeriodStart) {
-		LocalDate first = periodStart.isBefore(range.from()) ? range.from() : periodStart;
-		LocalDate endExclusive = nextPeriodStart.isAfter(range.to()) ? range.to().plusDays(1) : nextPeriodStart;
-		return (int) ChronoUnit.DAYS.between(first, endExclusive);
+	/**
+	 * 칸 {@code period}에서 센 날짜 범위. 칸 이름({@code period})부터 칸 끝까지에서 고른 기간 R 밖을 자른 것이다. R이 주 중간에 시작·끝나면 첫 주·마지막 주는
+	 * 7일보다 짧다. 칸에 속한 이벤트만 센 값(직전 칸 노출 집계 등)을 SQL로 다시 셀 때 이 범위를 쓴다.
+	 * @param period R의 칸 이름 중 하나({@link MetricsUnit#periodStart})
+	 */
+	static KstDateRange cellRange(KstDateRange range, MetricsUnit unit, LocalDate period) {
+		LocalDate from = period.isBefore(range.from()) ? range.from() : period;
+		LocalDate lastDay = unit.nextPeriodStart(period).minusDays(1);
+		return new KstDateRange(from, lastDay.isAfter(range.to()) ? range.to() : lastDay);
 	}
 
 	private static TrendPoint point(LocalDate period, int days, TrendCounts count, SmallSampleRule smallSample) {

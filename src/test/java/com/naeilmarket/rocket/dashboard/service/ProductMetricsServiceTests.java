@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -59,6 +60,12 @@ class ProductMetricsServiceTests {
 	private final CategoryRepository categories = mock(CategoryRepository.class);
 
 	private final CategoryPriceStatQuery priceStats = mock(CategoryPriceStatQuery.class);
+
+	/** 직전 칸 노출 집계(ROC-138)가 부르는 core SQL은 따로 정하지 않은 범위면 0건이다. 범위를 정한 stub이 이 기본값을 덮는다. */
+	@BeforeEach
+	void stubCoreWithNoEventsByDefault() {
+		when(this.query.countCore(any(), any(), any())).thenReturn(CoreCounts.NONE);
+	}
 
 	@ParameterizedTest(name = "[{index}] {0}")
 	@ValueSource(strings = { "PT0S", "-PT1H" })
@@ -158,6 +165,56 @@ class ProductMetricsServiceTests {
 		service().metrics(owner(), this.productId, null, null, "week");
 
 		verify(this.query).countBuyersWithoutView(this.productId, RANGE_START, RANGE_END);
+	}
+
+	@Test
+	@DisplayName("ROC-138: 일 단위 직전 칸(11-07)의 노출 집계는 core SQL을 그 날짜 범위로 한 번 더 불러 previous.viewRate에 싣는다")
+	void dayUnitQueriesPreviousCellCore() {
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 8, 4));
+		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
+		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
+		// 추이 마지막 칸은 11-08이고 직전 칸은 11-07(KST 11-07 00:00 ~ 11-08 00:00)
+		Instant previousStart = Instant.parse("2026-11-06T15:00:00Z");
+		Instant previousEnd = Instant.parse("2026-11-07T15:00:00Z");
+		when(this.query.countCore(this.productId, previousStart, previousEnd)).thenReturn(new CoreCounts(2, 0, 2, 0, 4, 1));
+
+		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, "day");
+
+		verify(this.query).countCore(this.productId, previousStart, previousEnd);
+		assertThat(response.proposed().previous().viewRate().toString()).isEqualTo("0.25");
+		assertThat(response.proposed().impression().viewRate().toString()).isEqualTo("0.5");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 주 단위 직전 칸(10-26 주)의 노출 집계는 칸의 실제 범위(10-26~11-01)로 부르고, 그 칸의 고유 노출자가 0명이면 viewRate는 null이다")
+	void weekUnitQueriesPreviousCellCoreAndNullWithoutImpressions() {
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 1, 0, 8, 4));
+		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
+		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
+		// 마지막 칸은 11-02 주이고 직전 칸은 10-26 주(KST 10-26 00:00 ~ 11-02 00:00)
+		Instant previousStart = Instant.parse("2026-10-25T15:00:00Z");
+		Instant previousEnd = Instant.parse("2026-11-01T15:00:00Z");
+		when(this.query.countCore(this.productId, previousStart, previousEnd)).thenReturn(new CoreCounts(2, 0, 2, 0, 0, 0));
+
+		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, "week");
+
+		verify(this.query).countCore(this.productId, previousStart, previousEnd);
+		assertThat(response.proposed().previous().viewRate()).isNull();
+		assertThat(response.proposed().previous().uniqueViewers()).isZero();
+	}
+
+	@Test
+	@DisplayName("ROC-138: 추이 칸이 1개면 직전 칸이 없어 core SQL을 한 번만 부르고 previous는 null이다")
+	void singleCellDoesNotQueryPreviousCell() {
+		when(this.query.countCore(this.productId, Instant.parse("2026-11-07T15:00:00Z"), RANGE_END))
+			.thenReturn(new CoreCounts(1, 0, 1, 0, 1, 1));
+		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
+		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
+
+		ProductMetricsResponse response = service().metrics(owner(), this.productId, "2026-11-08", "2026-11-08", "day");
+
+		verify(this.query, times(1)).countCore(any(), any(), any());
+		assertThat(response.proposed().previous()).isNull();
 	}
 
 	@Test
