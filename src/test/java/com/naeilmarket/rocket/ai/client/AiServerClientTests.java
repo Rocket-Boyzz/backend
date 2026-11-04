@@ -415,6 +415,60 @@ class AiServerClientTests {
 		expectUnavailable(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID));
 	}
 
+	// ---- 이어 가기 입력(ROC-195) ----
+
+	@Test
+	@DisplayName("ROC-195: 작업 조회의 WAITING(1차 분석이 네이버 결과를 기다림)을 진행 중 상태로 읽고 결과(1차 결과)도 읽는다")
+	void getJobReadsWaiting() {
+		this.ai.respond("GET", JOB_PATH, 200, "{\"jobId\":\"" + JOB_ID
+				+ "\",\"type\":\"idea_analysis\",\"status\":\"WAITING\",\"result\":{\"elements\":[]},\"expiresAt\":\"2026-11-04T03:30:00+00:00\"}");
+
+		AiJob job = client(TOKEN).getJob(JOB_ID, REQUEST_ID);
+
+		assertThat(job.status()).isEqualTo(AiJobStatus.WAITING);
+		assertThat(job.result().get("elements").isArray()).isTrue();
+	}
+
+	@Test
+	@DisplayName("ROC-195: sendToJob은 POST /ai/v1{resource}/{jobId}{action}에 본문·X-Request-Id·토큰을 실어 보내고 응답 status를 돌려준다")
+	void sendToJobPostsToJobAction() {
+		String path = "/ai/v1/idea-analyses/" + JOB_ID + "/naver-results";
+		this.ai.respond("POST", path, 202,
+				"{\"jobId\":\"" + JOB_ID + "\",\"type\":\"idea_analysis\",\"status\":\"RUNNING\"}");
+
+		AiJobStatus status = client(TOKEN).sendToJob("/idea-analyses", JOB_ID, "/naver-results", Map.of("a", 1),
+				REQUEST_ID);
+
+		assertThat(status).isEqualTo(AiJobStatus.RUNNING);
+		List<RecordedRequest> requests = this.ai.requests("POST", path);
+		assertThat(requests).hasSize(1);
+		assertThat(requests.get(0).body()).isEqualTo("{\"a\":1}");
+		assertThat(requests.get(0).header("X-Request-Id")).isEqualTo(REQUEST_ID);
+		assertThat(requests.get(0).header("Authorization")).isEqualTo("Bearer " + TOKEN);
+	}
+
+	@Test
+	@DisplayName("ROC-195: sendToJob의 409(JOB_NOT_WAITING 등)는 code 그대로 전달하고, 경로·jobId 규칙을 어기면 호출하지 않는다")
+	void sendToJobForwardsErrorsAndRejectsBadPaths() {
+		String path = "/ai/v1/idea-analyses/" + JOB_ID + "/naver-results";
+		this.ai.respond("POST", path, 409,
+				"{\"error\":{\"code\":\"JOB_NOT_WAITING\",\"message\":\"x\",\"details\":{\"status\":\"RUNNING\"}}}");
+
+		assertThatThrownBy(() -> client(TOKEN).sendToJob("/idea-analyses", JOB_ID, "/naver-results", Map.of(),
+				REQUEST_ID))
+			.isInstanceOfSatisfying(ForwardedErrorException.class, (ex) -> {
+				assertThat(ex.getStatus().value()).isEqualTo(409);
+				assertThat(ex.getCode()).isEqualTo("JOB_NOT_WAITING");
+			});
+		assertThatThrownBy(() -> client(TOKEN).sendToJob("/idea-analyses", "../x", "/naver-results", Map.of(),
+				REQUEST_ID))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> client(TOKEN).sendToJob("/idea-analyses", JOB_ID, "naver-results?x", Map.of(),
+				REQUEST_ID))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(this.ai.requests()).hasSize(1);
+	}
+
 	@Test
 	@DisplayName("ROC-185: 연결할 수 없으면 503 AI_UNAVAILABLE이다")
 	void connectionFailureBecomesUnavailable() {

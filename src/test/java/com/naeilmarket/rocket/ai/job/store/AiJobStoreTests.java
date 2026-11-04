@@ -236,6 +236,26 @@ class AiJobStoreTests {
 		assertThat(done.toString()).doesNotContain("비밀 분석 내용").doesNotContain(this.companyId.toString());
 	}
 
+	@Test
+	@DisplayName("ROC-195: WAITING(1차 분석이 네이버 결과를 기다림)은 진행 중이라 상한 정리에서 지우지 않고, 갱신할 수 있으며 결과는 보관하지 않는다")
+	void waitingIsActive() {
+		this.store.add("job-1", "idea_analysis", this.companyId, "key-1", AiJobStatus.CREATED);
+		this.store.apply("job-1", new AiJob("job-1", "idea_analysis", AiJobStatus.WAITING, null, null,
+				JsonMapper.builder().build().readTree("{\"elements\":[]}"), null));
+		this.store.add("job-2", TYPE, this.companyId, "key-2", AiJobStatus.RUNNING);
+		this.store.add("job-3", TYPE, this.companyId, "key-3", AiJobStatus.RUNNING);
+
+		StoredAiJob waiting = this.store.find("job-1").orElseThrow();
+		assertThat(waiting.status()).isEqualTo(AiJobStatus.WAITING);
+		assertThat(waiting.isActive()).isTrue();
+		assertThat(waiting.result()).isNull();
+		assertThat(this.store.findActive("key-1")).isPresent();
+		assertThat(this.store.hasRoom()).isFalse();
+
+		this.store.apply("job-1", ai("job-1", AiJobStatus.RUNNING));
+		assertThat(this.store.find("job-1").orElseThrow().status()).isEqualTo(AiJobStatus.RUNNING);
+	}
+
 	private static AiJob ai(String jobId, AiJobStatus status) {
 		return new AiJob(jobId, TYPE, status, null, null, null, null);
 	}
