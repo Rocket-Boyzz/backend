@@ -13,7 +13,7 @@
 
 ### 사용자 결정 (2026-11-04, 문주현)
 1. **지금 `input`을 보낸다.** ai develop의 `InsightRequest`에는 아직 `input`이 없지만 Pydantic 기본 설정은 모르는 필드를 무시하므로 안전하다. ai는 11/6(ROC-94)에 받는다. 그때까지 backend는 AI가 아직 쓰지 않는 필드를 보내게 된다(허용).
-2. **한 번 계산해 둘 다 쓴다.** `InsightService`는 기존 확인(역할 → 상품 → 소유 → 기간)을 그대로 두고, 그 뒤 대시보드와 같은 계산 `ProductMetricsService.metrics(account, productId, from, to, "week")`를 **한 번** 부른다(REPEATABLE READ 읽기 트랜잭션 하나). 그 결과의 `core.uniqueViewers <= 0`으로 NO_DATA(422)를 판단하고(별도 `countCore` 쿼리를 없앤다), 같은 결과로 `input`을 만든다. AI 호출과 잠금 대기는 그 트랜잭션 밖이다(`InsightService`는 트랜잭션이 없다). **중복 접수(진행 중 작업 재사용)에서도 이 계산은 한다.** 중복 확인이 계산 뒤라서이고, 받아들이기로 했다.
+2. **한 번 계산해 둘 다 쓴다.** `InsightService`는 기존 확인(역할 → 상품 → 소유 → 기간)을 그대로 두고, 그 뒤 대시보드와 같은 계산 `ProductMetricsService.metrics(account, productId, from, to, "week")`를 **한 번** 부른다(REPEATABLE READ 읽기 트랜잭션 하나). 이 계산 안에서 기간 전체 core 쿼리는 한 번이고, 2026-11-04 ROC-138 후속(`previous.viewRate`)부터 직전 칸의 노출 집계를 위한 core 쿼리가 칸 범위로 한 번 더 돈다(`InsightInputApiTests.computesMetricsOncePerSubmit`가 두 호출의 범위를 확인). `previous`는 AI 입력에 넣지 않으므로 `input` 값은 그대로다. 그 결과의 `core.uniqueViewers <= 0`으로 NO_DATA(422)를 판단하고(별도 `countCore` 쿼리를 없앤다), 같은 결과로 `input`을 만든다. AI 호출과 잠금 대기는 그 트랜잭션 밖이다(`InsightService`는 트랜잭션이 없다). **중복 접수(진행 중 작업 재사용)에서도 이 계산은 한다.** 중복 확인이 계산 뒤라서이고, 받아들이기로 했다.
 3. **`input.range`는 대시보드와 같은 기간이다** = 응답 `range`(운영 기간과 겹치는 기간). 최상위 `from`·`to`와 중복 방지 키는 지금처럼 정규화한 요청 기간 그대로다(요청 기간 `2026-10-01 ~ 2026-11-08`이면 최상위는 그대로, `input.range`는 진열일 `2026-10-26 ~ 2026-11-08`).
 
 ### 1. 위치와 구성
