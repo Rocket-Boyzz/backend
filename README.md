@@ -40,6 +40,7 @@
    | `IMAGE_PUBLIC_BASE_URL` | 이미지 공개 주소 앞부분(예: CloudFront 주소). 응답 `url` = 이 값 + `/` + storageKey. `local`에서는 비워도 됩니다 |
    | `S3_BUCKET`, `S3_REGION` | `s3`일 때 버킷 이름과 리전(예: `ap-northeast-2`) |
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 자격 증명. AWS SDK가 **OS 환경변수**(또는 `~/.aws` 프로필, IAM 역할)에서 직접 읽어 `.env`에 써도 전달되지 않습니다. 로컬에서 S3를 쓰려면 셸 환경변수로 넣습니다 |
+   | `AI_BASE_URL`, `AI_SERVICE_TOKEN` | AI 서버 주소(서버 주소만. 예: `http://localhost:8000`, `/ai/v1`은 코드가 붙임)와 서비스 간 인증 토큰. 값은 infra가 넣습니다(infra#22). 비워도 기동하고, 주소가 비면 AI를 부르는 API만 503 `AI_UNAVAILABLE`, 토큰이 비면 `Authorization` 없이 부릅니다 |
 
 2. 로컬 PostgreSQL 17을 띄웁니다.
 
@@ -54,6 +55,7 @@
    ```
 
 배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 소셜 로그인 키·`OAUTH_ALLOWED_REDIRECT_URIS`, 이미지 저장소는 `STORAGE_TYPE=s3`·`S3_BUCKET`·`S3_REGION`·`IMAGE_PUBLIC_BASE_URL`)를 넣습니다. 소셜 로그인 키는 없어도 기동하고, 키가 없는 제공자만 쓸 수 없습니다. S3 자격 증명은 IAM 역할을 권장합니다. `s3`인데 버킷·리전·공개 주소가 비어 있으면 기동하지 않습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
+AI 서버 설정(`AI_BASE_URL`·`AI_SERVICE_TOKEN`)은 없어도 기동합니다. 주소가 있는데 http(s) 주소가 아니거나 토큰에 공백·제어 문자가 있으면 기동하지 않습니다.
 
 DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼륨까지 지운 뒤 다시 띄웁니다.
 
@@ -286,6 +288,23 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 | `code`·`redirectUri` 누락, 허용되지 않은 `redirectUri`, 네이버 `state` 누락, 제공자가 인가 코드를 거부 | 400 `INVALID_INPUT`(`details.fields`) |
 | 제공자 장애(연결·제한 시간 초과·5xx·응답 형식 이상) | 500 `INTERNAL_ERROR`(공통 502 코드가 없어서. 재시도 없음, 연결 3초·읽기 5초) |
 
+## AI 서버 호출 (ROC-185)
+
+결정 기록: `docs/adr/2026-11-04-ai-server-client.md`. 근거는 AI 서버 API 명세서 §3, 공통 ADR-001·011·013·014·019.
+
+`ai/client/AiServerClient`가 AI 서버(`/ai/v1`)를 부르는 유일한 곳입니다. 접수 `submit(path, body, requestId)`(202 `{jobId, type, status}`)와 작업 조회 `getJob(jobId, requestId)`(`{jobId, type, status, traceId, attempts?, result?, error?}`)만 있고, 인사이트 같은 호출별 입력 형식은 부르는 쪽(ROC-186·187)이 정합니다.
+
+- **호출 전 권한 확인(자사 상품인지 등)은 부르는 쪽 책임입니다.** 클라이언트는 확인하지 않습니다.
+- 모든 요청에 `X-Request-Id`(인자로 받은 requestId, 백그라운드 스레드에서도 쓰도록 요청에서 꺼내 넘깁니다. 비면 새로 만들고 WARN), `Accept: application/json`, 토큰이 있으면 `Authorization: Bearer`를 싣습니다. 토큰 값은 로그·예외에 남지 않습니다.
+- 연결 3초·응답 5초(`rocket.ai.connect-timeout`·`read-timeout`), **재시도하지 않습니다**(ADR-014. 접수 POST를 다시 보내면 같은 작업이 둘 생김).
+
+| AI 서버 응답·상황 | backend 응답 |
+|---|---|
+| 공통 오류 형식의 4xx·5xx(400, 404 `JOB_NOT_FOUND`, 503 `AI_BUDGET_EXCEEDED` 등) | 같은 상태·`code`·`message`·`details`(`requestId`는 backend 값). `ForwardedErrorException` |
+| AI의 401·403(서비스 간 인증 실패) | 503 `AI_UNAVAILABLE`(원래 상태·code는 서버 WARN 로그) |
+| 연결 실패, 주소 미설정, 형식을 알 수 없는 응답(JSON 아님·`error` 없음·모르는 `status`) | 503 `AI_UNAVAILABLE` |
+| 응답 시간 초과 | 504 `AI_TIMEOUT` |
+
 ## 오류 응답
 
 모든 오류는 백엔드 API 명세서의 「공통 오류 형식」으로 나갑니다.
@@ -305,6 +324,7 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 
 - `requestId`는 요청마다 `RequestIdFilter`가 만들고, 응답 헤더 `X-Request-Id`와 로그에도 같은 값을 남깁니다.
 - 업무 규칙 오류는 서비스 코드에서 `throw new BusinessException(ErrorCode.XXX)`로 던집니다.
+- AI 서버가 공통 오류 형식으로 돌려준 오류는 `ForwardedErrorException`(상태·code·message·details 그대로)으로 던지면 같은 모양으로 나갑니다. `ErrorCode`에 없는 code(`JOB_NOT_FOUND` 등)도 실을 수 있는 이 경우에만 씁니다(`docs/adr/2026-11-04-ai-server-client.md`).
 - 기능별 오류 코드(`REQUIRED_FIELD_MISSING`, `FORBIDDEN_COMPANY`, `REVIEW_ALREADY_PENDING` 등)는 API 명세서의 각 API 오류 표를 보고 `ErrorCode`에 추가합니다.
 
 ## 로그
@@ -407,6 +427,8 @@ src/main/java/com/naeilmarket/rocket/
 │   └── service/                             등록 건·수정본(ProductDraftService), 수정본 문구 검사(ProductCheckService),
 │                                            진열 요청·심사 목록·상세·승인(ProductReviewService)
 ├── contentcheck/                            금지어 목록 읽기(config/ContentCheckConfig, rocket.content-check.*)·매칭과 검사 결과(service/BannedTermMatcher, ContentHit)
+├── ai/client/                               AI 서버 호출 클라이언트(ROC-185, docs/adr/2026-11-04-ai-server-client.md). AiServerClient(submit·getJob), 설정 AiProperties(rocket.ai.*),
+│                                            응답 AiJobAccepted·AiJob·AiJobError·AiJobStatus. 권한 확인은 부르는 쪽, 재시도 없음
 ├── event/                                   행동 이벤트 수집
 │   ├── controller/ · dto/                   BehaviorEventController, 묶음 요청·응답(EventBatchRequest·EventBatchResponse)
 │   ├── entity/                              BehaviorEventType, NewBehaviorEvent(저장할 행)
@@ -438,6 +460,7 @@ src/main/java/com/naeilmarket/rocket/
     ├── config/JwtProperties.java            JWT 설정(rocket.jwt.*)
     ├── error/ErrorCode.java                 공통·기능별 오류 코드와 HTTP 상태
     ├── error/BusinessException.java         업무 규칙 위반 예외
+    ├── error/ForwardedErrorException.java  AI 서버가 돌려준 오류를 상태·code 그대로 전달하는 예외
     ├── error/ErrorResponse.java             { "error": { ... } } 응답 형식
     ├── error/GlobalExceptionHandler.java    예외 → 공통 오류 형식
     ├── persistence/UniqueConstraints.java   UNIQUE 제약 위반 → 업무 오류 코드 변환용
@@ -448,7 +471,7 @@ src/main/java/com/naeilmarket/rocket/
     ├── security/JwtTokenService.java        JWT 발급·검증(access·refresh·signup)
     ├── security/AuthTokenIssuer.java        로그인·가입 응답의 accessToken과 refreshToken 쿠키
     ├── security/AuthenticatedAccount.java   인증된 계정(id, role). AccountRole: consumer·company·operator
-    ├── web/RequestIdFilter.java             requestId 발급, X-Request-Id 헤더
+    ├── web/RequestIdFilter.java             requestId 발급(newRequestId), X-Request-Id 헤더
     └── web/AccessLogFilter.java             요청마다 접근 로그 한 줄(메서드·경로·상태·ms·오류 code)
 
 src/test/java/com/naeilmarket/rocket/        main과 같은 패키지에 둡니다. API(HTTP) 테스트는 기능의 controller/,
@@ -459,4 +482,4 @@ src/test/java/com/naeilmarket/rocket/        main과 같은 패키지에 둡니�
 
 설계 문서(데이터 스키마·아키텍처) 기준으로 다음 의존성이 더 필요합니다.
 
-- RestClient(AI 서버 호출). AI 작업 상태·인사이트 중복 요청 확인은 Redis 없이 서버 메모리(TTL)로 한다(공통 ADR-043)
+- AI 작업 상태·인사이트 중복 요청 확인은 Redis 없이 서버 메모리(TTL)로 한다(공통 ADR-043). AI 서버 호출 클라이언트는 만들었다(ROC-185)
