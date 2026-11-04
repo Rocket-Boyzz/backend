@@ -161,12 +161,20 @@ class ProductMetricsQueryTests {
 		viewAndBuy(data, data.insertExistingTestProduct(data.insertLeafCategory("g")), data.insertConsumers(5), 5);
 		List<UUID> outside = data.insertConsumers(5);
 		data.events(existing1, outside, "product_view", kst(DAY.plusDays(1), LocalTime.NOON));
+		// 기간 경계: 기간 시작일 00:00 KST 정각 이벤트는 포함(조회 2명, 그중 1명 구매), 끝 다음 날 00:00 KST 정각 이벤트는 제외(조회 2명·구매 2명)
+		List<UUID> atStart = data.insertConsumers(2);
+		data.events(existing1, atStart, "product_view", kst(DAY, LocalTime.MIDNIGHT));
+		data.purchases(existing1, atStart.subList(0, 1), kst(DAY, LocalTime.MIDNIGHT));
+		List<UUID> atEnd = data.insertConsumers(2);
+		data.events(existing1, atEnd, "product_view", kst(DAY.plusDays(1), LocalTime.MIDNIGHT));
+		data.purchases(existing1, atEnd, kst(DAY.plusDays(1), LocalTime.MIDNIGHT));
 
 		CategoryBaselineCounts counts = new ProductMetricsQuery(this.jdbc).countCategoryBaseline(category, companyK,
 				kst(DAY, LocalTime.MIDNIGHT), kst(DAY.plusDays(1), LocalTime.MIDNIGHT));
 
-		// 기존 조회 5·구매 3, 테스트 조회 7(4+3)·구매 5(2+1+2), 조회자가 있는 다른 기업 2곳(B·C)
-		assertThat(counts).isEqualTo(new CategoryBaselineCounts(5, 3, 7, 5, 2));
+		// 기존 조회 7(3+2+시작 정각 2)·구매 4(1+2+시작 정각 1), 테스트 조회 7(4+3)·구매 5(2+1+2), 조회자가 있는 다른 기업 2곳(B·C).
+		// 끝 다음 날 00:00 정각 이벤트와 다음 날 낮 이벤트는 세지 않는다
+		assertThat(counts).isEqualTo(new CategoryBaselineCounts(7, 4, 7, 5, 2));
 	}
 
 	@Test

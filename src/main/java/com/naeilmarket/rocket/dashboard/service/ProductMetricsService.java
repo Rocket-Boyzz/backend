@@ -174,7 +174,7 @@ public class ProductMetricsService {
 						counts.uniqueBuyers(), this.smallSample.isSmallSample(counts.uniqueViewers())),
 				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments,
 				this.proposed.build(counts, previousCounts, comparison, trend, weekTrend, segments,
-							priceReading(product, category)));
+						priceReading(product, category)));
 	}
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {

@@ -188,7 +188,8 @@ public class ProductMetricsQuery {
 	 * <li>{@code perProduct}: 후보 상품의 이벤트만 센다. 이벤트는 카테고리·종류·발생 시각 인덱스({@code behaviorEvent ("categoryId", "eventType",
 	 * "occurredAt")})로 한 번 읽고 후보와 상품 ID로 잇는다. 조건 컬럼에 함수·형 변환을 씌우지 않는다. 이벤트의 {@code categoryId}는 기록 시점의 상품
 	 * 카테고리라 상품의 {@code categoryId}와 같다.</li>
-	 * <li>{@code testCompanies}: 기간 안 고유 조회자가 1명 이상인 테스트 상품의 서로 다른 기업 수. 조회자가 없는 기업은 평균에 기여하지 않으므로 세지 않는다. 기업 ID는
+	 * <li>{@code testCompanies}: 기간 안 고유 조회자가 1명 이상인 테스트 상품의 서로 다른 기업 수. 조회자 없이 구매만 있는 기업은 이 수에 세지 않는다(조회자 합에 기여하지 않아 평균이 한 기업의 값이 되는 것을 막으려는 기준이다).
+	 * 다만 그 기업 상품의 고유 구매자는 {@code testBuyers} 합에 그대로 들어간다(core의 {@code uniqueBuyers}와 같은 방침: 조회 없는 구매도 센다). 그래서 테스트 상품 평균 전환율이 1을 넘을 수 있다. 기업 ID는
 	 * 합계로만 쓰고 돌려주지 않는다.</li>
 	 * <li>행이 없으면 모든 값이 0이다.</li>
 	 * </ul>
