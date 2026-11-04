@@ -70,7 +70,12 @@ public class AiJobService {
 				logger.warn("AI accepted a job with an unusable jobId: type={}", type);
 				throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
 			}
-			return slot.fill(type, companyId, accepted);
+			AiJobEntry entry = slot.fill(type, companyId, accepted);
+			// 접수 응답부터 FAILED면 조회 때 AI를 다시 부르지 않으므로(끝난 작업) 여기서 한 번 남긴다.
+			if (entry.status() == AiJobStatus.FAILED) {
+				logFailed(entry, null);
+			}
+			return entry;
 		}
 	}
 
@@ -107,29 +112,32 @@ public class AiJobService {
 		Optional<AiJobEntry> stored = this.store.replace(entry, refreshed);
 		// 진행 중이던 항목을 이 요청이 FAILED로 바꿨을 때만 남긴다. 동시에 조회한 다른 요청은 교체에 실패해 다시 남기지 않는다.
 		if (stored.orElse(null) == refreshed && refreshed.status() == AiJobStatus.FAILED) {
-			logFailed(refreshed, job);
+			logFailed(refreshed, job.attempts());
 		}
 		return stored.orElse(refreshed);
 	}
 
 	/**
 	 * 3번 모두 실패한 작업의 운영자 알림 자리(ADR-014, 채널 미정 ROC-97). AI 서버는 최초 포함 3번 실패한 뒤에 FAILED를 준다. AI가 쓴
-	 * message·details, 입력 내용, 기업 ID는 남기지 않는다.
+	 * message·details, 입력 내용, 기업 ID는 남기지 않는다. 작업이 FAILED가 되는 곳(접수 응답·조회 갱신)에서 한 번씩만 부른다.
+	 * @param reportedAttempts AI 작업 조회의 {@code attempts}. 없으면 {@code error.details.attempts}를 쓴다
 	 */
-	private static void logFailed(AiJobEntry entry, AiJob job) {
-		String code = (entry.error() != null && ForwardedErrorException.isValidCode(entry.error().code()))
-				? entry.error().code() : UNRECOGNIZED;
+	private static void logFailed(AiJobEntry entry, Integer reportedAttempts) {
+		String code = null;
+		if (entry.error() != null) {
+			code = ForwardedErrorException.isValidCode(entry.error().code()) ? entry.error().code() : UNRECOGNIZED;
+		}
 		String traceId = entry.traceId();
 		if (traceId != null && !LOGGABLE_TRACE_ID.matcher(traceId).matches()) {
 			traceId = UNRECOGNIZED;
 		}
 		logger.warn("AI job failed (operator alert): jobId={} type={} traceId={} code={} attempts={}", entry.jobId(),
-				entry.type(), traceId, code, attempts(entry, job));
+				entry.type(), traceId, code, attempts(entry, reportedAttempts));
 	}
 
-	private static Integer attempts(AiJobEntry entry, AiJob job) {
-		if (job.attempts() != null) {
-			return job.attempts();
+	private static Integer attempts(AiJobEntry entry, Integer reportedAttempts) {
+		if (reportedAttempts != null) {
+			return reportedAttempts;
 		}
 		Object attempts = (entry.error() != null) ? entry.error().details().get("attempts") : null;
 		return (attempts instanceof Integer value) ? value : null;

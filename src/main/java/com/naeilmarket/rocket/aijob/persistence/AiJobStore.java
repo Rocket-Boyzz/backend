@@ -97,6 +97,8 @@ public class AiJobStore {
 		if (!current.jobId().equals(updated.jobId())) {
 			throw new IllegalArgumentException("jobId must not change");
 		}
+		// 만료는 보지 않는다. AI 조회를 기다리는 사이 보관 기간이 지났어도 아직 정리되지 않았다면 갱신해 살린다. 화면이 폴링 중인 작업이라
+		// 의도한 동작이다(새 updatedAt부터 다시 센다). 이미 정리돼 지워진 항목은 되살리지 않는다(computeIfPresent).
 		return Optional.ofNullable(
 				this.jobs.computeIfPresent(current.jobId(), (id, stored) -> (stored == current) ? updated : stored));
 	}
