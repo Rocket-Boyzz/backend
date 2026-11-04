@@ -101,6 +101,19 @@ public final class FakeAiServer {
 		return List.copyOf(this.requests);
 	}
 
+	/** 정해 둔 응답과 기록한 요청을 모두 비운다. 여러 테스트가 서버 하나를 함께 쓸 때 테스트마다 부른다. */
+	public void reset() {
+		this.stubs.clear();
+		this.requests.clear();
+	}
+
+	/** 받은 요청 중 이 메서드·경로인 것. */
+	public List<RecordedRequest> requests(String method, String path) {
+		return this.requests.stream()
+			.filter((request) -> request.method().equals(method) && request.path().equals(path))
+			.toList();
+	}
+
 	private void handle(HttpExchange exchange) throws IOException {
 		String body;
 		try (InputStream in = exchange.getRequestBody()) {
