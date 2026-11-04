@@ -13,7 +13,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - 기간 추이: 첫 주와 마지막 주의 95% 구간이 겹치지 않으면 상승 또는 하락.
 - 핵심 타깃: 고객군 조회자 30명 이상, 상대 반응(고객군 전환율 ÷ 전체 전환율) 1.2배 이상, 구간 하한 > 전체 전환율이면 후보.
 - 수집 점검: 조회 없는 구매 비율(기간 안 `product_view` 없이 구매한 고유 소비자 ÷ 고유 구매자) 10% 초과면 점검.
-- 전환율에 윌슨 95% 구간. KPI 노출 대비 조회율 = 고유 조회자 ÷ 고유 노출자(참고 지표, FR-047 Should).
+- 전환율에 윌슨 95% 구간. KPI 노출 대비 조회율 = 고유 조회자 ÷ 고유 노출자(참고 지표, FR-047 Should). 이 정의는 2026-11-04에 바뀌었다(아래 "노출" 절, ai#57 2.4절).
 - 30·100·1.2·10%는 시안 제안값이다.
 
 공통 ADR-040(제안)은 판정 값을 metrics 응답의 `proposed` 묶음 아래 frontend 제안 이름으로 두고(모두 선택 필드), 공통 판정 형식을 `judgement = { tone: 'positive'|'neutral'|'caution'|'negative', label }`, 판정 카드를 `judgements[].{ key, label, judgement, basis }`(key는 sample·category·trend·target·price, ADR-037)로 제안했다.
@@ -58,9 +58,12 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - `viewRate`는 칸별 노출 집계가 없어 **늘 `null`**이다(아래 확인 필요).
 
 ### 노출 (`impression`)
-- frontend 타입 그대로 `{ uniqueViewers, viewRate }`. **`impression.uniqueViewers`는 고유 노출자**(기간 안 `impression` 이벤트의 서로 다른 소비자 수)이고 `core.uniqueViewers`(상세 조회자)와 뜻이 다르다(DTO 주석에 적음).
-- `viewRate` = `core.uniqueViewers` ÷ 고유 노출자. 노출자 0명이면 `null`. 목록 노출 없이 상세로 들어온 조회자가 있으면 **1을 넘을 수 있고 자르지 않는다**. 노출만 있고 조회가 없으면(데이터 없음) 0이다. 운영 기간과 겹치지 않으면 0·`null`.
-- 고유 노출자는 core SQL에 `impression`을 더해 한 번에 센다(`CoreCounts.uniqueImpressed`). 데이터 없음 판단 `hasEvents()`는 그대로 조회·구매만 본다. 조건 모양이 같아 V1 인덱스를 계속 탄다(`ProductMetricsQueryTests`).
+- 근거: ai PR #57 `docs/metrics/dashboard-metrics.md` 2.4절(ROC-157)에 맞춰 변경, 2026-11-04. #115 댓글의 요청이다. 처음(2026-11-03)에는 `{ uniqueViewers, viewRate }`, viewRate = `core.uniqueViewers` ÷ 고유 노출자(1 초과 허용)였다.
+- 모양 `{ uniqueImpressed, viewRate }`. **`impression.uniqueImpressed`는 고유 노출자** = 기간 R 안에 그 상품의 `impression`이 있는 서로 다른 `consumerId` 수. 이름을 `uniqueViewers`에서 바꿨다(`core.uniqueViewers`(상세 조회자)와 헷갈리지 않는다).
+- `viewRate` = R 안에 그 상품의 `impression`과 `product_view`가 **모두** 있는 서로 다른 `consumerId` 수 ÷ 고유 노출자. 노출 없이 조회만 한 소비자는 분자에서 빠지므로 **항상 0~1**이다(1 초과 없음). 노출·조회의 순서는 보지 않는다. 노출은 있는데 조회가 기간 밖이면 분자에서 뺀다. 반올림은 전환율과 같다(`ConversionRate`, 소수 셋째 자리 HALF_UP, 끝 0 제거). 노출만 있고 조회가 없으면(데이터 없음) `uniqueImpressed` N·`viewRate` 0이다.
+- **고유 노출자가 0명이면 `proposed.impression` 자체가 `null`**이다(키는 응답에 남는다). 운영 기간과 겹치지 않을 때도 `null`이다.
+- 그대로: `previous.viewRate`는 늘 `null`, 추이·고객군에는 넣지 않는다, 노출 소표본 기준은 없다, 데이터 없음 판단 `hasEvents()`는 조회·구매만 본다, `core`·`trend`·`segments` 값은 변하지 않는다.
+- 세는 방법: core SQL을 `consumerId`별로 한 번 묶은 뒤(안쪽 `group by "consumerId"`, 종류별 행 수는 `count(*) filter`) 바깥에서 조회·구매 행 수(합)·고유 조회자·고유 구매자·고유 노출자(`CoreCounts.uniqueImpressed`)·노출과 조회가 모두 있는 소비자(`CoreCounts.impressedViewers`)를 센다. 안쪽 `where`는 상품 같음·종류 목록·발생 시각 범위 그대로라 V1 인덱스를 계속 탄다(`ProductMetricsQueryTests`). 한 소비자의 조회·구매 행 수 합이 기존 `count(*)`와 같아 `core` 값은 같다.
 
 ### 기간 추이 판정 (`TrendJudgement`, 사용자 결정 4)
 - 요청 `unit`과 관계없이 **늘 주 칸**(월요일 시작, Asia/Seoul)으로 판정한다. `unit=week`면 이미 센 `trend`를 쓰고, `unit=day`면 데이터가 있을 때만 같은 기간으로 추이 SQL을 주 단위로 한 번 더 부른다.
@@ -128,8 +131,17 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 | 가격 통계 계산(ROC-123 `compute`) | 0.5 ms (0.4) | 2곳(product·category) | 300 |
 
 - metrics API 전체(MockMvc, 토큰 검증·상품·카테고리 조회·JSON 직렬화 포함, `pricePosition` 있음): `unit=day`(지표 SQL 6개) 65~93 ms, `unit=week`(5개) 58~62 ms. Docker를 막 띄운 직후의 첫 측정은 110~235 ms(SQL도 1.5~2배)로 흔들렸고, 다시 재면 위 값이다. 가격 위치를 더하기 전(56~69 ms)과 거의 같고, 3초보다 훨씬 짧다.
+- **core SQL 재측정 (2026-11-04, ai#57 2.4절에 맞춰 CORE_SQL을 `consumerId`별로 묶는 쿼리로 바꾼 뒤)**: 측정용 스크립트는 저장소에 없어서(위에 적은 대로 커밋하지 않았다) 같은 조건을 새로 만들어 `psql`로 core SQL만 잰 것이다(API 전체는 다시 재지 않았다). 임시 `postgres:17` 컨테이너에 `behaviorEvent` 표와 V1 인덱스 세 개만 만들고, 위 데이터 조건을 `generate_series`로 넣었다(대상 상품 `impression` 50,000행(고유 20,000명)·`product_view` 5,000행(고유 4,000명)·`virtual_purchase` 1,000행(고유 1,000명), 다른 상품 50개 500,000행, 전체 556,150행, `analyze` 뒤, 캐시가 찬 상태). 같은 데이터에서 `EXPLAIN (ANALYZE, BUFFERS)`를 세 번씩 재서 값 비교:
+
+| core SQL | 실행 시간(3회) | 계획 |
+|---|---|---|
+| 기존(`count(distinct) filter` 5개) | 30.5 / 29.2 / 30.5 ms | Bitmap Index Scan 1곳(읽은 행 56,150), 정렬(quicksort 약 4MB) |
+| 새(`consumerId`별 묶음 + 바깥 집계, `impressedViewers` 포함) | 22.3 / 20.8 / 22.0 ms | Bitmap Index Scan 1곳(읽은 행 56,150), 정렬 단계 없음 |
+
+  - 새 쿼리가 더 빠르다. `count(distinct)`를 열마다 정렬하지 않고 소비자별로 한 번 묶어 세기 때문이다. 이번에 만든 데이터에서 기존 쿼리가 2026-11-03 측정(22.3 ms)보다 느리게 나온 것은 데이터 생성 방식·PC 상태 차이로 보이고(원인은 확인하지 않았다), 그래서 이번 측정의 두 값끼리만 비교한다. 값은 두 쿼리가 같았다(조회 5,000·구매 1,000·고유 조회자 4,000·고유 구매자 1,000·고유 노출자 20,000, 새 쿼리의 `impressedViewers` 4,000).
+  - 3초 기준(NFR-010): 새 core SQL은 약 21~22 ms이고 기존보다 빠르다. 위 API 전체 측정(65~93 ms)에서 core를 새 쿼리로 바꿔도 그 값을 넘지 않을 것으로 보지만, API 전체는 다시 재지 않았다. 3초보다 훨씬 짧다. cold 측정과 운영 DB 사양 측정은 하지 않았다(아래 남은 위험과 같다).
 - 해석과 남은 위험(고치지 않음):
-  - core가 가장 무겁다. `impression`을 더해 읽는 행이 약 6,000에서 56,000으로 늘었고, `count(distinct)` 정렬(메모리 quicksort 약 4MB)이 대부분이다. 노출이 상품당 수십만 행으로 늘면 이 SQL이 먼저 느려진다.
+  - core가 가장 무겁다. `impression`을 더해 읽는 행이 약 6,000에서 56,000으로 늘었고, `count(distinct)` 정렬(메모리 quicksort 약 4MB)이 대부분이었다(2026-11-04에 `consumerId`별 묶음으로 바꿔 줄었다, 위 재측정). 노출이 상품당 수십만 행으로 늘면 이 SQL이 먼저 느려진다.
   - 가격 통계 계산은 카테고리 표본 수(수백 개)에 비례해 가볍다.
   - 테스트 데이터는 상품별로 한꺼번에 넣어 한 상품의 행이 디스크에 모여 있다(core의 heap 블록 927개). 실제로는 여러 상품 이벤트가 시간순으로 섞여 들어오므로 같은 행 수라도 읽는 블록이 많고, 캐시가 비어 있으면(cold) 더 느리다. cold 측정과 운영 DB 사양 측정은 하지 않았다.
 
@@ -138,7 +150,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 2. **반올림 전 비교**: 위 공통 규칙.
 3. **주 칸 판정**: `unit`과 관계없이 주 칸. 일 단위 첫날·마지막 날 비교는 하지 않는다.
 4. **끝나지 않은 주 위험**: 끝나지 않은 마지막 주(예: 오늘이 수요일이면 3일 칸)는 그 주의 조회자 중 아직 7일 전환 기간이 지나지 않은 사람이 많아 전환율이 낮게 잡힌다. 그래서 실제로는 변화가 없어도 **"하락"이 나올 수 있다.** 첫 주가 일부만 걸친 주(진열일이 주 중간)여도 같은 칸을 그대로 쓴다. 초안 3.4절대로 그대로 두고, 화면은 `days`로 "일부 기간"임을 보일 수 있다.
-5. **`viewRate` > 1 허용**: 노출 없이 상세로 들어온 조회자(직접 링크 등)가 있으면 1을 넘는다. 자르지 않는다.
+5. **`viewRate` 범위**: 2026-11-04부터 분자가 노출과 조회가 모두 있는 소비자라 항상 0~1이다(이전에는 노출 없이 상세로 들어온 조회자 때문에 1을 넘을 수 있었다).
 6. **`previous.viewRate` `null`**: 칸별 노출 집계가 없다.
 7. **문구 전부**: `JudgementLabels`.
 
@@ -152,7 +164,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - 판정 기준값을 코드 상수로: 모두 제안값이라 설정으로 뒀다.
 
 ## 영향
-- 바뀌는 것: `ProductMetricsResponse`(`proposed`와 `Proposed`·`Interval`·`PeriodInterval`·`GroupInterval`·`Previous`·`Impression`·`Judgement`·`Sample`·`JudgementCard`·`PricePosition`), `ProductMetricsQuery`(CORE_SQL에 `impression`·`CoreCounts.uniqueImpressed`, `countBuyersWithoutView`), `ProductMetricsService`(주 칸 추이, 판정 묶음, 수집 점검 로그, 가격 위치: `CategoryRepository`·`CategoryPriceStatQuery.compute` 호출), 새 `dashboard/service` 클래스(`WilsonInterval`, `SampleStage`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `JudgementTone`, `JudgementLabels`, `CollectionCheckRule`, `ProposedMetricsBuilder`, `PricePositionCalculator`), `ConversionRate.rounded`, `SmallSampleRule.minViewers`, `application.properties`(설정 3개), 테스트, README.
+- 바뀌는 것: `ProductMetricsResponse`(`proposed`와 `Proposed`·`Interval`·`PeriodInterval`·`GroupInterval`·`Previous`·`Impression`·`Judgement`·`Sample`·`JudgementCard`·`PricePosition`), `ProductMetricsQuery`(CORE_SQL에 `impression`·`CoreCounts.uniqueImpressed`·`impressedViewers`(2026-11-04), `countBuyersWithoutView`), `ProductMetricsService`(주 칸 추이, 판정 묶음, 수집 점검 로그, 가격 위치: `CategoryRepository`·`CategoryPriceStatQuery.compute` 호출), 새 `dashboard/service` 클래스(`WilsonInterval`, `SampleStage`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `JudgementTone`, `JudgementLabels`, `CollectionCheckRule`, `ProposedMetricsBuilder`, `PricePositionCalculator`), `ConversionRate.rounded`, `SmallSampleRule.minViewers`, `application.properties`(설정 3개), 테스트, README.
 - 바꾸지 않은 것: ROC-123·ROC-180 코드(읽기·호출만), 기존 응답 필드·순서·값, 데이터 없음 판단(조회·구매만), 확인 순서·오류 코드, 마이그레이션, `.feature` 파일.
 - frontend: `proposed`의 값으로 카드 보조 줄·판정 카드·핵심 타깃 강조를 그린다. `proposed`는 늘 있지만 안의 값은 `null`·빈 배열일 수 있다.
 - AI: 판정 값은 서버가 계산한 것이다. AI 입력에 넘길지는 ROC-138의 다른 부분(AI용 집계)에서 정한다.
@@ -166,4 +178,5 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - frontend 타입과 다른 점: `trendIntervals`·`segmentIntervals`의 `lower`·`upper`가 0명 칸에서 `null`(타입은 `Ratio`), `conversionInterval`은 없을 때 키를 빼지 않고 `null`, `sample.judgement`에 `code`가 더 있음, `judgements`는 타입에 없음. frontend 확인이 필요하다.
 - `previous.viewRate`: 칸별 노출 집계가 없어 `null`이다. 최근 칸의 노출 대비 조회율도 응답에 없어(현재 `impression.viewRate`는 기간 전체) 화면이 직전 칸과 비교할 수 없다. 칸별 노출을 셀지 frontend와 정해야 한다.
 - 끝나지 않은 주가 마지막 주일 때 "하락"이 나올 수 있는 위험(임시 규칙 4)을 화면 안내로 덮을지, 판정에서 뺄지.
+- 노출 대비 조회율의 분자가 "기간 안 노출과 조회가 모두 있는 소비자"라서, 노출 이벤트가 빠지면(수집 누락) 조회자가 분자에서 빠져 비율이 낮게 나온다. 노출 수집 범위(아래 항목)를 frontend와 확인해야 한다.
 - `impression` 이벤트가 소비자 행동 수집 범위(로그인 소비자만)와 같은지, 목록·검색 노출이 실제로 이벤트로 오는지는 frontend 수집 구현을 확인해야 한다.
