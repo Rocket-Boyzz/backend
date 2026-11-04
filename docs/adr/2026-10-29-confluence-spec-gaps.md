@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·108·109·110·113·114·119·121·123·124·125·126·129·130·131·132·137·138·172·173·175·176·178·180, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·108·109·110·113·114·119·121·123·124·125·126·129·130·131·132·137·138·172·173·175·176·178·180·185, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -82,6 +82,17 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §10 `GET /company/products/{productId}/metrics` — 서버 판정 `proposed` | §10 응답에 없음. 공통 ADR-029(제안)에 판정 규칙(표본 30·100명, 추이 첫 주·마지막 주 95% 구간, 핵심 타깃 30명·1.2배·하한 > 전체, 수집 점검 10%, 윌슨 구간, 노출 대비 조회율), ADR-040(제안)에 `proposed` 묶음·`judgement { tone, label }`·`judgements[]`만 있음. 필드 이름·문구·데이터 없음·x > n·끝나지 않은 주 처리 없음 | 응답 마지막 필드 `proposed`(늘 객체): `conversionInterval { lower, upper }`·`previous { conversionRate, uniqueBuyers, uniqueViewers, viewRate }`·`impression { uniqueImpressed(고유 노출자), viewRate }`(고유 노출자 0명이면 `impression`이 `null`, 2026-11-04 ai#57 2.4절에 맞춰 변경)·`pricePosition { diffRate, medianPrice, p25Price, p75Price, unitPrice, amountUnit }`(ROC-159 댓글 산식: (테스트 상품 100g(ml)당 가격 − medianPrice) ÷ medianPrice, 통계는 ROC-123 저장하지 않는 계산, 조회 기간과 무관, 낼 수 없으면 `null`)·`sample { judgement, label, shortLabel }`·`trendIntervals [{ period, lower, upper }]`·`segmentIntervals [{ group, lower, upper }]`(연령대 5 + 성별 2)·`keyTargetGroups [group]`·`judgements [{ key, label, judgement, basis }]`(sample·trend·target 3장). 이름은 frontend `ProposedDashboardMetrics`(design/ROC-57). `judgement`는 `{ code, tone, label }`(code 추가). 값은 0~1(`pricePosition.diffRate`는 음수·1 초과 가능)·전환율과 같은 반올림, 비교는 반올림 전. 윌슨 z = 1.96, x > n이면 x를 n으로 자름(임시). 표본 단계는 설정 `small-sample-viewers`(30)·`judgeable-viewers`(100), 핵심 타깃 배수는 `key-target-lift`(1.2). 기간 추이는 `unit`과 관계없이 주 칸 첫 주·마지막 주(일부만 걸친 주·끝나지 않은 주 포함). `previous`는 응답 `trend` 끝에서 두 번째 칸(2칸 미만 `null`), `previous.viewRate`는 늘 `null`. `impression.viewRate` = 기간 안 노출과 조회가 모두 있는 소비자 수 ÷ 고유 노출자(0~1, 고유 노출자 0이면 `impression` 자체가 `null`, 2026-11-04 변경: 이전 "고유 조회자 ÷ 고유 노출자, 1 초과 허용"에서 바뀜). 수집 점검은 응답에 넣지 않고 비율 > `collection-check-ratio`(0.1)면 WARN 로그(상품 ID·기간·비율·건수만). 문구는 모두 임시(`JudgementLabels`). 카테고리 대비·summary·판정 카드 price 없음. ADR-029·035·040의 "테스트 가격" 문구는 100g(ml)당 가격으로 고쳐야 함 | 2026-11-03-dashboard-judgements.md · ROC-138 |
 | §14 결정 필요 | JWT·소셜 로그인 흐름·페이지네이션 등 | 위 항목으로 정함(페이지네이션은 임시) | 위 ADR들 |
 
+### AI 서버 API 명세서 (3440724)
+
+| 항목 | 문서 | 구현 | 근거 ADR · Jira |
+|---|---|---|---|
+| §3 서비스 간 인증 | `Authorization: Bearer {serviceToken}` 예시, 방식 미정 | 환경변수 `AI_SERVICE_TOKEN`의 정적 Bearer 토큰. 비어 있으면 `Authorization`을 보내지 않음. ai 서버에는 아직 검증 코드가 없음(확정 필요) | 2026-11-04-ai-server-client.md · ROC-185 |
+| 호출 주소 | Base `/ai/v1` | 환경변수 `AI_BASE_URL`은 서버 주소만(`/ai/v1` 제외), 경로 접두어 `/ai/v1`은 코드가 붙임. 비어 있어도 기동하고 AI 호출만 503 `AI_UNAVAILABLE` | 〃 |
+| 401(서비스 간 인증 실패) | 오류 표 401에 "서비스 간 인증 실패" 포함, 브라우저에 전달하는지 없음 | AI의 401·403은 503 `AI_UNAVAILABLE`로 바꿔 브라우저에 보냄(사용자 로그인 문제와 구분). 원래 상태·code는 서버 WARN 로그 | 〃 |
+| 504 코드 이름 | 504 "처리 시간 초과"(코드 이름 없음) | 응답 시간 초과는 504 `AI_TIMEOUT`(이름은 제안). 연결 3초·응답 5초(제안값), 재시도 없음 | 〃 |
+| AI 오류 전달 | "AI 서버 오류는 같은 code로 전달" | 공통 오류 형식의 4xx·5xx는 상태·code·message·details 그대로 전달(`requestId`는 backend 값). 형식을 알 수 없는 응답은 503 `AI_UNAVAILABLE`. `code`는 대문자·숫자·밑줄 64자 이하만 인정. `message`는 500자, `details`는 8KB·중첩 5단계까지(넘으면 `traceId`·`attempts`만). AI의 400 `INVALID_INPUT`은 backend 요청 버그라 ROC-186에서 사용자 오류로 바꿀지 정함 | 〃 |
+| 작업 `status` | `CREATED`·`RUNNING`·`COMPLETED`·`FAILED` | 이 네 값만 받고 모르는 값은 형식 이상(503 `AI_UNAVAILABLE`). `attempts`는 있으면 읽고 없으면 `null`, `statusUrl`은 읽지 않음(ai 구현 a2e71cc와 명세 초안의 필드 차이 확인 필요) | 〃 |
+
 ### 공통 ADR (4390926)
 - ADR-008: 만료 시간·갱신 방식이 정해졌다(jwt-auth). 소셜 로그인도 서버 세션 없이 인가 코드 전달 + JWT로 맞췄다(oauth-social-login).
 - ADR-009: 소셜 로그인 리다이렉트 흐름(인가 코드 전달, 프론트가 state 확인)과 계정 연결 범위(같은 제공자만)가 정해졌다(oauth-social-login).
@@ -94,6 +105,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 - ADR-029·ADR-040(제안): 서버 판정(윌슨 구간·표본 단계·핵심 타깃·기간 추이·수집 점검)을 `proposed` 묶음에 구현했다(ROC-138). 미정이던 필드 이름(frontend 제안 이름), 판정 형식에 `code` 추가, 문구(임시), x > n 자르기·반올림 전 비교·주 칸 판정·끝나지 않은 주 포함, 수집 점검은 로그만, 기준값 설정 3개(`judgeable-viewers`·`key-target-lift`·`collection-check-ratio`)를 정했다(dashboard-judgements).
 - ADR-033(제안): 수정본 핵심 특징 `keyFeatures`를 구현했다(ROC-172). 미정이던 keyFeatures 형식(문자열 하나, 프론트 ROC-43과 같음)과 기존 데이터 처리(V7에서 companyDescription으로 채움)를 정했다(2026-11-03-revision-key-features).
 - ADR-014·ADR-029·ADR-035(제안): 가격 참고 통계를 100g(ml)당 중앙값·25~75% 분위수로 구현했다(ROC-123). 기준가가 없으면 가격을 만들지 않고 `insufficient` + `sampleCount`로 알린다(ADR-014, ROC-124). ADR-029의 가격 위치 기준(카테고리 평균가)은 중앙값으로 바꿔야 한다. 계산 주체·시점(조회할 때 백엔드)과 공급처 실패 미구분을 정했다(2026-11-03-category-price-stats).
+- ADR-001·011·013·014·019·034(제안): AI 서버 호출 클라이언트를 구현했다(ROC-185). backend가 AI를 부르는 유일한 곳이고, requestId를 `X-Request-Id`로 넘기며(ADR-019), 재시도는 AI 서버가 하고 backend는 하지 않는다(ADR-014). AI 오류는 같은 code로 전달하되(ADR-011) 서비스 간 인증 실패(401·403)는 503 `AI_UNAVAILABLE`로 바꾼다. ADR-034의 `AI_BASE_URL`·`AI_SERVICE_TOKEN`을 받고 `/ai/v1`은 코드가 붙인다. 시간 상한·`AI_TIMEOUT` 이름·서비스 인증 방식은 미정이다(2026-11-04-ai-server-client).
 
 ## 고려한 대안
 - Confluence 원문을 직접 고침: 팀이 보는 문서가 리뷰 전에 바뀌어 고르지 않았다.

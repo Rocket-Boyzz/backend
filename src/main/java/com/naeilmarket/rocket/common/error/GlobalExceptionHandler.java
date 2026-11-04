@@ -42,13 +42,34 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(BusinessException.class)
 	ResponseEntity<ErrorResponse> handleBusiness(BusinessException ex, HttpServletRequest request) {
 		ErrorCode code = ex.getErrorCode();
-		if (code.status().is5xxServerError()) {
+		if (isUpstreamFailure(code)) {
+			// AI 서버 호출 실패는 클라이언트가 이미 원인(연결·시간 초과·형식 이상)을 WARN으로 남겼다. 스택 없이 한 줄만 남긴다.
+			logger.warn("code={} status={} requestId={}", code.name(), code.status().value(),
+					RequestIdFilter.currentRequestId(request));
+		}
+		else if (code.status().is5xxServerError()) {
 			logger.error("code={} reason={}", code.name(), ex.getMessage(), ex);
 		}
 		else {
 			logger.warn("code={} reason={}", code.name(), ex.getMessage());
 		}
 		return respond(code, ex.getMessage(), ex.getDetails(), request);
+	}
+
+	/**
+	 * 다른 서버(AI 서버)가 공통 오류 형식으로 돌려준 오류를 그 상태·code·message·details 그대로 내보낸다(공통 ADR-011).
+	 * requestId는 backend 요청의 값이다. 로그에는 상태와 code만 남기고 상대 서버가 쓴 message·details는 남기지 않는다.
+	 */
+	@ExceptionHandler(ForwardedErrorException.class)
+	ResponseEntity<ErrorResponse> handleForwarded(ForwardedErrorException ex, HttpServletRequest request) {
+		// 4xx·5xx 모두 WARN 한 줄이다. 상대 서버가 정한 오류를 그대로 전달하는 것이라 이 서버의 장애가 아니다.
+		logger.warn("code={} status={} requestId={} reason=forwarded from upstream", ex.getCode(),
+				ex.getStatus().value(), RequestIdFilter.currentRequestId(request));
+		return respond(ex.getStatus(), ex.getCode(), ex.getMessage(), ex.getDetails(), request);
+	}
+
+	private static boolean isUpstreamFailure(ErrorCode code) {
+		return code == ErrorCode.AI_UNAVAILABLE || code == ErrorCode.AI_TIMEOUT;
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
@@ -120,12 +141,16 @@ public class GlobalExceptionHandler {
 
 	private ResponseEntity<ErrorResponse> respond(ErrorCode code, String message, Map<String, Object> details,
 			HttpServletRequest request) {
-		AccessLogFilter.recordErrorCode(request, code.name());
-		ErrorResponse body = ErrorResponse.of(code.name(), message, RequestIdFilter.currentRequestId(request),
-				details);
+		return respond(code.status(), code.name(), message, details, request);
+	}
+
+	private ResponseEntity<ErrorResponse> respond(HttpStatusCode status, String code, String message,
+			Map<String, Object> details, HttpServletRequest request) {
+		AccessLogFilter.recordErrorCode(request, code);
+		ErrorResponse body = ErrorResponse.of(code, message, RequestIdFilter.currentRequestId(request), details);
 		// Accept가 JSON을 허용하지 않아도 오류는 JSON으로 쓴다. 지정하지 않으면 형식 협상에 실패해
 		// 빈 본문이나 Whitelabel 페이지가 나간다.
-		return ResponseEntity.status(code.status()).contentType(MediaType.APPLICATION_JSON).body(body);
+		return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
 	}
 
 	/**
