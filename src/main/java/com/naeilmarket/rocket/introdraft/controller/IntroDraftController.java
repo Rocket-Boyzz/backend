@@ -10,9 +10,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.naeilmarket.rocket.aijob.dto.AiJobAcceptedResponse;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.web.RequestIdFilter;
+import com.naeilmarket.rocket.introdraft.dto.IntroDraftAcceptedResponse;
 import com.naeilmarket.rocket.introdraft.dto.IntroDraftRequest;
 import com.naeilmarket.rocket.introdraft.service.IntroDraftService;
 
@@ -32,10 +32,10 @@ public class IntroDraftController {
 
 	// 본문이 없으면 모든 필수값이 빠진 것으로 본다.
 	@PostMapping
-	public ResponseEntity<AiJobAcceptedResponse> submit(@RequestBody(required = false) IntroDraftRequest body,
+	public ResponseEntity<IntroDraftAcceptedResponse> submit(@RequestBody(required = false) IntroDraftRequest body,
 			HttpServletRequest request, @AuthenticationPrincipal AuthenticatedAccount account) {
-		AiJobAcceptedResponse accepted = AiJobAcceptedResponse
-			.from(this.service.submit(account, body, RequestIdFilter.currentRequestId(request)));
+		IntroDraftAcceptedResponse accepted = this.service.submit(account, body,
+				RequestIdFilter.currentRequestId(request));
 		return ResponseEntity.status(HttpStatus.ACCEPTED).body(accepted);
 	}
 
