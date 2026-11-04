@@ -97,6 +97,12 @@ public final class FakeAiServer {
 		this.stubs.put(key(method, path), new Stub(0, "", "", 0, 0, true, Map.of()));
 	}
 
+	/** 정한 응답과 받은 요청 기록을 모두 지운다. 서버 하나를 여러 테스트가 함께 쓸 때 테스트마다 부른다. */
+	public void reset() {
+		this.stubs.clear();
+		this.requests.clear();
+	}
+
 	public List<RecordedRequest> requests() {
 		return List.copyOf(this.requests);
 	}
