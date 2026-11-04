@@ -56,6 +56,7 @@
 
 배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 소셜 로그인 키·`OAUTH_ALLOWED_REDIRECT_URIS`, 이미지 저장소는 `STORAGE_TYPE=s3`·`S3_BUCKET`·`S3_REGION`·`IMAGE_PUBLIC_BASE_URL`)를 넣습니다. 소셜 로그인 키는 없어도 기동하고, 키가 없는 제공자만 쓸 수 없습니다. S3 자격 증명은 IAM 역할을 권장합니다. `s3`인데 버킷·리전·공개 주소가 비어 있으면 기동하지 않습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
 AI 서버 설정(`AI_BASE_URL`·`AI_SERVICE_TOKEN`)은 없어도 기동합니다. 주소가 있는데 http(s) 주소가 아니거나 토큰에 공백·제어 문자가 있으면 기동하지 않습니다.
+AI 작업 보관 설정(`rocket.ai.jobs.ttl`=24h, `rocket.ai.jobs.max-entries`=2000)은 환경변수가 아니라 `application.properties`의 임시값입니다(ROC-186, 공통 ADR-043 미정). 보관 기간이 0 이하이거나 최대 수가 1보다 작으면 기동하지 않습니다.
 
 DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼륨까지 지운 뒤 다시 띄웁니다.
 
@@ -90,6 +91,8 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `GET http://localhost:8080/api/v1/products/{productId}` | 장보기 상품 상세(소비자·운영자). 200 목록 항목 + `description`. 없거나 진열 중이 아니면 404 `PRODUCT_NOT_FOUND` |
 | `PATCH http://localhost:8080/api/v1/company/products/{productId}` | 자사 상품 내리기(기업, `{ "status": "hidden" }`, 승인 없음). 200 `{ id, name, price, status: "hidden", listedAt, productDraftId }`. 이미 내린 상품도 200(바꾸지 않음). 확인 순서 기업 아님 403 `FORBIDDEN` → 없는 상품 404 `PRODUCT_NOT_FOUND` → 다른 기업·기업과 연결되지 않은 기존 상품 403 `FORBIDDEN_COMPANY` → `status`가 `hidden`이 아니거나 없음·본문 없음 400 `INVALID_STATUS`(다시 진열 `listed`도 400). 본문이 JSON이 아니면 400 `INVALID_INPUT`. 본문이 있는데 `Content-Type`이 없거나 `text/plain` 등이면 컨트롤러 전에 415 `UNSUPPORTED_MEDIA_TYPE`(404·403보다 먼저) |
 | `GET http://localhost:8080/api/v1/company/products/{productId}/metrics?from=&to=&unit=` | 자사 상품 핵심 지표, 일·주 추이, 고객군, 소표본, 서버 판정(기업, ROC-134·135·136·137·138). 200 `{ productId, range: { from, to, unit, timezone: "Asia/Seoul" }, collection: { listedAt, basis }, core: { views, purchases, uniqueViewers, uniqueBuyers, smallSample }, conversionRate, trend: [{ period, days, views, purchases, uniqueViewers, uniqueBuyers, conversionRate, smallSample }], segments: { ageGroup: [{ group, uniqueViewers, uniqueBuyers, rate, smallSample }], gender: [...], ageGroupGender: [...] }, proposed: { conversionInterval, previous, impression, pricePosition, sample, trendIntervals, segmentIntervals, keyTargetGroups, judgements } }`. 원천은 `behaviorEvent`(탈퇴 소비자 포함). `core`·`trend`·`segments`는 `product_view`·`virtual_purchase`만 센다(`cart_add`는 쓰지 않음). `impression`은 `proposed.impression`의 고유 노출자·노출 대비 조회율 분자에만 쓴다(ROC-138). `conversionRate` = 고유 구매자 ÷ 고유 조회자, 0~1, 소수 셋째 자리 HALF_UP(끝의 0 제거), 고유 조회자 0이면 `null`. `from`·`to`는 `YYYY-MM-DD`(Asia/Seoul, 양 끝 포함), 생략한 쪽은 운영 기간(진열일 ~ 오늘, 내린 상품은 내린 날 = `hiddenAt`의 KST 날짜, ROC-178)으로 채우고 운영 기간과 겹치는 부분만 세서 `range`에 그 기간을 돌려줌. 겹치지 않으면 200 core 0·`conversionRate` null(`range`는 요청 기간). `unit`은 day(기본)·week이고 `trend` 칸의 단위. `trend`는 날짜 오름차순, `period`는 일 단위 그 날짜·주 단위 그 주 월요일(기간이 주 중간에 시작해도 월요일), `days`는 그 칸에서 센 날 수(일 1, 주 1~7). 칸의 `views`·`purchases`는 칸 안 행 수(더하면 core와 같음), `uniqueBuyers`는 core와 뜻이 다른 "전환한 조회자"(칸의 고유 조회자 중 칸 안 첫 조회 시각 이상·+7일 미만에 구매, 설정 `rocket.dashboard.trend-conversion-window`). 데이터가 있으면 기간의 모든 날(주)을 0 칸(`conversionRate` null)으로 채우고, 기간 안 조회·구매가 0건이거나 운영 기간과 겹치지 않으면 `trend: []`. `segments`는 core와 같은 산식(기간 안 고유 조회자·고유 구매자, `rate` = 고유 구매자 ÷ 고유 조회자, 같은 반올림·0명이면 null)을 이벤트 행의 `ageGroup`·`gender`(기록 시점 값)별로 센 것이고, 칸은 연령대 5(10대·20대·30대·40대·50대+)·성별 2(여·남)·연령대×성별 10(연령대 우선, `30대·여`처럼 U+00B7) 고정 순서, 조회자 0인 칸도 포함. 데이터 없음·운영 기간과 겹치지 않으면 `segments: { ageGroup: [], gender: [], ageGroupGender: [] }`. 내린 상품도 조회. 확인 순서 토큰 없음 401 `UNAUTHORIZED`·기업 아님 403 `FORBIDDEN` → 형식이 틀린 productId 400 `INVALID_INPUT` → 없는 상품 404 `PRODUCT_NOT_FOUND` → 다른 기업·기존 상품 403 `FORBIDDEN_COMPANY` → 날짜 형식 오류·`from > to` 400 `INVALID_RANGE`(`details.fields`) → `unit` 오류 400 `INVALID_INPUT`. `smallSample`은 그 대상(core·추이 칸·고객군 칸)의 고유 조회자가 설정 `rocket.dashboard.small-sample-viewers`(기본 30) 미만이면 `true`(30명은 `false`, 조회 수는 보지 않음, 조회자 0명·데이터 없음의 core도 `true`). `proposed`(ROC-138, 공통 ADR-029·040 제안, 늘 객체)는 서버 판정이다: 전환율 윌슨 95% 구간(`conversionInterval`·`trendIntervals`(trend 칸마다)·`segmentIntervals`(연령대 5 + 성별 2), 0명이면 `null`), 표본 충분도 `sample`(30명 미만 판정 보류·30명 이상 100명 미만 예비·100명 이상 판정 가능, 설정 `rocket.dashboard.judgeable-viewers`), 핵심 타깃 후보 `keyTargetGroups`(조회자 30명 이상·전체 대비 1.2배 이상(설정 `rocket.dashboard.key-target-lift`)·하한 > 전체 전환율), 직전 칸 `previous`(trend 끝에서 두 번째 칸, `viewRate`는 `null`), 노출 `impression { uniqueImpressed(고유 노출자 = 기간 안 그 상품의 impression이 있는 서로 다른 소비자 수), viewRate(노출과 조회가 모두 있는 소비자 수 ÷ 고유 노출자, 항상 0~1, 전환율과 같은 반올림) }`(고유 노출자 0명이면 `impression` 자체가 `null`, 키는 남음; ai `docs/metrics/dashboard-metrics.md` 2.4절, ROC-157), 가격 위치 `pricePosition { diffRate((테스트 상품 100g(ml)당 가격 − medianPrice) ÷ medianPrice, 0~1·음수 가능), medianPrice, p25Price, p75Price(ROC-123 통계, 저장하지 않는 계산), unitPrice(테스트 상품 100g(ml)당 원), amountUnit }`(조회 기간과 무관, 중량 없음·세부 카테고리 아님·단위 다름·표본 5개 미만이면 `null`), 판정 카드 `judgements`(sample·trend·target 3장, `judgement { code, tone, label }`·`basis`, 문구는 임시, `basis`에는 응답 값·설정 기준값만 쓰고 날짜는 `YYYY-MM-DD`, ai PR #67 6절). 기간 추이 판정은 `unit`과 관계없이 주 칸 첫 주·마지막 주의 95% 구간으로 한다. 조회 없는 구매 비율이 설정 `rocket.dashboard.collection-check-ratio`(0.1)를 넘으면 응답이 아니라 서버 WARN 로그만 남긴다(상품 ID·기간·비율·건수) |
+| `POST http://localhost:8080/api/v1/company/products/{productId}/insights` | AI 인사이트 접수(기업, ROC-186, 본문 `{ from?, to? }`, `YYYY-MM-DD`·Asia/Seoul·양 끝 포함, 대시보드와 같은 규칙으로 생략하면 운영 기간·본문 없어도 됨). 202 `{ jobId, type: "insight", status, statusUrl: "/api/v1/ai-jobs/{jobId}" }`(새로 접수하면 `CREATED`). AI에는 `{ productId, from, to, unit: "week" }`만 보내고 `jobId`는 AI가 준 값 그대로. 같은 기업·상품·기간의 `CREATED`·`RUNNING` 작업이 있으면 AI를 부르지 않고 그 작업의 `jobId`를 202로 줌(끝난 작업은 새 작업). 확인 순서 기업 아님 403 `FORBIDDEN` → 없는 상품 404 `PRODUCT_NOT_FOUND` → 다른 기업·기존 상품 403 `FORBIDDEN_COMPANY` → 날짜 형식 오류·`from > to` 400 `INVALID_RANGE` → 고른 기간(운영 기간과 겹치는 부분)의 고유 조회자 0명 422 `NO_DATA`(소표본은 접수) → 중복 → AI. AI 오류는 그대로 전달(503 `AI_BUDGET_EXCEEDED` 등), 400 `INVALID_INPUT`만 500 `INTERNAL_ERROR`(AI 원문은 서버 ERROR 로그에만), 진행 중 작업만으로 보관소가 꽉 차면 503 `AI_UNAVAILABLE`. 접수가 실패하면 작업을 남기지 않음 |
+| `GET http://localhost:8080/api/v1/ai-jobs/{jobId}` | AI 작업 조회(기업, ROC-186). 200 `{ jobId, type, status, traceId?, createdAt, result?, error? }`(값이 없는 필드는 키를 뺌). 저장된 작업이 `CREATED`·`RUNNING`일 때만 AI에 물어 갱신하고(조회할 때만 갱신, 스케줄러 없음), `COMPLETED`·`FAILED`는 서버 메모리 값을 줌. `result`는 AI가 준 JSON 그대로, `error`는 `{ code, message, details }`. 작업을 만든 기업만(다른 기업 403 `FORBIDDEN_COMPANY`, 결과 없음), 없거나 보관 기간(접수 24시간)이 지났거나 서버 재시작으로 사라졌으면 404 `JOB_NOT_FOUND`. AI 조회가 실패하면 그 오류를 전달하고 작업은 그대로 둠(AI의 404 `JOB_NOT_FOUND`만 메모리 작업도 지우고 404). `FAILED`를 처음 본 순간 작업당 한 번 ERROR 로그로 운영자 알림 |
 | `POST http://localhost:8080/api/v1/virtual-orders` | 가상 주문(소비자, 헤더 `Idempotency-Key` 필수, `{ purchasePath: cart\|direct, items: [{ productId, quantity }], payLabel }`, ROC-112·117·126). 201 `{ id, orderNo, purchasePath, totalAmount, payLabel, items: [{ productId, productName, presentedPrice, quantity }], createdAt }`. 실제 결제 없음, 가격·합계는 서버가 진열 중인 상품 가격으로 계산하고 같은 트랜잭션에서 항목마다 `virtual_purchase` 이벤트 1건 기록. `items` 1~50개, 수량 1~99, `payLabel` 선택(50자 이하). 같은 키·같은 본문은 주문·이벤트를 새로 만들지 않고 처음 201 재생, 같은 키·다른 본문 409 `CONFLICT`. 확인 순서 기업·운영자 403 `CONSUMER_ONLY` → 토큰의 소비자 없음 401·탈퇴 403 `ACCOUNT_WITHDRAWN` → 헤더 없음·형식 오류 400 `INVALID_INPUT`(fields `Idempotency-Key`) → 같은 키 재생·409 → 본문 형식 오류 400 `INVALID_INPUT`(`details.fields`) → 수량 1~99 밖 400 `INVALID_QUANTITY` → 없거나 진열 중이 아닌 상품 400 `PRODUCT_NOT_LISTED`(`details.productIds`, 요청 순서). 오류면 아무것도 저장하지 않음 |
 | `GET http://localhost:8080/api/v1/virtual-orders?cursor=&size=` | 내 가상 주문 목록(소비자, ROC-128). 200 `{ items: [POST 주문 응답과 같은 모양 { id, orderNo, purchasePath, totalAmount, payLabel, items: [{ productId, productName, presentedPrice, quantity }], createdAt }], nextCursor }`. 본인 주문만, `createdAt`·`id` 내림차순, `size` 기본 20(1~100). 틀린 `cursor`·`size`는 400 `INVALID_INPUT`(`details.fields`에 모두). 항목은 주문 당시 스냅샷이고 요청 순서(`position`) |
 | `GET http://localhost:8080/api/v1/virtual-orders/{virtualOrderId}` | 내 가상 주문 상세(소비자, ROC-128). 200 POST 주문 응답과 같은 모양. 확인 순서 기업·운영자 403 `CONSUMER_ONLY` → 토큰의 소비자 없음 401·탈퇴 403 `ACCOUNT_WITHDRAWN` → 형식 틀린 ID 400 `INVALID_INPUT` → 없는 주문 404 `ORDER_NOT_FOUND` → 다른 소비자의 주문 403 `FORBIDDEN_ORDER`(주문 내용 없음). 상품을 내리거나 이름·가격이 바뀌어도 주문 당시 값 |
@@ -307,6 +310,18 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 | 연결 실패, 주소 미설정, 형식을 알 수 없는 응답(JSON 아님·`error` 없음·모르는 `status`·요청과 다른 `jobId`·리다이렉트) | 503 `AI_UNAVAILABLE` |
 | 응답 시간 초과 | 504 `AI_TIMEOUT` |
 
+## AI 인사이트 접수·작업 조회 (ROC-186)
+
+결정 기록: `docs/adr/2026-11-04-insight-jobs.md`. 근거는 API 명세서 §11·§12, 공통 ADR-007·013·014·039·040·043(제안).
+
+API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GET /ai-jobs/{jobId}`입니다. 작업 상태·결과는 DB·Redis가 아니라 **backend 서버 메모리**(`ai/job/store/AiJobStore`)에 보관 기간을 두고 임시로 둡니다.
+
+- **갱신은 조회할 때만 합니다.** 작업 조회 때 저장된 작업이 `CREATED`·`RUNNING`이면 AI 서버를 불러 메모리를 갱신하고, 끝난 작업(`COMPLETED`·`FAILED`)은 AI를 다시 부르지 않습니다. 스케줄러가 없으므로 아무도 조회하지 않은 작업은 AI가 끝냈어도 메모리에서는 진행 중으로 남습니다.
+- **보관 기간 24시간(접수 시각 기준), 최대 2,000건**(`rocket.ai.jobs.*`, 임시값). 상한을 넘으면 가장 오래된 끝난 작업부터 지우고, 진행 중 작업만으로 꽉 차면 새 접수를 503 `AI_UNAVAILABLE`로 거절합니다. **서버를 재시작하면 작업이 사라지고**(조회는 404 `JOB_NOT_FOUND`), 서버가 둘 이상이면 서버마다 따로입니다(지금은 1대 전제).
+- 같은 기업·상품·기간의 진행 중 작업이 있으면 새로 만들지 않고 같은 `jobId`를 202로 줍니다. 동시에 와도 AI는 한 번만 부릅니다(키 해시 잠금).
+- **운영자 알림**: 작업이 `FAILED`가 된 것을 처음 본 순간 작업당 한 번 ERROR 로그 `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`를 남깁니다(기업·상품·소비자 ID·지표 값 없음). 알림 채널이 정해지면 `AiJobFailureNotifier` 구현만 바꿉니다.
+- 테스트는 가짜 AI 서버(`support/FakeAiServer`, `FakeAiServerConfiguration`)로 AI 서버 요청·응답을 확인합니다. TC-AUTH-009(다른 기업의 인사이트 접수·작업 조회 거부)는 `auth.feature`에 연결돼 있습니다.
+
 ## 오류 응답
 
 모든 오류는 백엔드 API 명세서의 「공통 오류 형식」으로 나갑니다.
@@ -341,6 +356,8 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 | 4xx 오류 응답(Security 단계 401·403 포함) | WARN `GlobalExceptionHandler` | `code=PRODUCT_NOT_FOUND reason=상품을 찾을 수 없습니다.`, 검증 오류는 `code=INVALID_INPUT reason=MethodArgumentNotValidException fields=[name]` |
 | 5xx 오류 응답 | ERROR `GlobalExceptionHandler` + 스택 | `code=INTERNAL_ERROR Unhandled exception`, 업무 오류는 `code=UPLOAD_FAILED reason=…` |
 | 예외 처리기에 닿기 전 필터에서 난 예외 | ERROR `AccessLogFilter` + 스택 | `Request failed outside the exception handler`, 접근 로그는 500 |
+| AI 작업이 `FAILED`가 된 것을 처음 확인했을 때(운영자 알림, ROC-186) | ERROR `LoggingAiJobFailureNotifier`(스택 없음, 작업당 한 번) | `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`. 기업·상품·소비자 ID·지표 값·AI 메시지는 남기지 않음 |
+| AI가 인사이트 접수를 400 `INVALID_INPUT`으로 거절(backend 요청 버그, ROC-186) | ERROR `InsightService` + 이어서 `GlobalExceptionHandler` 500 | AI의 `message`·`details`는 이 로그에만 남고 응답에는 없음 |
 
 ```
 2026-11-02T11:40:12.345+09:00  WARN [req_25772636bf21] … c.n.r.c.error.GlobalExceptionHandler : code=PRODUCT_NOT_FOUND reason=상품을 찾을 수 없습니다.
@@ -431,6 +448,12 @@ src/main/java/com/naeilmarket/rocket/
 ├── contentcheck/                            금지어 목록 읽기(config/ContentCheckConfig, rocket.content-check.*)·매칭과 검사 결과(service/BannedTermMatcher, ContentHit)
 ├── ai/client/                               AI 서버 호출 클라이언트(ROC-185, docs/adr/2026-11-04-ai-server-client.md). AiServerClient(submit·getJob), 설정 AiProperties(rocket.ai.*),
 │                                            응답 AiJobAccepted·AiJob·AiJobError·AiJobStatus. 권한 확인은 부르는 쪽, 재시도 없음
+├── ai/job/                                  AI 작업 조회 API와 서버 메모리 보관(ROC-186, docs/adr/2026-11-04-insight-jobs.md)
+│   ├── controller/ · dto/                   AiJobController(GET /ai-jobs/{jobId}), AiJobResponse
+│   ├── service/                             소유 확인·진행 중 작업만 AI에 물어 갱신(AiJobService), 운영자 알림 지점(AiJobFailureNotifier, 구조화 로그 구현 LoggingAiJobFailureNotifier)
+│   └── store/                               메모리 보관소(AiJobStore: 접수 기준 TTL·상한·갱신 규칙, StoredAiJob 사본), 설정 AiJobProperties(rocket.ai.jobs.*)
+├── insight/                                 AI 인사이트 접수(ROC-186). controller/InsightController, dto/InsightAcceptedResponse,
+│                                            service/InsightService(확인 순서·기간 정규화·NO_DATA·같은 기업·상품·기간 중복 방지·AI 접수)
 ├── event/                                   행동 이벤트 수집
 │   ├── controller/ · dto/                   BehaviorEventController, 묶음 요청·응답(EventBatchRequest·EventBatchResponse)
 │   ├── entity/                              BehaviorEventType, NewBehaviorEvent(저장할 행)
@@ -486,4 +509,4 @@ src/test/java/com/naeilmarket/rocket/        main과 같은 패키지에 둡니�
 
 설계 문서(데이터 스키마·아키텍처) 기준으로 다음 의존성이 더 필요합니다.
 
-- AI 작업 상태·인사이트 중복 요청 확인은 Redis 없이 서버 메모리(TTL)로 한다(공통 ADR-043). AI 서버 호출 클라이언트는 만들었다(ROC-185)
+- AI 작업 상태·인사이트 중복 요청 확인은 Redis 없이 서버 메모리(TTL)로 한다(공통 ADR-043). AI 서버 호출 클라이언트(ROC-185)와 인사이트 접수·작업 조회·서버 메모리 보관(ROC-186)은 만들었다. AI 입력용 집계 변환(ROC-187)은 아직이다
