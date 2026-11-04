@@ -1,5 +1,6 @@
 package com.naeilmarket.rocket.dashboard;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -63,7 +64,15 @@ public class MetricsTestData {
 
 	/** 승인돼 진열된 그 기업의 테스트 상품(upcoming): 등록 건(approved)·수정본·진열 상품을 서로 잇는다. */
 	public TestProduct insertListedProduct(UUID companyId, Instant listedAt) {
-		int categoryId = insertCategory();
+		return insertListedProduct(companyId, listedAt, insertCategory(), PRICE, null, null);
+	}
+
+	/**
+	 * 그 카테고리·가격·전체 중량의 테스트 상품(가격 위치, ROC-138). 승인 때처럼 수정본과 진열 상품에 같은 중량을 넣는다.
+	 * @param totalAmount 전체 중량. {@code null}이면 V8 전 승인처럼 중량·단위가 없다
+	 */
+	public TestProduct insertListedProduct(UUID companyId, Instant listedAt, int categoryId, int price,
+			BigDecimal totalAmount, String amountUnit) {
 		UUID imageId = this.jdbc.queryForObject("""
 				insert into "productImage" ("companyId", "imageType", "storageKey", "mimeType", "byteSize")
 				values (?, 'upload', ?, 'image/png', 1024) returning id
@@ -75,16 +84,17 @@ public class MetricsTestData {
 		UUID revisionId = this.jdbc.queryForObject("""
 				insert into "productRevision"
 				  ("productDraftId", "revisionNo", name, "categoryId", price, "unitLabel", "keyFeatures",
-				   keywords, description, "mainProductImageId")
-				values (?, 1, ?, ?, ?, '120g', '간편 조리', array['지표'], '기업이 쓴 상품 설명', ?) returning id
-				""", UUID.class, draftId, name, categoryId, PRICE, imageId);
+				   keywords, description, "mainProductImageId", "totalAmount", "amountUnit")
+				values (?, 1, ?, ?, ?, '120g', '간편 조리', array['지표'], '기업이 쓴 상품 설명', ?, ?, ?) returning id
+				""", UUID.class, draftId, name, categoryId, price, imageId, totalAmount, amountUnit);
 		UUID productId = this.jdbc.queryForObject("""
 				insert into product ("productType", "categoryId", "companyId", name, price, "unitLabel", description,
-				  keywords, "mainProductImageId", "publishedProductRevisionId", "listedAt", "createdAt", "updatedAt")
-				values ('upcoming', ?, ?, ?, ?, '120g', '기업이 쓴 상품 설명', array['지표'], ?, ?, ?, ?, ?)
+				  keywords, "mainProductImageId", "publishedProductRevisionId", "listedAt", "createdAt", "updatedAt",
+				  "totalAmount", "amountUnit")
+				values ('upcoming', ?, ?, ?, ?, '120g', '기업이 쓴 상품 설명', array['지표'], ?, ?, ?, ?, ?, ?, ?)
 				returning id
-				""", UUID.class, categoryId, companyId, name, PRICE, imageId, revisionId, utc(listedAt), utc(listedAt),
-				utc(listedAt));
+				""", UUID.class, categoryId, companyId, name, price, imageId, revisionId, utc(listedAt), utc(listedAt),
+				utc(listedAt), totalAmount, amountUnit);
 		this.jdbc.update("""
 				update "productDraft" set status = 'approved', "latestProductRevisionId" = ?, "productId" = ?
 				where id = ?
@@ -252,6 +262,32 @@ public class MetricsTestData {
 				throw new IllegalStateException("없는 소비자라 이벤트를 넣지 못했다: " + consumerIds.get(i));
 			}
 		}
+	}
+
+	/** 세부 카테고리(depth 3)와 그 위 대·중분류. 단위는 세부 카테고리에만 준다(가격 위치, ROC-138). */
+	public int insertLeafCategory(String amountUnit) {
+		int top = insertCategory(null, 1, "g");
+		int middle = insertCategory(top, 2, "g");
+		return insertCategory(middle, 3, amountUnit);
+	}
+
+	/** 그 카테고리의 진열 중인 기존 상품(existing). 가격 통계 표본이 된다(ROC-123 표본 조건). */
+	public UUID insertExistingProduct(int categoryId, int price, BigDecimal totalAmount, String amountUnit) {
+		UUID imageId = this.jdbc.queryForObject("""
+				insert into "productImage" ("imageType", "storageKey", "mimeType", "byteSize")
+				values ('internal', ?, 'image/png', 1) returning id
+				""", UUID.class, "product-images/" + UUID.randomUUID() + ".png");
+		return this.jdbc.queryForObject("""
+				insert into product ("productType", "categoryId", name, price, "unitLabel", description,
+				  "mainProductImageId", "totalAmount", "amountUnit")
+				values ('existing', ?, '기존 상품', ?, '1개', '설명', ?, ?, ?) returning id
+				""", UUID.class, categoryId, price, imageId, totalAmount, amountUnit);
+	}
+
+	private int insertCategory(Integer parentCategoryId, int depth, String amountUnit) {
+		return this.jdbc.queryForObject("""
+				insert into category ("parentCategoryId", depth, name, "amountUnit") values (?, ?, ?, ?) returning id
+				""", Integer.class, parentCategoryId, depth, "지표카테고리-" + UUID.randomUUID(), amountUnit);
 	}
 
 	private int insertCategory() {

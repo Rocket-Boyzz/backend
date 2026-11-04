@@ -115,7 +115,7 @@ class ProductSegmentsApiTests {
 		String body = okBody(metrics(owned));
 
 		assertThat((Map<String, Object>) JsonPath.read(body, "$")).containsOnlyKeys("productId", "range", "collection",
-				"core", "conversionRate", "trend", "segments");
+				"core", "conversionRate", "trend", "segments", "proposed");
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.segments")).containsOnlyKeys(AXES);
 		for (String axis : AXES) {
 			for (Map<String, Object> cell : (List<Map<String, Object>>) JsonPath.read(body, "$.segments." + axis)) {
