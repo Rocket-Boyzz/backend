@@ -64,7 +64,7 @@ class ProductJudgementsApiTests {
 
 	private static final Instant NOW = MetricsTestData.kst(LocalDate.of(2026, 11, 11), LocalTime.NOON);
 
-	private static final String RISING_BASIS = "첫 주(10-19 주, 4일) 25.0%(18.1~33.4%)보다 마지막 주(11-09 주, 3일) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.";
+	private static final String RISING_BASIS = "첫 주(2026-10-19 주) 25.0%(18.1~33.4%)보다 마지막 주(2026-11-09 주) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.";
 
 	/** {@link #rawNumberAfter}에 쓰는 응답 원문 앞부분(정규식). */
 	private static final String CONVERSION_LOWER = "\"conversionInterval\":\\{\"lower\":";
@@ -152,7 +152,7 @@ class ProductJudgementsApiTests {
 		assertThat((String) JsonPath.read(body, "$.proposed.judgements[2].basis"))
 			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.0%)보다 높습니다.");
 		assertThat((String) JsonPath.read(body, "$.proposed.judgements[0].basis"))
-			.isEqualTo("고른 기간의 고유 조회자 270명입니다. 30명 미만은 판정 보류, 30~99명은 예비, 100명 이상은 판정 가능입니다.");
+			.isEqualTo("고른 기간의 고유 조회자 270명입니다. 30명 미만은 판정 보류, 30명 이상 100명 미만은 예비, 100명 이상은 판정 가능입니다.");
 	}
 
 	@Test
@@ -187,7 +187,7 @@ class ProductJudgementsApiTests {
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[1].judgement"))
 			.isEqualTo(Map.of("code", "rising", "tone", "positive", "label", "상승"));
 		assertThat((String) JsonPath.read(body, "$.proposed.judgements[1].basis")).isEqualTo(
-				"첫 주(10-19 주, 1일) 25.0%(18.1~33.4%)보다 마지막 주(11-02 주, 1일) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.");
+				"첫 주(2026-10-19 주) 25.0%(18.1~33.4%)보다 마지막 주(2026-11-02 주) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.");
 	}
 
 	@Test

@@ -15,6 +15,9 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
  * <ul>
  * <li>기준 숫자(30·100명, 1.2배)는 설정값에서 만든다. 문장에 숫자를 직접 쓰지 않는다.</li>
  * <li>퍼센트는 응답의 반올림한 0~1 값 × 100을 소수 첫째 자리로 쓴다(응답 값은 다시 반올림되지 않는다: 0.181 → 18.1%).</li>
+ * <li>판정 카드 {@code basis}에는 응답 {@code metrics}에 있는 값이나 설정 기준값(30·100명, 1.2배 등)만 쓴다(ai PR #67
+ * {@code docs/api/insight-input.md} 6절: AI 수치 검사가 근거 문장의 숫자를 응답 값과 맞춰 본다). 계산해 만든 값(날 수·개수·범위 끝 − 1)을 쓰지 않고,
+ * 날짜는 ISO {@code YYYY-MM-DD}다(AI 검사가 {@code 10-19}를 숫자 둘로 읽는다).</li>
  * <li>금지 표현(적정가 확정·구매력 단정·출시 성공 보장·실제 매출)을 쓰지 않는다. 가상 구매 반응이라 "전환율", "후보"처럼 관찰 값만 말한다.</li>
  * </ul>
  */
@@ -26,7 +29,7 @@ final class JudgementLabels {
 
 	static final String TARGET_CARD = "핵심 타깃";
 
-	private static final DateTimeFormatter WEEK_NAME = DateTimeFormatter.ofPattern("MM-dd");
+	private static final DateTimeFormatter WEEK_NAME = DateTimeFormatter.ISO_LOCAL_DATE;
 
 	private JudgementLabels() {
 	}
@@ -45,7 +48,7 @@ final class JudgementLabels {
 	static String sampleLongLabel(SampleStage stage, SampleStageRule rule) {
 		String range = switch (stage) {
 			case INSUFFICIENT -> rule.smallSampleViewers() + "명 미만";
-			case PRELIMINARY -> rule.smallSampleViewers() + "~" + (rule.judgeableViewers() - 1) + "명";
+			case PRELIMINARY -> rule.smallSampleViewers() + "명 이상 " + rule.judgeableViewers() + "명 미만";
 			case JUDGEABLE -> rule.judgeableViewers() + "명 이상";
 		};
 		return "표본 " + sampleLabel(stage) + " (" + range + ")";
@@ -54,8 +57,8 @@ final class JudgementLabels {
 	static String sampleBasis(long uniqueViewers, SampleStageRule rule) {
 		int small = rule.smallSampleViewers();
 		int judgeable = rule.judgeableViewers();
-		return "고른 기간의 고유 조회자 " + uniqueViewers + "명입니다. " + small + "명 미만은 판정 보류, " + small + "~"
-				+ (judgeable - 1) + "명은 예비, " + judgeable + "명 이상은 판정 가능입니다.";
+		return "고른 기간의 고유 조회자 " + uniqueViewers + "명입니다. " + small + "명 미만은 판정 보류, " + small + "명 이상 "
+				+ judgeable + "명 미만은 예비, " + judgeable + "명 이상은 판정 가능입니다.";
 	}
 
 	// ===== 기간 추이 =====
@@ -88,9 +91,9 @@ final class JudgementLabels {
 		return "고른 기간에 수집된 조회·구매가 없어 판정하지 않습니다.";
 	}
 
-	/** 예: "첫 주(10-19 주, 4일) 25.0%(18.1~33.4%)". */
+	/** 예: "첫 주(2026-10-19 주) 25.0%(18.1~33.4%)". 날 수({@code days})는 쓰지 않는다(basis 규칙). */
 	private static String week(String name, TrendPoint cell, WilsonInterval interval) {
-		return name + "(" + WEEK_NAME.format(cell.period()) + " 주, " + cell.days() + "일) "
+		return name + "(" + WEEK_NAME.format(cell.period()) + " 주) "
 				+ percent(cell.conversionRate()) + "%(" + percent(interval.roundedLower()) + "~"
 				+ percent(interval.roundedUpper()) + "%)";
 	}

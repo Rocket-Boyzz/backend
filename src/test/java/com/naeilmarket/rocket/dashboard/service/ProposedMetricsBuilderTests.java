@@ -93,10 +93,10 @@ class ProposedMetricsBuilderTests {
 			.containsExactly("표본 충분도", "기간 추이", "핵심 타깃");
 		assertThat(proposed.judgements().get(0).judgement()).isEqualTo(proposed.sample().judgement());
 		assertThat(proposed.judgements().get(0).basis())
-			.isEqualTo("고른 기간의 고유 조회자 400명입니다. 30명 미만은 판정 보류, 30~99명은 예비, 100명 이상은 판정 가능입니다.");
+			.isEqualTo("고른 기간의 고유 조회자 400명입니다. 30명 미만은 판정 보류, 30명 이상 100명 미만은 예비, 100명 이상은 판정 가능입니다.");
 		assertThat(proposed.judgements().get(1).judgement()).isEqualTo(new Judgement("rising", "positive", "상승"));
 		assertThat(proposed.judgements().get(1).basis()).isEqualTo(
-				"첫 주(10-19 주, 4일) 25.0%(18.1~33.4%)보다 마지막 주(11-09 주, 3일) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.");
+				"첫 주(2026-10-19 주) 25.0%(18.1~33.4%)보다 마지막 주(2026-11-09 주) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.");
 		assertThat(proposed.judgements().get(2).judgement()).isEqualTo(new Judgement("candidates", "positive", "후보 2개"));
 		assertThat(proposed.judgements().get(2).basis())
 			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.5%)보다 높습니다.");
@@ -140,10 +140,10 @@ class ProposedMetricsBuilderTests {
 	void trendCardSentences() {
 		assertThat(trendCard(List.of(week(OCT_19, 7, 150, 70), week(OCT_26, 7, 120, 30))))
 			.isEqualTo(card("trend", "기간 추이", new Judgement("falling", "caution", "하락"),
-					"첫 주(10-19 주, 7일) 46.7%(38.9~54.6%)보다 마지막 주(10-26 주, 7일) 25.0%(18.1~33.4%)의 전환율 95% 구간이 낮습니다."));
+					"첫 주(2026-10-19 주) 46.7%(38.9~54.6%)보다 마지막 주(2026-10-26 주) 25.0%(18.1~33.4%)의 전환율 95% 구간이 낮습니다."));
 		assertThat(trendCard(List.of(week(OCT_19, 7, 120, 30), week(OCT_26, 7, 150, 40))))
 			.isEqualTo(card("trend", "기간 추이", new Judgement("flat", "neutral", "변화 판정 없음"),
-					"첫 주(10-19 주, 7일) 25.0%(18.1~33.4%)와 마지막 주(10-26 주, 7일) 26.7%(20.2~34.3%)의 전환율 95% 구간이 겹쳐 변화를 판정하지 않습니다."));
+					"첫 주(2026-10-19 주) 25.0%(18.1~33.4%)와 마지막 주(2026-10-26 주) 26.7%(20.2~34.3%)의 전환율 95% 구간이 겹쳐 변화를 판정하지 않습니다."));
 		assertThat(trendCard(List.of(week(OCT_19, 7, 29, 10), week(OCT_26, 7, 150, 40))))
 			.isEqualTo(card("trend", "기간 추이", new Judgement("insufficient", "neutral", "판정 보류"),
 					"첫 주 또는 마지막 주의 고유 조회자가 30명 미만이라 판정하지 않습니다."));
@@ -178,7 +178,7 @@ class ProposedMetricsBuilderTests {
 			.isEqualTo(new Judgement("insufficient", "neutral", "판정 보류"));
 		assertThat(small.keyTargetGroups()).isEmpty();
 		assertThat(preliminary.sample().judgement()).isEqualTo(new Judgement("preliminary", "neutral", "예비"));
-		assertThat(preliminary.sample().label()).isEqualTo("표본 예비 (30~99명)");
+		assertThat(preliminary.sample().label()).isEqualTo("표본 예비 (30명 이상 100명 미만)");
 		assertThat(preliminary.judgements().get(0).basis()).startsWith("고른 기간의 고유 조회자 45명입니다.");
 	}
 
@@ -234,11 +234,27 @@ class ProposedMetricsBuilderTests {
 
 		Proposed proposed = custom.build(new CoreCounts(45, 5, 45, 5, 0, 0), List.of(), List.of(), Segments.EMPTY, null);
 
-		assertThat(proposed.sample().label()).isEqualTo("표본 예비 (10~49명)");
+		assertThat(proposed.sample().label()).isEqualTo("표본 예비 (10명 이상 50명 미만)");
 		assertThat(proposed.judgements().get(0).basis())
-			.isEqualTo("고른 기간의 고유 조회자 45명입니다. 10명 미만은 판정 보류, 10~49명은 예비, 50명 이상은 판정 가능입니다.");
+			.isEqualTo("고른 기간의 고유 조회자 45명입니다. 10명 미만은 판정 보류, 10명 이상 50명 미만은 예비, 50명 이상은 판정 가능입니다.");
 		assertThat(proposed.judgements().get(2).basis())
 			.isEqualTo("조회자 10명 이상, 전체 전환율 대비 1.5배 이상, 95% 구간 하한이 전체 전환율(11.1%)보다 높은 고객군이 없습니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 판정 카드 basis에는 날 수(N일)나 연도 없는 날짜(MM-dd)처럼 지표에 없는 숫자를 쓰지 않는다(ai PR #67 6절)")
+	void basisUsesOnlyMetricsAndSettingNumbers() {
+		List<List<TrendPoint>> weekCases = List.of(FOUR_WEEKS, List.of(week(OCT_19, 4, 150, 70), week(OCT_26, 3, 120, 30)),
+				List.of(week(OCT_19, 7, 120, 30), week(OCT_26, 1, 150, 40)), List.of(week(OCT_19, 7, 29, 10), week(OCT_26, 7, 150, 40)),
+				List.of(week(OCT_19, 2, 120, 30)));
+		for (List<TrendPoint> weeks : weekCases) {
+			for (JudgementCard card : this.builder.build(CORE, weeks, weeks, SEGMENTS, null).judgements()) {
+				assertThat(card.basis()).as(card.basis()).doesNotContainPattern("\\d+일").doesNotContainPattern("(?<![\\d-])\\d{2}-\\d{2}")
+					.doesNotContain("~99").doesNotContain("~49");
+			}
+		}
+		assertThat(this.builder.build(CORE, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null).judgements().get(1).basis())
+			.contains("2026-10-19", "2026-11-09");
 	}
 
 	private JudgementCard trendCard(List<TrendPoint> weeks) {
