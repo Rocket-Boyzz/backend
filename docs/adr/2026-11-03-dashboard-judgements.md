@@ -1,7 +1,7 @@
 # 상품 지표의 서버 판정 묶음 proposed: 윌슨 구간·표본 단계·핵심 타깃·기간 추이·판정 카드·수집 점검
 
 - 상태: 확정 (저장소 결정. 공통 ADR-029·040은 아직 제안이고, 두 ADR이 정하지 않은 필드 이름·`code` 추가·문구(임시)·임시 규칙·기준값 설정은 이 ADR에서 정했다)
-- 날짜: 2026-11-03
+- 날짜: 2026-11-03 (2026-11-04 ROC-199: 카테고리 비교 `categoryBaseline`과 판정 카드 `category`·`price`를 더해 아래 「범위와 위치」·「판정 카드」·「설정과 기동 검사」·「쿼리와 응답 시간」·「영향」 일부를 대체했다. 새 규칙은 [`2026-11-04-dashboard-category-baseline.md`](2026-11-04-dashboard-category-baseline.md))
 - 범위: backend
 - 결정한 사람: 문주현
 - 관련: Jira ROC-138(선행 ROC-134~137)·ROC-123(가격 통계)·ROC-159(가격 위치 산식, 댓글 2026-11-02)·ROC-180(전체 중량), 공통 ADR-029(ADR 2026-10-30, 제안: 서버 판정 규칙)·ADR-040(ADR 2026-11-03, 제안: `proposed` 묶음·판정 형식)·ADR-037(판정 카드 key)·ADR-039(소표본 판정은 고른 기간 기준), 지표 정의 ROC-157(ai PR #57 초안) 2.3·3.4절, ai PR #60 `docs/data/category-price-stat.md` 4절, 공통 ADR-035(제안), [`2026-11-03-category-price-stats.md`](2026-11-03-category-price-stats.md), frontend `design/ROC-57` `src/pages/dashboard/dashboardTypes.ts`의 `ProposedDashboardMetrics`, [`2026-11-02-dashboard-core-metrics.md`](2026-11-02-dashboard-core-metrics.md), [`2026-11-02-dashboard-trend.md`](2026-11-02-dashboard-trend.md), [`2026-11-02-dashboard-segments.md`](2026-11-02-dashboard-segments.md), [`2026-11-02-dashboard-small-sample.md`](2026-11-02-dashboard-small-sample.md)
@@ -22,10 +22,10 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 ## 결정
 
 ### 범위와 위치 (사용자 결정 1·2)
-- 넣는 것: 윌슨 95% 구간(상품 전체·추이 칸·고객군), 표본 충분도, 핵심 타깃 후보, 기간 추이 판정, 직전 칸 값, 노출과 노출 대비 조회율, 가격 위치(아래 절, ROC-123 병합 뒤 사용자 승인으로 더함), 판정 카드 3장(sample·trend·target), 수집 점검(로그만).
-- 넣지 않는 것: 카테고리 대비 `categoryBaseline`(ROC-161), 가격 평가, 한 줄 요약 `summary[]`. 판정 카드 key `category`·`price`도 없다(price 카드 "가격 검토 방향"은 "반응 낮음" = 카테고리 대비가 필요한데 ROC-161이 정해지지 않았다).
+- 넣는 것: 윌슨 95% 구간(상품 전체·추이 칸·고객군), 표본 충분도, 핵심 타깃 후보, 기간 추이 판정, 직전 칸 값, 노출과 노출 대비 조회율, 가격 위치(아래 절, ROC-123 병합 뒤 사용자 승인으로 더함), 판정 카드(처음 3장 sample·trend·target, 2026-11-04부터 5장), 수집 점검(로그만), 카테고리 비교 `categoryBaseline`(2026-11-04 ROC-199).
+- 넣지 않는 것: 가격 평가("비싸다" 응답 비율), 한 줄 요약 `summary[]`. ~~카테고리 대비 `categoryBaseline`(ROC-161)과 판정 카드 key `category`·`price`~~는 2026-11-04(ROC-199)에 더했다(대체: [`2026-11-04-dashboard-category-baseline.md`](2026-11-04-dashboard-category-baseline.md)). 처음에는 price 카드 "가격 검토 방향"이 "반응 낮음" = 카테고리 대비를 필요로 하는데 ROC-161이 정해지지 않아 빼 두었다.
 - 응답 `ProductMetricsResponse`의 마지막 필드 `proposed`(record `Proposed`)에 둔다. **늘 객체**이고, 계산할 수 없는 값은 `null`, 배열은 빈 배열이다. 기존 필드·순서·데이터 없음 모양은 바꾸지 않았다.
-- 필드 이름은 frontend `ProposedDashboardMetrics`를 따른다: `conversionInterval`, `previous`, `impression`, `pricePosition`, `sample`, `trendIntervals`, `segmentIntervals`, `keyTargetGroups`, `judgements`(마지막은 frontend 타입에 없고 ADR-040의 판정 카드다).
+- 필드 이름은 frontend `ProposedDashboardMetrics`를 따른다: `conversionInterval`, `previous`, `impression`, `pricePosition`, `categoryBaseline`(2026-11-04), `sample`, `trendIntervals`, `segmentIntervals`, `keyTargetGroups`, `judgements`(마지막은 frontend 타입에 없고 ADR-040의 판정 카드다).
 
 ### 공통 규칙
 - 비율·구간 값은 모두 0~1이고(`pricePosition.diffRate`는 음수·1 초과 가능) `conversionRate`와 같은 반올림이다: 소수 셋째 자리 HALF_UP 한 번, 끝의 0 제거, 지수 표기 없음(`ConversionRate.rounded`).
@@ -95,7 +95,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 | 통계가 `ok`인데 `medianPrice`가 없거나 0 이하, 또는 `p25Price`·`p75Price`가 없음(정상 데이터에서는 생기지 않음) | 함 |
 
 ### 판정 카드 (`judgements`)
-- 늘 3장, 순서 `sample`("표본 충분도") → `trend`("기간 추이") → `target`("핵심 타깃"). `basis`는 서버 문장(임시).
+- ~~늘 3장, 순서 `sample` → `trend` → `target`.~~ **2026-11-04(ROC-199)부터 늘 5장, 순서 `sample`("표본 충분도") → `category`("카테고리 대비 반응") → `trend`("기간 추이") → `target`("핵심 타깃") → `price`("가격 검토 방향")**. `category`·`price`의 판정과 문장은 [`2026-11-04-dashboard-category-baseline.md`](2026-11-04-dashboard-category-baseline.md)에 있다. `basis`는 서버 문장(임시). 아래 sample·trend·target 설명은 그대로다.
 - sample: "고른 기간의 고유 조회자 {n}명입니다. 30명 미만은 판정 보류, 30명 이상 100명 미만은 예비, 100명 이상은 판정 가능입니다." 판정은 `sample.judgement`와 같다.
 - trend: rising "첫 주(2026-10-19 주) 25.0%(18.1~33.4%)보다 마지막 주(2026-11-09 주) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.", falling은 "…낮습니다.", flat은 "첫 주(…) …와 마지막 주(…) …의 전환율 95% 구간이 겹쳐 변화를 판정하지 않습니다.", insufficient "첫 주 또는 마지막 주의 고유 조회자가 30명 미만이라 판정하지 않습니다.", not_comparable "고른 기간이 한 주 안이라 비교할 주가 없습니다.", 데이터 없음 "고른 기간에 수집된 조회·구매가 없어 판정하지 않습니다.". 주 이름은 월요일 `YYYY-MM-DD`(ISO) + " 주"다. 날 수(`days`)는 문장에 쓰지 않는다.
 - target: 상품 전체가 소표본이면 `insufficient`/neutral/"판정 보류" + "고른 기간의 고유 조회자가 30명 미만이라 고객군 결론을 내리지 않습니다."(ADR-039). 후보가 있으면 `candidates`/positive/"후보 {k}개" + "{그룹 목록}: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율({x}%)보다 높습니다.", 없으면 `none`/neutral/"후보 없음" + "조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율({x}%)보다 높은 고객군이 없습니다."
@@ -111,11 +111,12 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 | `rocket.dashboard.judgeable-viewers` | 100 | `small-sample-viewers` 이하면 기동 실패(예비 단계가 없어짐) |
 | `rocket.dashboard.key-target-lift` | 1.2 | 1 미만이거나 없으면 기동 실패(전체보다 낮은 반응이 "상대 반응 높음"이 됨) |
 | `rocket.dashboard.collection-check-ratio` | 0.1 | 0~1 밖이거나 없으면 기동 실패 |
+| `rocket.dashboard.price-check-diff-rate` | 0.15 | 0 미만이거나 없으면 기동 실패(2026-11-04 ROC-199, 가격 먼저 점검 기준) |
 
 모두 ADR-029 제안값이라 코드에 상수로 두지 않는다. 기존 `SmallSampleRule`과 같이 생성자에서 검사한다.
 
 ### 쿼리와 응답 시간
-- 지표 SQL은 최대 7개다(상품·카테고리 조회 제외): core(고유 노출자 포함), trend, 주 칸 trend(`unit=day`이고 데이터가 있을 때만), 직전 칸 core(추이 칸이 2개 이상일 때만, 2026-11-04 `previous.viewRate`), segments, 수집 점검(고유 구매자가 있을 때만), 가격 통계 계산(중량이 있고 세부 카테고리·같은 단위일 때만). 판정으로 늘어난 쿼리는 3개(+ 카테고리 조회 1개)이고 직전 칸 core가 1개 더해졌다. 모두 V1 인덱스를 탄다. 계산은 이미 센 값으로 앱에서 한다(행을 읽어 오지 않는다). 대시보드 3초(NFR-010).
+- (2026-11-04 ROC-199: 카테고리 비교 SQL 1개가 더해져 최대 8개다. 아래는 그 전 설명이다.) 지표 SQL은 최대 7개다(상품·카테고리 조회 제외): core(고유 노출자 포함), trend, 주 칸 trend(`unit=day`이고 데이터가 있을 때만), 직전 칸 core(추이 칸이 2개 이상일 때만, 2026-11-04 `previous.viewRate`), segments, 수집 점검(고유 구매자가 있을 때만), 가격 통계 계산(중량이 있고 세부 카테고리·같은 단위일 때만). 판정으로 늘어난 쿼리는 3개(+ 카테고리 조회 1개)이고 직전 칸 core가 1개 더해졌다. 모두 V1 인덱스를 탄다. 계산은 이미 센 값으로 앱에서 한다(행을 읽어 오지 않는다). 대시보드 3초(NFR-010).
 - 계산 로직은 Spring과 분리된 작은 클래스(`WilsonInterval`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `CollectionCheckRule`, `JudgementLabels`, `PricePositionCalculator`)에 두고, `ProposedMetricsBuilder`가 묶는다.
 
 ### 응답 시간 측정 (2026-11-03, 대시보드 3초 확인. 가격 위치를 더한 뒤 다시 잼)
@@ -175,7 +176,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - AI 입력(`AiInsightInputMapper`, ROC-187 [`2026-11-04-insight-input.md`](2026-11-04-insight-input.md)): `previous`는 AI 입력에 넣지 않는 값이고 매퍼가 읽지 않는다. 그래서 `previous.viewRate`가 채워져도 AI 본문은 바뀌지 않는다(`AiInsightInputMapperTests`가 `previous` 키가 없음을 본다). 판정 카드 `basis`도 `previous`를 쓰지 않는다.
 - AI: 판정 값은 서버가 계산한 것이다. AI 입력에 넘길지는 ROC-138의 다른 부분(AI용 집계)에서 정한다.
 - 수정해야 할 문서: 백엔드 API 명세서 §10(`proposed`), 지표 정의 문서(판정 규칙·임시 규칙), 공통 ADR-029·040(필드 이름·`code` 추가·`judgements` 위치), 공통 ADR-029·035·040의 가격 위치 "테스트 가격" 문구(판매 가격이 아니라 100g(ml)당 가격으로 비교한다고 고쳐야 한다). `2026-10-29-confluence-spec-gaps.md`에 한 줄 추가했다.
-- 후속 작업: QA가 판정·가격 위치 TC 시나리오를 추가하면 연결 코드를 쓴다(지금은 `.feature`에 없음). 카테고리 대비(ROC-161)와 판정 카드 price는 ROC-161이 정해진 뒤 `proposed`에 더한다.
+- 후속 작업: QA가 판정·가격 위치 TC 시나리오를 추가하면 연결 코드를 쓴다(지금은 `.feature`에 없음). 카테고리 대비(ROC-161)와 판정 카드 price는 2026-11-04 ROC-199에서 `proposed`에 더했다.
 
 ## 확인 필요
 - `unit=day`일 때 기간 추이 판정 `basis`의 숫자(주 칸 전환율·구간과 주 월요일 날짜)는 응답에 없다. 응답의 `trend`·`trendIntervals`는 일 칸이고, 판정은 늘 주 칸으로 하기 때문이다. AI 인사이트 입력은 늘 `unit=week`라(ai PR #67 2절) AI 수치 검사와는 충돌하지 않지만, `basis`의 숫자는 응답에 있는 값만 쓴다는 규칙의 예외다. 화면에서 일별로 볼 때 근거 문장의 숫자가 표에 없다는 점을 frontend·ai와 확인한다.

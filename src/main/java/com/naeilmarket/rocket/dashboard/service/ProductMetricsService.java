@@ -23,10 +23,10 @@ import com.naeilmarket.rocket.common.error.ErrorCode;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse;
-import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CategoryBaselineCounts;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
 import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
@@ -61,8 +61,10 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * 트랜잭션에서 부른다. 저장할 수 있는 {@link CategoryPriceStatService#get}은 부르지 않는다(이 트랜잭션은 읽기 전용).</li>
  * <li>직전 칸 노출 대비 조회율({@code proposed.previous.viewRate}, ROC-138): 추이 칸이 2개 이상이면 core SQL을 직전 칸의 날짜 범위
  * ({@link TrendCells#cellRange})로 한 번 더 부른다. 칸이 2개 미만이면 부르지 않고 {@code previous}도 {@code null}이다.</li>
- * <li>지표 SQL은 최대 7개다(상품·카테고리 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), 직전 칸 core(추이 칸 2개 이상),
- * segments, 수집 점검(고유 구매자가 있을 때), 가격 통계 계산(테스트 상품에 중량이 있고 세부 카테고리·같은 단위일 때)). 대시보드 지표 API
+ * <li>카테고리 비교({@code proposed.categoryBaseline}, ROC-199)는 세부 카테고리 상품이고 고른 기간이 운영 기간과 겹칠 때 카테고리 비교 SQL을 한 번 부른다
+ * ({@link ProductMetricsQuery#countCategoryBaseline}). 이 상품의 데이터가 없어도 부른다. 비교 상품의 이벤트는 같은 트랜잭션에서 읽고, 응답에는 합으로 만든 평균만 싣는다.</li>
+ * <li>지표 SQL은 최대 8개다(상품·카테고리 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), 직전 칸 core(추이 칸 2개 이상),
+ * segments, 수집 점검(고유 구매자가 있을 때), 카테고리 비교(세부 카테고리), 가격 통계 계산(테스트 상품에 중량이 있고 세부 카테고리·같은 단위일 때)). 대시보드 지표 API
  * 3초(NFR-010).</li>
  * </ul>
  */
@@ -128,7 +130,7 @@ public class ProductMetricsService {
 	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code PRODUCT_NOT_FOUND}, 403
 	 * {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_RANGE}, 400 {@code INVALID_INPUT}
 	 */
-	// core·trend·직전 칸 core·segments·수집 점검 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합과 고객군 축별 고유 수의 합이 core와 어긋나지 않게 한다
+	// core·trend·직전 칸 core·segments·수집 점검·카테고리 비교 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합과 고객군 축별 고유 수의 합이 core와 어긋나지 않게 한다
 	// (READ COMMITTED면 쿼리 사이에 들어온 이벤트가 한쪽에만 잡힐 수 있다). 읽기 전용이라 PostgreSQL REPEATABLE READ에서 직렬화 실패가 나지
 	// 않는다.
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -155,6 +157,11 @@ public class ProductMetricsService {
 				: withEvents.map((range) -> trend(product, range, MetricsUnit.WEEK)).orElse(List.of());
 		CoreCounts previousCounts = withEvents.map((range) -> previousCellCounts(product, range, metricsUnit, trend))
 			.orElse(CoreCounts.NONE);
+		Optional<Category> category = (product.getCategoryId() != null)
+				? this.categories.findById(product.getCategoryId()) : Optional.empty();
+		// 카테고리 비교는 이 상품의 데이터와 관계없이 고른 기간이 운영 기간과 겹치면 낸다(데이터 없음이어도 기존 평균은 참고가 된다)
+		CategoryComparison comparison = counted.map((range) -> categoryComparison(product, category, range))
+			.orElse(null);
 		Segments segments = withEvents.map((range) -> segments(product, range)).orElse(Segments.EMPTY);
 		withEvents.ifPresent((range) -> checkCollection(product, range, counts));
 		KstDateRange shown = counted.orElse(requested);
@@ -166,7 +173,8 @@ public class ProductMetricsService {
 				new ProductMetricsResponse.Core(counts.views(), counts.purchases(), counts.uniqueViewers(),
 						counts.uniqueBuyers(), this.smallSample.isSmallSample(counts.uniqueViewers())),
 				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments,
-				this.proposed.build(counts, previousCounts, trend, weekTrend, segments, pricePosition(product)));
+				this.proposed.build(counts, previousCounts, comparison, trend, weekTrend, segments,
+						priceReading(product, category)));
 	}
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {
@@ -189,14 +197,26 @@ public class ProductMetricsService {
 	}
 
 	/**
-	 * 가격 위치(ROC-138). 테스트 상품에 중량이 없으면(V8 전 승인) 카테고리도 읽지 않는다. 낼 수 있는지와 값은
+	 * 카테고리 비교(ROC-199, 공통 ADR-049 제안). 세부 카테고리(depth 3)가 아니거나 카테고리가 없으면 비교하지 않고 SQL도 부르지 않는다. 비교 상품의 카테고리는
+	 * {@code product.categoryId} 기준이고 상위 카테고리 보정(ADR-023)은 하지 않는다. 요청 기업의 상품은 SQL이 뺀다.
+	 */
+	private CategoryComparison categoryComparison(Product product, Optional<Category> category, KstDateRange range) {
+		if (category.isEmpty() || !category.get().isLeaf()) {
+			return null;
+		}
+		CategoryBaselineCounts counts = this.query.countCategoryBaseline(product.getCategoryId(),
+				product.getCompanyId(), range.startInclusive(), range.endExclusive());
+		return CategoryComparison.of(category.get().getName(), counts);
+	}
+
+	/**
+	 * 가격 위치와 그 정확한 분수(ROC-138·ROC-199). 테스트 상품에 중량이 없으면(V8 전 승인) 통계를 계산하지 않는다. 낼 수 있는지와 값은
 	 * {@link PricePositionCalculator}가 정한다.
 	 */
-	private PricePosition pricePosition(Product product) {
+	private PriceReading priceReading(Product product, Optional<Category> category) {
 		if (product.getTotalAmount() == null || product.getCategoryId() == null) {
 			return null;
 		}
-		Optional<Category> category = this.categories.findById(product.getCategoryId());
 		return PricePositionCalculator.calculate(product.getPrice(), product.getTotalAmount(), product.getAmountUnit(),
 				category.map(Category::isLeaf).orElse(false), category.map(Category::getAmountUnit).orElse(null),
 				() -> this.priceStats.compute(product.getCategoryId(), CategoryPriceStatService.MIN_SAMPLE_COUNT));

@@ -36,6 +36,8 @@ import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
  * 추이({@link #countTrend})는 지표 정의 초안 3.4절을 따른다. 칸 나누기(Asia/Seoul 날짜·월요일 시작 주)와 칸별 첫 조회 시각도 SQL에서 구한다.
  * 고객군({@link #countSegments})은 core와 같은 산식을 이벤트 행의 {@code ageGroup}·{@code gender}(기록 시점 값)별로 센다.
  * 수집 점검({@link #countBuyersWithoutView}, ROC-138)은 기간 안 조회 없이 구매한 고유 소비자를 센다.
+ * 카테고리 비교({@link #countCategoryBaseline}, ROC-199)는 같은 세부 카테고리 비교 상품의 상품별 고유 수를 합한다. 이 SQL만 상품 하나가 아니라 카테고리의 이벤트를
+ * 읽으므로 {@code behaviorEvent ("categoryId", "eventType", "occurredAt")} 인덱스를 탄다.
  */
 @Repository
 public class ProductMetricsQuery {
@@ -177,6 +179,51 @@ public class ProductMetricsQuery {
 			group by grouping sets (("ageGroup", gender), ("ageGroup"), (gender))
 			""";
 
+	/**
+	 * 카테고리 비교(ROC-199, 공통 ADR-049 제안): 같은 세부 카테고리에서 계산 시점 {@code status = 'listed'}인 비교 상품의 상품별 고유 조회자·고유 구매자를 센 뒤
+	 * 유형별로 합한다. 상품 안에서 고유 소비자를 세므로 같은 소비자가 두 상품을 봤으면 두 번 센다(상품별 평균을 합산).
+	 * <ul>
+	 * <li>{@code candidates}: 같은 {@code product."categoryId"}의 진열 중 상품. 기존 상품({@code existing}) 또는 요청 기업이 아닌 기업의 테스트 상품({@code upcoming}).
+	 * 요청 기업의 상품(보고 있는 상품 포함)은 빠진다. 내린 상품(hidden)은 이벤트가 남아 있어도 빠진다.</li>
+	 * <li>{@code perProduct}: 후보 상품의 이벤트만 센다. 이벤트는 카테고리·종류·발생 시각 인덱스({@code behaviorEvent ("categoryId", "eventType",
+	 * "occurredAt")})로 한 번 읽고 후보와 상품 ID로 잇는다. 조건 컬럼에 함수·형 변환을 씌우지 않는다. 이벤트의 {@code categoryId}는 기록 시점의 상품
+	 * 카테고리라 상품의 {@code categoryId}와 같다.</li>
+	 * <li>{@code testCompanies}: 기간 안 고유 조회자가 1명 이상인 테스트 상품의 서로 다른 기업 수. 조회자 없이 구매만 있는 기업은 이 수에 세지 않는다(조회자 합에 기여하지 않아 평균이 한 기업의 값이 되는 것을 막으려는 기준이다).
+	 * 다만 그 기업 상품의 고유 구매자는 {@code testBuyers} 합에 그대로 들어간다(core의 {@code uniqueBuyers}와 같은 방침: 조회 없는 구매도 센다). 그래서 테스트 상품 평균 전환율이 1을 넘을 수 있다. 기업 ID는
+	 * 합계로만 쓰고 돌려주지 않는다.</li>
+	 * <li>행이 없으면 모든 값이 0이다.</li>
+	 * </ul>
+	 */
+	private static final String CATEGORY_BASELINE_SQL = """
+			with candidates as (
+			    select id, "productType", "companyId"
+			    from product
+			    where "categoryId" = :categoryId
+			      and status = 'listed'
+			      and ("productType" = 'existing'
+			           or ("productType" = 'upcoming' and "companyId" <> :companyId))
+			),
+			"perProduct" as (
+			    select c."productType",
+			           c."companyId",
+			           count(distinct e."consumerId") filter (where e."eventType" = 'product_view') as viewers,
+			           count(distinct e."consumerId") filter (where e."eventType" = 'virtual_purchase') as buyers
+			    from "behaviorEvent" e
+			    join candidates c on c.id = e."productId"
+			    where e."categoryId" = :categoryId
+			      and e."eventType" in ('product_view', 'virtual_purchase')
+			      and e."occurredAt" >= :from
+			      and e."occurredAt" < :to
+			    group by e."productId", c."productType", c."companyId"
+			)
+			select coalesce(sum(viewers) filter (where "productType" = 'existing'), 0)::bigint as "existingViewers",
+			       coalesce(sum(buyers) filter (where "productType" = 'existing'), 0)::bigint as "existingBuyers",
+			       coalesce(sum(viewers) filter (where "productType" = 'upcoming'), 0)::bigint as "testViewers",
+			       coalesce(sum(buyers) filter (where "productType" = 'upcoming'), 0)::bigint as "testBuyers",
+			       count(distinct "companyId") filter (where "productType" = 'upcoming' and viewers > 0) as "testCompanies"
+			from "perProduct"
+			""";
+
 	/** {@code grouping("ageGroup", gender)} 값. */
 	private static final int GROUPED_BY_BOTH = 0;
 
@@ -253,6 +300,23 @@ public class ProductMetricsQuery {
 		}, productId, utc(fromInclusive), utc(toExclusive));
 	}
 
+	/**
+	 * 같은 세부 카테고리 비교 상품의 상품별 고유 수 합(ROC-199). 비교 상품의 정의는 {@link #CATEGORY_BASELINE_SQL}에 있다. 개인 단위 값과 상품·기업별 값은 돌려주지
+	 * 않는다.
+	 * @param categoryId 보고 있는 상품의 세부 카테고리({@code product.categoryId})
+	 * @param companyId 요청 기업. 이 기업의 테스트 상품은 비교에서 뺀다
+	 * @param fromInclusive 이 시각 이상
+	 * @param toExclusive 이 시각 미만
+	 */
+	public CategoryBaselineCounts countCategoryBaseline(int categoryId, UUID companyId, Instant fromInclusive,
+			Instant toExclusive) {
+		CategoryBaselineCounts counts = this.namedJdbc.queryForObject(CATEGORY_BASELINE_SQL,
+				categoryBaselineParameters(categoryId, companyId, fromInclusive, toExclusive),
+				(rs, rowNum) -> new CategoryBaselineCounts(rs.getLong("existingViewers"), rs.getLong("existingBuyers"),
+						rs.getLong("testViewers"), rs.getLong("testBuyers"), rs.getLong("testCompanies")));
+		return Objects.requireNonNull(counts);
+	}
+
 	static String coreSql() {
 		return CORE_SQL;
 	}
@@ -263,6 +327,16 @@ public class ProductMetricsQuery {
 
 	static String trendSql() {
 		return TREND_SQL;
+	}
+
+	static String categoryBaselineSql() {
+		return CATEGORY_BASELINE_SQL;
+	}
+
+	static Map<String, Object> categoryBaselineParameters(int categoryId, UUID companyId, Instant fromInclusive,
+			Instant toExclusive) {
+		return Map.of("categoryId", categoryId, "companyId", companyId, "from", utc(fromInclusive), "to",
+				utc(toExclusive));
 	}
 
 	static String buyersWithoutViewSql() {
@@ -314,6 +388,22 @@ public class ProductMetricsQuery {
 		public boolean hasEvents() {
 			return this.views > 0 || this.purchases > 0;
 		}
+
+	}
+
+	/**
+	 * 카테고리 비교 상품의 상품별 고유 수 합(ROC-199). 기업·상품별 값은 없다.
+	 * @param existingViewers 기존 상품의 상품별 고유 조회자({@code product_view}) 합
+	 * @param existingBuyers 기존 상품의 상품별 고유 구매자({@code virtual_purchase}) 합
+	 * @param testViewers 요청 기업이 아닌 기업 테스트 상품의 상품별 고유 조회자 합
+	 * @param testBuyers 같은 테스트 상품의 상품별 고유 구매자 합
+	 * @param testCompanies 기간 안 고유 조회자가 1명 이상인 테스트 상품의 서로 다른 기업 수. 2곳 미만이면 테스트 상품 평균을 내지 않는다
+	 */
+	public record CategoryBaselineCounts(long existingViewers, long existingBuyers, long testViewers, long testBuyers,
+			long testCompanies) {
+
+		/** 비교 상품에 이벤트가 없을 때. */
+		public static final CategoryBaselineCounts NONE = new CategoryBaselineCounts(0, 0, 0, 0, 0);
 
 	}
 

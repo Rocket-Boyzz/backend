@@ -29,6 +29,10 @@ final class JudgementLabels {
 
 	static final String TARGET_CARD = "핵심 타깃";
 
+	static final String CATEGORY_CARD = "카테고리 대비 반응";
+
+	static final String PRICE_CARD = "가격 검토 방향";
+
 	private static final DateTimeFormatter WEEK_NAME = DateTimeFormatter.ISO_LOCAL_DATE;
 
 	private JudgementLabels() {
@@ -128,6 +132,85 @@ final class JudgementLabels {
 	private static String targetConditions(KeyTargetRule rule, BigDecimal overallRate) {
 		return "조회자 " + rule.minViewers() + "명 이상, 전체 전환율 대비 " + rule.lift().stripTrailingZeros().toPlainString()
 				+ "배 이상, 95% 구간 하한이 전체 전환율(" + percent(overallRate) + "%)";
+	}
+
+	// ===== 카테고리 대비 반응(ROC-199) =====
+
+	/** 카테고리 대비 판정을 보류한 이유. 문장이 다르다. */
+	enum CategoryHold {
+
+		/** 카테고리 비교가 없다(세부 카테고리가 아니거나 카테고리가 없음, 고른 기간이 운영 기간과 겹치지 않음). */
+		NO_BASELINE,
+		/** 이 상품의 고유 조회자가 소표본이다. */
+		PRODUCT_SMALL,
+		/** 기존 상품의 고유 조회자 합이 소표본이거나 0명이다. */
+		BASELINE_SMALL
+
+	}
+
+	static String categoryLabel(CategoryBaselineRule.Code code) {
+		return switch (code) {
+			case HIGHER -> "높음";
+			case LOWER -> "낮음";
+			case SIMILAR -> "비슷";
+			case INSUFFICIENT -> "판정 보류";
+		};
+	}
+
+	/**
+	 * 판정한 경우의 근거. 이 상품 전환율과 95% 구간, 기존 상품 평균은 모두 응답 값이다(퍼센트는 응답 0~1 값 × 100 소수 첫째 자리).
+	 * @param productRate 이 상품 전환율({@code conversionRate})
+	 * @param interval 이 상품 전환율의 95% 구간({@code conversionInterval})
+	 * @param baselineRate 기존 상품 평균({@code categoryBaseline.conversionRate})
+	 */
+	static String categoryBasis(CategoryBaselineRule.Code code, BigDecimal productRate, WilsonInterval interval,
+			BigDecimal baselineRate) {
+		String product = "이 상품 전환율 " + percent(productRate) + "%의 95% 구간(" + percent(interval.roundedLower()) + "~"
+				+ percent(interval.roundedUpper()) + "%)";
+		String baseline = "같은 카테고리 기존 상품 평균(" + percent(baselineRate) + "%)";
+		return switch (code) {
+			case HIGHER -> product + " 하한이 " + baseline + "보다 높습니다.";
+			case LOWER -> product + " 상한이 " + baseline + "보다 낮습니다.";
+			case SIMILAR -> product + "이 " + baseline + "과 겹쳐 높고 낮음을 판정하지 않습니다.";
+			case INSUFFICIENT -> throw new IllegalArgumentException("판정 보류의 근거는 categoryHoldBasis로 만든다");
+		};
+	}
+
+	static String categoryHoldBasis(CategoryHold reason, int smallSampleViewers) {
+		return switch (reason) {
+			case NO_BASELINE -> "같은 세부 카테고리의 기존 상품 평균을 낼 수 없어 판정하지 않습니다.";
+			case PRODUCT_SMALL -> "이 상품의 고유 조회자가 " + smallSampleViewers + "명 미만이라 판정하지 않습니다.";
+			case BASELINE_SMALL -> "같은 카테고리 기존 상품의 고유 조회자가 " + smallSampleViewers + "명 미만이라 판정하지 않습니다.";
+		};
+	}
+
+	// ===== 가격 검토 방향(ROC-199) =====
+
+	static String priceLabel(PriceCheckRule.Code code) {
+		return switch (code) {
+			case CHECK_PRICE -> "가격 먼저 점검";
+			case NO_SIGNAL -> "점검 신호 없음";
+			case INSUFFICIENT -> "판정 보류";
+		};
+	}
+
+	/**
+	 * @param category 카테고리 대비 판정
+	 * @param diffRate 가격 위치의 {@code diffRate}(응답 값). 가격 위치가 없으면 {@code null}
+	 * @param minDiffRate 설정 점검 기준(0.15)
+	 */
+	static String priceBasis(PriceCheckRule.Code code, CategoryBaselineRule.Code category, BigDecimal diffRate,
+			BigDecimal minDiffRate) {
+		String threshold = "점검 기준 " + minDiffRate.movePointRight(2).stripTrailingZeros().toPlainString() + "%";
+		return switch (code) {
+			case CHECK_PRICE -> "카테고리 대비 반응이 낮고, 카테고리 중앙값 대비 가격 차이 " + percent(diffRate) + "%가 " + threshold
+					+ " 이상이라 가격을 먼저 점검해 볼 수 있습니다.";
+			case NO_SIGNAL -> (category == CategoryBaselineRule.Code.LOWER)
+					? "카테고리 대비 반응은 낮지만 카테고리 중앙값 대비 가격 차이 " + percent(diffRate) + "%가 " + threshold + " 미만입니다."
+					: "카테고리 대비 반응이 낮지 않아 가격 점검 신호가 없습니다.";
+			case INSUFFICIENT -> (category == CategoryBaselineRule.Code.INSUFFICIENT)
+					? "카테고리 대비 반응을 판정하지 않아 가격 방향도 판정하지 않습니다." : "카테고리 가격 위치를 낼 수 없어 판정하지 않습니다.";
+		};
 	}
 
 	/**

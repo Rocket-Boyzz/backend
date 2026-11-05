@@ -20,6 +20,9 @@ public final class ConversionRate {
 	/** 소수 셋째 자리까지. */
 	static final int SCALE = 3;
 
+	/** 배수는 소수 둘째 자리까지(ai 명세 값 규칙). */
+	static final int TIMES_SCALE = 2;
+
 	private ConversionRate() {
 	}
 
@@ -48,6 +51,14 @@ public final class ConversionRate {
 	 */
 	static BigDecimal rounded(BigDecimal numerator, BigDecimal denominator) {
 		return plain(numerator.divide(denominator, SCALE, RoundingMode.HALF_UP));
+	}
+
+	/**
+	 * 정확한 분수 numerator ÷ denominator를 배수로 반올림한다(소수 둘째 자리 HALF_UP 한 번, 끝 0 제거, 지수 표기 없음). 카테고리 비교 {@code ratio}
+	 * (이 상품 전환율 ÷ 기존 상품 평균, ROC-199)가 쓴다. 배수의 자릿수는 ai 명세의 값 규칙(배수 소수 둘째 자리, ADR-037 {@code times})과 같다.
+	 */
+	static BigDecimal times(BigDecimal numerator, BigDecimal denominator) {
+		return plain(numerator.divide(denominator, TIMES_SCALE, RoundingMode.HALF_UP));
 	}
 
 	private static BigDecimal plain(BigDecimal rounded) {

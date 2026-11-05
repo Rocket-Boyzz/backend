@@ -111,7 +111,7 @@ class ProductJudgementsApiTests {
 		String body = okBody(metrics(owned, "unit", "week"));
 
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed")).containsOnlyKeys("conversionInterval",
-				"previous", "impression", "pricePosition", "sample", "trendIntervals", "segmentIntervals",
+				"previous", "impression", "pricePosition", "categoryBaseline", "sample", "trendIntervals", "segmentIntervals",
 				"keyTargetGroups", "judgements");
 		// 이 시나리오의 상품은 대분류 카테고리·중량 없음이라 가격 위치를 낼 수 없다(ProductPricePositionApiTests)
 		assertThat((Object) JsonPath.read(body, "$.proposed.pricePosition")).isNull();
@@ -142,16 +142,20 @@ class ProductJudgementsApiTests {
 		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueImpressed")).isEqualTo(500);
 		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("0.54");
 
-		assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].key")).containsExactly("sample", "trend",
-				"target");
+		assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].key")).containsExactly("sample",
+				"category", "trend", "target", "price");
 		assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].label")).containsExactly("표본 충분도",
-				"기간 추이", "핵심 타깃");
-		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[1]")).isEqualTo(Map.of("key",
+				"카테고리 대비 반응", "기간 추이", "핵심 타깃", "가격 검토 방향");
+		// 이 시나리오의 상품은 대분류 카테고리라 카테고리 비교가 없고, 카테고리·가격 카드는 판정 보류다(ProductCategoryBaselineApiTests)
+		assertThat((Object) JsonPath.read(body, "$.proposed.categoryBaseline")).isNull();
+		assertThat((String) JsonPath.read(body, "$.proposed.judgements[1].judgement.code")).isEqualTo("insufficient");
+		assertThat((String) JsonPath.read(body, "$.proposed.judgements[4].judgement.code")).isEqualTo("insufficient");
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[2]")).isEqualTo(Map.of("key",
 				"trend", "label", "기간 추이", "judgement", Map.of("code", "rising", "tone", "positive", "label", "상승"),
 				"basis", RISING_BASIS));
-		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[2].judgement"))
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[3].judgement"))
 			.isEqualTo(Map.of("code", "candidates", "tone", "positive", "label", "후보 2개"));
-		assertThat((String) JsonPath.read(body, "$.proposed.judgements[2].basis"))
+		assertThat((String) JsonPath.read(body, "$.proposed.judgements[3].basis"))
 			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.0%)보다 높습니다.");
 		assertThat((String) JsonPath.read(body, "$.proposed.judgements[0].basis"))
 			.isEqualTo("고른 기간의 고유 조회자 270명입니다. 30명 미만은 판정 보류, 30명 이상 100명 미만은 예비, 100명 이상은 판정 가능입니다.");
@@ -168,9 +172,9 @@ class ProductJudgementsApiTests {
 
 		assertThat((List<Object>) JsonPath.read(daily, "$.trend")).hasSize(21);
 		assertThat((List<Object>) JsonPath.read(daily, "$.proposed.trendIntervals")).hasSize(21);
-		assertThat((Map<String, Object>) JsonPath.read(daily, "$.proposed.judgements[1]"))
-			.isEqualTo(JsonPath.read(weekly, "$.proposed.judgements[1]"));
-		assertThat((String) JsonPath.read(daily, "$.proposed.judgements[1].basis")).isEqualTo(RISING_BASIS);
+		assertThat((Map<String, Object>) JsonPath.read(daily, "$.proposed.judgements[2]"))
+			.isEqualTo(JsonPath.read(weekly, "$.proposed.judgements[2]"));
+		assertThat((String) JsonPath.read(daily, "$.proposed.judgements[2].basis")).isEqualTo(RISING_BASIS);
 		// 일 단위의 직전 칸 = 11-10(마지막 칸 11-11의 전날)
 		assertThat((Integer) JsonPath.read(daily, "$.proposed.previous.uniqueViewers")).isEqualTo(150);
 		assertThat((Integer) JsonPath.read(daily, "$.proposed.previous.uniqueBuyers")).isEqualTo(70);
@@ -186,9 +190,9 @@ class ProductJudgementsApiTests {
 
 		String body = okBody(metrics(owned, "from", "2026-10-25", "to", "2026-11-02", "unit", "day"));
 
-		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[1].judgement"))
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[2].judgement"))
 			.isEqualTo(Map.of("code", "rising", "tone", "positive", "label", "상승"));
-		assertThat((String) JsonPath.read(body, "$.proposed.judgements[1].basis")).isEqualTo(
+		assertThat((String) JsonPath.read(body, "$.proposed.judgements[2].basis")).isEqualTo(
 				"첫 주(2026-10-19 주) 25.0%(18.1~33.4%)보다 마지막 주(2026-11-02 주) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.");
 	}
 
@@ -204,14 +208,14 @@ class ProductJudgementsApiTests {
 		String oneWeekBody = okBody(metrics(oneWeek, "from", "2026-11-09", "to", "2026-11-11"));
 		String smallBody = okBody(metrics(small, "unit", "week"));
 
-		assertThat((String) JsonPath.read(oneWeekBody, "$.proposed.judgements[1].judgement.code"))
+		assertThat((String) JsonPath.read(oneWeekBody, "$.proposed.judgements[2].judgement.code"))
 			.isEqualTo("not_comparable");
-		assertThat((String) JsonPath.read(smallBody, "$.proposed.judgements[1].judgement.code"))
+		assertThat((String) JsonPath.read(smallBody, "$.proposed.judgements[2].judgement.code"))
 			.isEqualTo("insufficient");
 		// 상품 전체 20명: 표본 판정 보류, 핵심 타깃 판정 보류
 		assertThat((Map<String, Object>) JsonPath.read(smallBody, "$.proposed.sample.judgement"))
 			.isEqualTo(Map.of("code", "insufficient", "tone", "caution", "label", "판정 보류"));
-		assertThat((String) JsonPath.read(smallBody, "$.proposed.judgements[2].basis"))
+		assertThat((String) JsonPath.read(smallBody, "$.proposed.judgements[3].basis"))
 			.isEqualTo("고른 기간의 고유 조회자가 30명 미만이라 고객군 결론을 내리지 않습니다.");
 		assertThat((List<String>) JsonPath.read(smallBody, "$.proposed.keyTargetGroups")).isEmpty();
 	}
@@ -234,7 +238,7 @@ class ProductJudgementsApiTests {
 				assertThat((List<Object>) JsonPath.read(body, "$.proposed." + array)).as(array).isEmpty();
 			}
 			assertThat((List<String>) JsonPath.read(body, "$.proposed.judgements[*].judgement.code"))
-				.containsExactly("insufficient", "insufficient", "insufficient");
+				.containsExactly("insufficient", "insufficient", "insufficient", "insufficient", "insufficient");
 			assertThat((String) JsonPath.read(body, "$.proposed.sample.judgement.code")).isEqualTo("insufficient");
 		}
 		// 노출만 있으면 데이터 없음이지만 고유 노출자는 센다(조회 0명이라 조회율 0)

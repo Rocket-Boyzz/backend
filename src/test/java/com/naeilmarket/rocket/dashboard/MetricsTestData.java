@@ -284,6 +284,21 @@ public class MetricsTestData {
 				""", UUID.class, categoryId, price, imageId, totalAmount, amountUnit);
 	}
 
+	/**
+	 * 그 카테고리의 진열 중인 기존 상품(existing)을 이벤트를 넣을 수 있는 {@link TestProduct}로 돌려준다(카테고리 비교, ROC-199). 중량이 없어
+	 * 가격 통계 표본에는 들어가지 않는다.
+	 */
+	public TestProduct insertExistingTestProduct(int categoryId) {
+		UUID id = insertExistingProduct(categoryId, PRICE, null, null);
+		String name = this.jdbc.queryForObject("select name from product where id = ?", String.class, id);
+		return new TestProduct(id, categoryId, name);
+	}
+
+	/** 카테고리 이름. 카테고리 비교 응답의 {@code categoryName}과 맞춰 볼 때 쓴다. */
+	public String categoryName(int categoryId) {
+		return this.jdbc.queryForObject("select name from category where id = ?", String.class, categoryId);
+	}
+
 	private int insertCategory(Integer parentCategoryId, int depth, String amountUnit) {
 		return this.jdbc.queryForObject("""
 				insert into category ("parentCategoryId", depth, name, "amountUnit") values (?, ?, ?, ?) returning id

@@ -7,18 +7,19 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.CategoryBaseline;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.GroupInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Impression;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Interval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Judgement;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
-import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Previous;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Sample;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.SegmentPoint;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TestProductsBaseline;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
 
@@ -43,6 +44,10 @@ public class ProposedMetricsBuilder {
 
 	static final String TARGET_KEY = "target";
 
+	static final String CATEGORY_KEY = "category";
+
+	static final String PRICE_KEY = "price";
+
 	/** 핵심 타깃 판정 코드: 상품 전체가 소표본 / 후보 없음 / 후보 있음. */
 	static final String TARGET_INSUFFICIENT = "insufficient";
 
@@ -56,43 +61,114 @@ public class ProposedMetricsBuilder {
 
 	private final KeyTargetRule keyTarget;
 
+	private final CategoryBaselineRule categoryBaselineRule;
+
+	private final PriceCheckRule priceCheck;
+
 	/**
 	 * @param judgeableViewers 판정 가능 최소 고유 조회자. 소표본 기준보다 커야 한다({@link SampleStageRule})
 	 * @param keyTargetLift 핵심 타깃 상대 반응 최소 배수. 1 이상이어야 한다({@link KeyTargetRule})
+	 * @param priceCheckDiffRate 가격 먼저 점검의 가격 차이 기준 비율. 0 이상이어야 한다({@link PriceCheckRule})
 	 */
 	public ProposedMetricsBuilder(SmallSampleRule smallSample,
 			@Value("${rocket.dashboard.judgeable-viewers}") int judgeableViewers,
-			@Value("${rocket.dashboard.key-target-lift}") BigDecimal keyTargetLift) {
+			@Value("${rocket.dashboard.key-target-lift}") BigDecimal keyTargetLift,
+			@Value("${rocket.dashboard.price-check-diff-rate}") BigDecimal priceCheckDiffRate) {
 		this.smallSample = smallSample;
 		this.sampleStage = new SampleStageRule(smallSample, judgeableViewers);
 		this.keyTarget = new KeyTargetRule(smallSample, keyTargetLift);
+		this.categoryBaselineRule = new CategoryBaselineRule(smallSample);
+		this.priceCheck = new PriceCheckRule(priceCheckDiffRate);
 	}
 
 	/**
 	 * @param counts 상품 전체 원값. 데이터 없음이면 {@link CoreCounts#hasEvents()}가 {@code false}다
 	 * @param previousCounts 직전 칸({@code trend}의 끝에서 두 번째 칸)의 날짜 범위를 기간으로 센 원값. {@code previous.viewRate}에만 쓴다(고유 노출자·노출과
 	 * 조회가 모두 있는 소비자). 직전 칸이 없으면({@code trend}가 2칸 미만) 세지 않으므로 {@link CoreCounts#NONE}이다
+	 * @param comparison 같은 세부 카테고리 비교 상품의 합({@link ProductMetricsService}). 세부 카테고리가 아니거나 카테고리가 없거나 고른 기간이 운영 기간과
+	 * 겹치지 않아 비교할 수 없으면 {@code null}
 	 * @param trend 응답 {@code trend}(요청 {@code unit}). 데이터 없음이면 빈 배열
 	 * @param weekTrend 같은 기간의 주 칸 추이(요청이 주 단위면 {@code trend}와 같다). 데이터 없음이면 빈 배열
 	 * @param segments 응답 {@code segments}. 데이터 없음이면 {@link Segments#EMPTY}
-	 * @param pricePosition 가격 위치({@link PricePositionCalculator}). 조회 기간과 관계없이 그대로 싣는다. 낼 수 없으면 {@code null}
+	 * @param price 가격 위치와 그 정확한 분수({@link PricePositionCalculator}). 조회 기간과 관계없이 가격 위치를 그대로 싣는다. 낼 수 없으면 {@code null}
 	 */
-	public Proposed build(CoreCounts counts, CoreCounts previousCounts, List<TrendPoint> trend,
-			List<TrendPoint> weekTrend, Segments segments, PricePosition pricePosition) {
+	public Proposed build(CoreCounts counts, CoreCounts previousCounts, CategoryComparison comparison,
+			List<TrendPoint> trend, List<TrendPoint> weekTrend, Segments segments, PriceReading price) {
 		Interval conversionInterval = interval(WilsonInterval.of(counts.uniqueBuyers(), counts.uniqueViewers()));
 		SampleStage stage = this.sampleStage.stage(counts.uniqueViewers());
 		Judgement sampleJudgement = judgement(stage.code(), stage.tone(), JudgementLabels.sampleLabel(stage));
 		Sample sample = new Sample(sampleJudgement, JudgementLabels.sampleLongLabel(stage, this.sampleStage),
 				sampleJudgement.label());
 		List<String> keyTargetGroups = keyTargetGroups(counts, segments);
+		CategoryBaselineRule.Code categoryCode = categoryCode(counts, comparison);
+		CategoryBaseline categoryBaseline = categoryBaseline(counts, comparison, categoryCode);
 
 		List<JudgementCard> judgements = List.of(
 				new JudgementCard(SAMPLE_KEY, JudgementLabels.SAMPLE_CARD, sampleJudgement,
 						JudgementLabels.sampleBasis(counts.uniqueViewers(), this.sampleStage)),
-				trendCard(counts, weekTrend), targetCard(counts, keyTargetGroups));
+				categoryCard(counts, comparison, categoryCode), trendCard(counts, weekTrend),
+				targetCard(counts, keyTargetGroups), priceCard(categoryCode, price));
 
-		return new Proposed(conversionInterval, previous(trend, previousCounts), impression(counts), pricePosition,
-				sample, trendIntervals(trend), segmentIntervals(segments), keyTargetGroups, judgements);
+		return new Proposed(conversionInterval, previous(trend, previousCounts), impression(counts),
+				(price != null) ? price.position() : null, categoryBaseline, sample, trendIntervals(trend),
+				segmentIntervals(segments), keyTargetGroups, judgements);
+	}
+
+	/** 카테고리 대비 판정 코드. 카테고리 비교가 없으면 판정 보류다. */
+	private CategoryBaselineRule.Code categoryCode(CoreCounts counts, CategoryComparison comparison) {
+		if (comparison == null) {
+			return CategoryBaselineRule.Code.INSUFFICIENT;
+		}
+		return this.categoryBaselineRule.judge(counts.uniqueViewers(), counts.uniqueBuyers(),
+				comparison.existing().uniqueViewers(), comparison.existing().uniqueBuyers());
+	}
+
+	/** 카테고리 비교 값. 비교할 수 없으면(comparison null) {@code null}이다. 기존 평균의 조회자가 0명이어도 객체는 있고 값만 비어 있다. */
+	private CategoryBaseline categoryBaseline(CoreCounts counts, CategoryComparison comparison,
+			CategoryBaselineRule.Code code) {
+		if (comparison == null) {
+			return null;
+		}
+		CategoryComparison.Sums existing = comparison.existing();
+		CategoryComparison.Sums tests = comparison.tests();
+		TestProductsBaseline testProducts = (tests != null)
+				? new TestProductsBaseline(ConversionRate.of(tests.uniqueBuyers(), tests.uniqueViewers()),
+						tests.uniqueViewers(), this.smallSample.isSmallSample(tests.uniqueViewers()))
+				: null;
+		return new CategoryBaseline(comparison.categoryName(),
+				ConversionRate.of(existing.uniqueBuyers(), existing.uniqueViewers()), existing.uniqueViewers(),
+				this.smallSample.isSmallSample(existing.uniqueViewers()),
+				CategoryBaselineRule.ratio(counts.uniqueBuyers(), counts.uniqueViewers(), existing.uniqueBuyers(),
+						existing.uniqueViewers()),
+				judgement(code.code(), code.tone(), JudgementLabels.categoryLabel(code)), testProducts);
+	}
+
+	/** 카테고리 대비 반응 카드. 문장의 값은 응답에 있는 값(이 상품·기존 평균 전환율, 구간)과 설정 기준값만 쓴다. */
+	private JudgementCard categoryCard(CoreCounts counts, CategoryComparison comparison,
+			CategoryBaselineRule.Code code) {
+		Judgement judgement = judgement(code.code(), code.tone(), JudgementLabels.categoryLabel(code));
+		if (code == CategoryBaselineRule.Code.INSUFFICIENT) {
+			JudgementLabels.CategoryHold reason = (comparison == null) ? JudgementLabels.CategoryHold.NO_BASELINE
+					: this.smallSample.isSmallSample(counts.uniqueViewers())
+							? JudgementLabels.CategoryHold.PRODUCT_SMALL : JudgementLabels.CategoryHold.BASELINE_SMALL;
+			return new JudgementCard(CATEGORY_KEY, JudgementLabels.CATEGORY_CARD, judgement,
+					JudgementLabels.categoryHoldBasis(reason, this.smallSample.minViewers()));
+		}
+		// 판정이 있으면 이 상품 조회자가 소표본이 아니라 전환율·구간이 있고, 기존 조회자가 소표본이 아니라 기존 평균이 있다
+		CategoryComparison.Sums existing = comparison.existing();
+		return new JudgementCard(CATEGORY_KEY, JudgementLabels.CATEGORY_CARD, judgement,
+				JudgementLabels.categoryBasis(code, ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()),
+						WilsonInterval.of(counts.uniqueBuyers(), counts.uniqueViewers()),
+						ConversionRate.of(existing.uniqueBuyers(), existing.uniqueViewers())));
+	}
+
+	/** 가격 검토 방향 카드. 가격 평가("비싸다" 응답 비율)는 쓰지 않는다. */
+	private JudgementCard priceCard(CategoryBaselineRule.Code category, PriceReading price) {
+		PriceCheckRule.Code code = this.priceCheck.check(category, price);
+		return new JudgementCard(PRICE_KEY, JudgementLabels.PRICE_CARD,
+				judgement(code.code(), code.tone(), JudgementLabels.priceLabel(code)),
+				JudgementLabels.priceBasis(code, category, (price != null) ? price.position().diffRate() : null,
+						this.priceCheck.minDiffRate()));
 	}
 
 	private JudgementCard trendCard(CoreCounts counts, List<TrendPoint> weekTrend) {
