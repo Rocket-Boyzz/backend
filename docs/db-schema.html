@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V9</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V10</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준)을 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -182,7 +182,7 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
     <section class="block" id="erd">
       <h2>ERD</h2>
-      <p>표 16개의 컬럼과 키, 외래 키 25개를 까마귀발 표기로 그렸습니다. <code>PK</code> 기본 키, <code>FK</code> 외래 키, <code>UK</code> 중복 불가. 선 끝의 <code>||</code>는 정확히 하나, <code>o|</code>는 없거나 하나, <code>o{</code>는 0개 이상, <code>|{</code>는 1개 이상입니다. 그림이 크면 옆으로 밀어서 보세요.</p>
+      <p>표 17개의 컬럼과 키, 외래 키 27개를 까마귀발 표기로 그렸습니다. <code>PK</code> 기본 키, <code>FK</code> 외래 키, <code>UK</code> 중복 불가. 선 끝의 <code>||</code>는 정확히 하나, <code>o|</code>는 없거나 하나, <code>o{</code>는 0개 이상, <code>|{</code>는 1개 이상입니다. 그림이 크면 옆으로 밀어서 보세요.</p>
       <div class="diagram">
 <pre class="mermaid">
 erDiagram
@@ -355,6 +355,19 @@ erDiagram
     uuid resourceId
     timestamptz createdAt
   }
+  aiInsight {
+    uuid id PK
+    uuid companyId FK
+    uuid productId FK
+    date fromDate
+    date toDate
+    text jobId UK
+    text traceId
+    jsonb result
+    timestamptz requestedAt
+    date requestedDate
+    timestamptz completedAt
+  }
   consumer ||--o{ consumerIdentity : "로그인 수단"
   consumer ||--o{ virtualOrder : "주문"
   consumer ||--o{ behaviorEvent : "행동"
@@ -380,6 +393,8 @@ erDiagram
   product ||--o{ virtualOrderItem : "상품"
   product ||--o{ behaviorEvent : "상품"
   virtualOrder |o--o{ behaviorEvent : "구매 주문"
+  company ||--o{ aiInsight : "인사이트 결과"
+  product ||--o{ aiInsight : "인사이트 결과"
 </pre>
       </div>
       <p class="diagram-note"><code>idempotencyRecord</code>는 <code>resourceId</code>가 요청 종류마다 다른 표(<code>productReview</code>·<code>virtualOrder</code>)를 가리켜 외래 키가 없으므로 선 없이 따로 있습니다. 허용 값·CHECK·인덱스는 아래 표 카드에 있습니다.</p>
@@ -398,7 +413,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -594,6 +609,21 @@ const DOMAINS = [
       { n: "resourceId", t: "uuid", nn: 1, d: "처음 요청이 만든 자원. 진열 요청은 productReview.id, 가상 주문은 virtualOrder.id" },
       CREATED("처음 처리한 시각"),
     ], uniques: ["(accountId, requestType, idempotencyKey)"] },
+  ]},
+  { key: "ai", name: "AI 결과", note: "AI 결과는 원칙적으로 저장하지 않고(ADR-007), 인사이트 완료 결과만 예외로 저장합니다(ADR-053).", tables: [
+    { n: "aiInsight", ko: "AI 인사이트 완료 결과", v: "V10", d: "AI 비용을 줄이려고 인사이트 작업의 완료 결과만 저장한다(ADR-007 예외, ADR-053, ROC-203). 같은 기업·상품·기간은 같은 날(KST, 접수 시각 기준) 안에서 이 결과를 다시 쓰고, 날짜가 바뀌면 새로 만든다. 실패한 작업과 AI 입력은 저장하지 않는다.", cols: [
+      ID("결과 ID"),
+      { n: "companyId", t: "uuid", nn: 1, fk: "company", d: "작업을 만든 기업(토큰의 계정 ID). 작업 조회 소유 확인에 쓴다" },
+      { n: "productId", t: "uuid", nn: 1, fk: "product", d: "대상 상품" },
+      { n: "fromDate", t: "date", nn: 1, d: "정규화한 요청 기간 시작일(Asia/Seoul, 포함). AI에 보낸 from과 같다" },
+      { n: "toDate", t: "date", nn: 1, d: "정규화한 요청 기간 종료일(Asia/Seoul, 포함). AI에 보낸 to와 같다" },
+      { n: "jobId", t: "text", nn: 1, uq: 1, d: "AI 서버가 만든 작업 ID. 작업 조회 GET /ai-jobs/{jobId}가 메모리에 없을 때 이 값으로 찾는다" },
+      { n: "traceId", t: "text", d: "실행 추적 ID. AI가 주지 않았으면 NULL" },
+      { n: "result", t: "jsonb", nn: 1, d: "AI가 준 완료 결과 JSON 그대로(작업 조회 응답 result)" },
+      { n: "requestedAt", t: "timestamptz", nn: 1, d: "접수 시각(작업 조회 응답 createdAt)" },
+      { n: "requestedDate", t: "date", nn: 1, d: "requestedAt의 Asia/Seoul 날짜. 같은 날 재사용 기준" },
+      { n: "completedAt", t: "timestamptz", nn: 1, d: "backend가 완료를 처음 본(저장한) 시각" },
+    ], checks: ["fromDate ≤ toDate"], uniques: ["(companyId, productId, fromDate, toDate, requestedDate)"], indexes: ["productId"] },
   ]},
 ];
 
