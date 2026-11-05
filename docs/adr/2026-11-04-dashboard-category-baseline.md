@@ -1,6 +1,6 @@
 # 상품 지표의 카테고리 비교 proposed.categoryBaseline과 판정 카드 category·price: 같은 세부 카테고리 기존·다른 기업 테스트 상품 평균, 가격 먼저 점검
 
-- 상태: 확정 (저장소 결정. 공통 ADR-049·029는 아직 제안이고, 두 ADR이 정하지 않은 항목(응답 필드 이름·판정 코드·문구(임시)·기준값 설정·미정 항목 처리)은 이 ADR에서 정했다)
+- 상태: 확정 (저장소 결정. 공통 ADR-049·029는 아직 제안이고, 두 ADR이 정하지 않은 항목(응답 필드 이름·판정 코드·문구(임시)·기준값 설정·미정 항목 처리)은 이 ADR에서 정했다). 응답 모양에 두 평균의 95% 구간 `conversionInterval`을 더함(→ [2026-11-05-category-baseline-interval.md](2026-11-05-category-baseline-interval.md), ROC-205)
 - 날짜: 2026-11-04
 - 범위: backend
 - 결정한 사람: 문주현
@@ -31,13 +31,15 @@ ADR-029가 정한 것: 카테고리 대비는 상품 윌슨 구간 하한 > 기�
 "categoryBaseline": {
   "categoryName": "파이/케익",
   "conversionRate": 0.2,
+  "conversionInterval": { "lower": 0.133, "upper": 0.289 },
   "uniqueViewers": 100,
   "smallSample": false,
   "ratio": 1.25,
   "judgement": { "code": "similar", "tone": "neutral", "label": "비슷" },
-  "testProducts": { "conversionRate": 0.2, "uniqueViewers": 50, "smallSample": false }
+  "testProducts": { "conversionRate": 0.2, "conversionInterval": { "lower": 0.112, "upper": 0.33 }, "uniqueViewers": 50, "smallSample": false }
 }
 ```
+- `conversionInterval`(두 평균 모두, ROC-205에서 추가): 평균과 같은 합으로 낸 윌슨 95% 구간. 계산·반올림·`null` 규칙과 합으로 내도 되는지에 대한 판단은 [2026-11-05-category-baseline-interval.md](2026-11-05-category-baseline-interval.md).
 - `categoryName`: 보고 있는 상품의 세부 카테고리 이름.
 - `conversionRate`: 기존 상품 평균 = Σ상품별 고유 구매자 ÷ Σ상품별 고유 조회자. 0~1, `ConversionRate`(소수 셋째 자리 HALF_UP 한 번, 끝 0 제거). 기존 상품 Σ고유 조회자가 0이면 `null`(기존 평균을 낼 수 없음).
 - `uniqueViewers`: 기존 상품 Σ고유 조회자. `smallSample`: 이 값이 소표본 기준(설정 `small-sample-viewers`, 30명) 미만이면 `true`(정확히 30명은 `false`). **값은 소표본이어도 싣고 판정만 보류한다.**

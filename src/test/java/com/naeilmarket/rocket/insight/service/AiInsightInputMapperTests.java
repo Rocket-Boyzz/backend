@@ -321,9 +321,10 @@ class AiInsightInputMapperTests {
 	@Test
 	@DisplayName("ROC-199: 테스트 상품 평균·카테고리 이름·기존 조회자 수는 input에 넣지 않는다(ai 명세에 없다)")
 	void testProductsAreNotSent() throws Exception {
-		CategoryBaseline withTests = new CategoryBaseline("파이/케익", new BigDecimal("0.2"), 100, false,
-				new BigDecimal("1.25"), new Judgement("higher", "positive", "높음"),
-				new TestProductsBaseline(new BigDecimal("0.3"), 50, false));
+		CategoryBaseline withTests = new CategoryBaseline("파이/케익", new BigDecimal("0.2"),
+				new Interval(new BigDecimal("0.133"), new BigDecimal("0.289")), 100, false, new BigDecimal("1.25"),
+				new Judgement("higher", "positive", "높음"), new TestProductsBaseline(new BigDecimal("0.3"),
+						new Interval(new BigDecimal("0.184"), new BigDecimal("0.449")), 50, false));
 
 		AiInsightInput input = map(response().categoryBaseline(withTests));
 		String json = JSON.writeValueAsString(input);
@@ -334,8 +335,8 @@ class AiInsightInputMapperTests {
 	}
 
 	private static CategoryBaseline baseline(String rate, String ratio) {
-		return new CategoryBaseline("파이/케익", (rate != null) ? new BigDecimal(rate) : null, (rate != null) ? 100 : 0,
-				rate == null, (ratio != null) ? new BigDecimal(ratio) : null,
+		return new CategoryBaseline("파이/케익", (rate != null) ? new BigDecimal(rate) : null, null,
+				(rate != null) ? 100 : 0, rate == null, (ratio != null) ? new BigDecimal(ratio) : null,
 				new Judgement("insufficient", "neutral", "판정 보류"), null);
 	}
 

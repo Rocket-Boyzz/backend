@@ -70,10 +70,19 @@ class ProductCategoryBaselineApiTests {
 	/** {@link #rawNumberAfter}에 쓰는 응답 원문 앞부분(정규식). */
 	private static final String BASELINE_RATE = "\"categoryBaseline\":\\{\"categoryName\":\"[^\"]*\",\"conversionRate\":";
 
-	private static final String BASELINE_RATIO = BASELINE_RATE
-			+ "[^,]*,\"uniqueViewers\":[0-9]+,\"smallSample\":(?:true|false),\"ratio\":";
+	/** 평균 줄 구간({@code conversionInterval}). {@code null}이거나 {@code {lower, upper}}다. */
+	private static final String INTERVAL = "(?:null|\\{\"lower\":[^,]*,\"upper\":[^}]*\\})";
+
+	private static final String BASELINE_INTERVAL_UPPER = BASELINE_RATE
+			+ "[^,]*,\"conversionInterval\":\\{\"lower\":[^,]*,\"upper\":";
+
+	private static final String BASELINE_RATIO = BASELINE_RATE + "[^,]*,\"conversionInterval\":" + INTERVAL
+			+ ",\"uniqueViewers\":[0-9]+,\"smallSample\":(?:true|false),\"ratio\":";
 
 	private static final String TEST_PRODUCTS_RATE = "\"testProducts\":\\{\"conversionRate\":";
+
+	private static final String TEST_PRODUCTS_INTERVAL_UPPER = TEST_PRODUCTS_RATE
+			+ "[^,]*,\"conversionInterval\":\\{\"lower\":[^,]*,\"upper\":";
 
 	private static final int CATEGORY_CARD = 1;
 
@@ -141,8 +150,8 @@ class ProductCategoryBaselineApiTests {
 		String body = okBody(metrics(owned, "from", "2026-10-23", "to", "2026-10-23"));
 
 		Map<String, Object> baseline = JsonPath.read(body, "$.proposed.categoryBaseline");
-		assertThat(baseline).containsOnlyKeys("categoryName", "conversionRate", "uniqueViewers", "smallSample", "ratio",
-				"judgement", "testProducts");
+		assertThat(baseline).containsOnlyKeys("categoryName", "conversionRate", "conversionInterval", "uniqueViewers",
+				"smallSample", "ratio", "judgement", "testProducts");
 		assertThat(baseline).containsEntry("categoryName", this.data.categoryName(categoryId))
 			.containsEntry("uniqueViewers", 100)
 			.containsEntry("smallSample", false);
@@ -153,10 +162,17 @@ class ProductCategoryBaselineApiTests {
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.categoryBaseline.judgement"))
 			.isEqualTo(Map.of("code", "similar", "tone", "neutral", "label", "비슷"));
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.categoryBaseline.testProducts"))
-			.containsOnlyKeys("conversionRate", "uniqueViewers", "smallSample")
+			.containsOnlyKeys("conversionRate", "conversionInterval", "uniqueViewers", "smallSample")
 			.containsEntry("uniqueViewers", 50)
 			.containsEntry("smallSample", false);
 		assertThat(rawNumberAfter(body, TEST_PRODUCTS_RATE)).isEqualTo("0.2");
+		// ROC-205: 평균 줄의 95% 구간은 합한 값(구매자 합 ÷ 조회자 합)의 윌슨 구간이다. 이 상품 구간과 같은 반올림(끝의 0 제거)
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.categoryBaseline.conversionInterval"))
+			.isEqualTo(Map.of("lower", 0.133, "upper", 0.289));
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.categoryBaseline.testProducts.conversionInterval"))
+			.isEqualTo(Map.of("lower", 0.112, "upper", 0.33));
+		assertThat(rawNumberAfter(body, BASELINE_INTERVAL_UPPER)).isEqualTo("0.289");
+		assertThat(rawNumberAfter(body, TEST_PRODUCTS_INTERVAL_UPPER)).isEqualTo("0.33");
 		// 상품 개수·상품별 값·개인 단위 값은 없다
 		assertThat(body).doesNotContain("productCount").doesNotContain("\"comparison\"");
 	}
@@ -184,6 +200,9 @@ class ProductCategoryBaselineApiTests {
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.categoryBaseline")).containsKey("testProducts");
 		assertThat((Integer) JsonPath.read(body, "$.proposed.categoryBaseline.uniqueViewers")).isEqualTo(60);
 		assertThat(rawNumberAfter(body, BASELINE_RATE)).isEqualTo("0.1");
+		// ROC-205: testProducts가 null이어도 기존 평균 구간은 있다(6/60)
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.categoryBaseline.conversionInterval"))
+			.isEqualTo(Map.of("lower", 0.047, "upper", 0.201));
 	}
 
 	@Test
@@ -321,6 +340,7 @@ class ProductCategoryBaselineApiTests {
 		Map<String, Object> baseline = JsonPath.read(body, "$.proposed.categoryBaseline");
 		assertThat(baseline).containsEntry("categoryName", this.data.categoryName(categoryId))
 			.containsEntry("conversionRate", null)
+			.containsEntry("conversionInterval", null)
 			.containsEntry("uniqueViewers", 0)
 			.containsEntry("smallSample", true)
 			.containsEntry("ratio", null)
