@@ -86,7 +86,9 @@ public class SecurityConfig {
 			PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/auth/logout"),
 			// 템플릿 샘플 API
 			PathPatternRequestMatcher.pathPattern("/api/v1/hello/**"),
-			PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/actuator/health/**")));
+			PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/actuator/health/**"),
+			// Prometheus가 토큰 없이 읽는다(공통 ADR-046 결정 7, ROC-105). 외부 차단은 infra(nginx)가 맡는다(ADR-054).
+			PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/actuator/prometheus")));
 
 	@Bean
 	JwtTokenService jwtTokenService(JwtProperties properties) {

@@ -32,7 +32,7 @@ API 명세서 §3 [초안]은 영역별로 비회원·소비자·기업·운영�
   | `/ai-jobs/**` | 33 | 기업 | `FORBIDDEN` |
   | 그 밖의 경로 | - | 로그인한 모든 역할(인증만 확인) | - |
 
-  - 샘플 API(`/hello/**`)와 `GET /actuator/health/**`는 ROC-109 그대로 공개다.
+  - 샘플 API(`/hello/**`)와 `GET /actuator/health/**`는 ROC-109 그대로 공개다. `GET /actuator/prometheus`도 공개다(Prometheus가 토큰 없이 수집, ROC-105·공통 ADR-046 결정 7).
   - 소셜 로그인(#1)·사업자등록번호 확인(#4)은 아직 구현 전이지만 명세 호출자(비회원)대로 공개 경로에 미리 넣었다. 역할 표에 따른 경로 규칙을 한곳(이 Task)에서 정의하기 위해서이고, 핸들러가 없는 동안에는 404라 열어 둬도 노출되는 것이 없다.
 - 403 코드 선택: 역할이 맞지 않으면 공통 `FORBIDDEN`. 단 가상 주문·행동 이벤트 경로는 명세 오류 표대로 `CONSUMER_ONLY`. `AccessDeniedHandler`가 요청 경로로 고르고(`RoleAccessRules.deniedCode`), 이 경로 목록은 역할 규칙과 같은 상수(`CONSUMER_ONLY_PATHS`)를 써서 둘이 어긋나지 않게 한다. 비회원은 ROC-109대로 401 `UNAUTHORIZED`. 모두 공통 오류 형식과 같은 `requestId`로 응답한다.
 - 소유 확인(`Ownership`, 정적 메서드):
@@ -72,6 +72,6 @@ API 명세서 §3 [초안]은 영역별로 비회원·소비자·기업·운영�
 - `POST /auth/logout`(#8)은 명세상 "각 역할"이지만 ROC-109에서 공개로 두었다(쿠키 삭제만 함). 그대로 유지한다.
 - `GET /categories/{id}`처럼 명세에 없는 카테고리 하위 경로는 인증만 확인한다.
 - 운영자가 기업 등록 건·상품을 직접 조회해야 하는 경우(심사 외) 규칙이 없다. 지금은 심사 API(`/operator/**`)로만 본다.
-- `/actuator/info`는 `management.endpoints.web.exposure.include=health,info`로 노출되어 있고, 지금은 로그인한 모든 역할이 볼 수 있다. 노출을 유지할지, 운영자만 볼지, 끌지 정해야 한다.
+- `/actuator/info`는 `management.endpoints.web.exposure.include=health,info,prometheus`(prometheus는 ROC-105)로 노출되어 있고, 지금은 로그인한 모든 역할이 볼 수 있다. 노출을 유지할지, 운영자만 볼지, 끌지 정해야 한다.
 - 소유 확인(`Ownership`)은 관례로만 강제된다. 기업·소비자 소유 자원을 다루는 기능 API는 완료 기준에 "다른 기업(소비자)의 토큰으로 요청하면 403이고 응답에 상대 데이터가 없다"는 API 테스트를 넣는다. 자원 조회와 소유 확인을 함께 하는 헬퍼는 기능 API가 생긴 뒤 필요하면 정한다.
 - 오류 코드 이름은 제안이다. ROC-14(공통 오류 코드 목록 확정)에서 확정한다.
