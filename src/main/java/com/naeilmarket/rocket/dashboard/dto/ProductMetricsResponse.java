@@ -189,23 +189,29 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * @param categoryName 세부 카테고리 이름
 	 * @param conversionRate 기존 상품 평균 전환율(0~1, {@link ProductMetricsResponse#conversionRate()}와 같은 반올림). 기존 상품 고유 조회자 합이 0이면
 	 * {@code null}
+	 * @param conversionInterval 기존 상품 평균 전환율의 윌슨 95% 구간(ROC-205). 구매자 합·조회자 합으로 계산하고 {@link Proposed#conversionInterval()}과
+	 * 같은 식·반올림이다. 보여 주기만 하고 판정에는 쓰지 않는다. 조회자 합이 0이면 {@code null}
 	 * @param uniqueViewers 기존 상품의 상품별 고유 조회자 합
 	 * @param smallSample {@code uniqueViewers}가 소표본 기준(설정, 기본 30명) 미만이면 {@code true}. 값은 소표본이어도 싣고 판정만 보류한다
 	 * @param ratio 이 상품 전환율 ÷ 기존 평균(배, 소수 둘째 자리 HALF_UP). 이 상품 조회자 0명이거나 기존 평균이 없거나 0이면 {@code null}
 	 * @param judgement 카테고리 대비 반응 판정(higher·similar·lower·insufficient). 판정 카드 {@code category}와 같은 값
 	 * @param testProducts 다른 기업 테스트 상품 평균. 조회자가 있는 다른 기업의 테스트 상품이 2곳 미만이면 {@code null}
 	 */
-	public record CategoryBaseline(String categoryName, BigDecimal conversionRate, long uniqueViewers,
-			boolean smallSample, BigDecimal ratio, Judgement judgement, TestProductsBaseline testProducts) {
+	public record CategoryBaseline(String categoryName, BigDecimal conversionRate, Interval conversionInterval,
+			long uniqueViewers, boolean smallSample, BigDecimal ratio, Judgement judgement,
+			TestProductsBaseline testProducts) {
 	}
 
 	/**
 	 * 다른 기업 테스트 상품 평균. 보여 주기만 하고 판정에는 쓰지 않는다.
 	 * @param conversionRate 평균 전환율. 고유 조회자 합이 0이면 {@code null}
+	 * @param conversionInterval 평균 전환율의 윌슨 95% 구간(ROC-205, {@link CategoryBaseline#conversionInterval()}과 같은 방식). 고유 조회자 합이
+	 * 0이면 {@code null}
 	 * @param uniqueViewers 상품별 고유 조회자 합
 	 * @param smallSample {@code uniqueViewers}가 소표본 기준 미만이면 {@code true}
 	 */
-	public record TestProductsBaseline(BigDecimal conversionRate, long uniqueViewers, boolean smallSample) {
+	public record TestProductsBaseline(BigDecimal conversionRate, Interval conversionInterval, long uniqueViewers,
+			boolean smallSample) {
 	}
 
 	/**

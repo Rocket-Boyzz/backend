@@ -12,6 +12,7 @@ import com.naeilmarket.rocket.consumer.entity.Gender;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.CategoryBaseline;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.GroupInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Impression;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Interval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Judgement;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
@@ -364,6 +365,23 @@ class ProposedMetricsBuilderTests {
 		assertThat(proposed.categoryBaseline().ratio()).isNull();
 		assertThat(proposed.categoryBaseline().conversionRate().toString()).isEqualTo("0.2");
 		assertThat(proposed.categoryBaseline().judgement().code()).isEqualTo("insufficient");
+		// ROC-205: 이 상품 조회자가 없어도 기존 평균 구간은 기존 상품 합으로 낸다(20/100)
+		assertThat(proposed.categoryBaseline().conversionInterval())
+			.isEqualTo(new Interval(new BigDecimal("0.133"), new BigDecimal("0.289")));
+	}
+
+	@Test
+	@DisplayName("ROC-205: 평균 구간은 구매자 합이 조회자 합보다 많으면 조회자 합으로 잘라 계산하고(이 상품 구간과 같은 임시 규칙), 조회자 합이 0이면 null이다")
+	void categoryBaselineIntervalEdges() {
+		Proposed clamped = this.builder.build(CORE, CoreCounts.NONE, comparison(30, 40), FOUR_WEEKS, FOUR_WEEKS,
+				SEGMENTS, null);
+		Proposed empty = this.builder.build(CORE, CoreCounts.NONE, comparison(0, 0), FOUR_WEEKS, FOUR_WEEKS, SEGMENTS,
+				null);
+
+		assertThat(clamped.categoryBaseline().conversionInterval())
+			.isEqualTo(new Interval(new BigDecimal("0.886"), BigDecimal.ONE));
+		assertThat(empty.categoryBaseline().conversionRate()).isNull();
+		assertThat(empty.categoryBaseline().conversionInterval()).isNull();
 	}
 
 	@Test
@@ -383,8 +401,11 @@ class ProposedMetricsBuilderTests {
 		assertThat(small.conversionRate().toString()).isEqualTo("0.345");
 		assertThat(small.uniqueViewers()).isEqualTo(29);
 		assertThat(small.smallSample()).isTrue();
-		assertThat(large.categoryBaseline().testProducts())
-			.isEqualTo(new TestProductsBaseline(new BigDecimal("0.2"), 50, false));
+		assertThat(large.categoryBaseline().testProducts()).isEqualTo(new TestProductsBaseline(new BigDecimal("0.2"),
+				new Interval(new BigDecimal("0.112"), new BigDecimal("0.33")), 50, false));
+		// ROC-205: 소표본이어도 구간은 낸다(10/29). 판정에 쓰지 않으므로 보류하지 않는다
+		assertThat(small.conversionInterval())
+			.isEqualTo(new Interval(new BigDecimal("0.199"), new BigDecimal("0.527")));
 		// 판정은 기존 상품 평균과만 비교한다(테스트 상품 평균이 달라도 같다)
 		assertThat(large.categoryBaseline().judgement()).isEqualTo(new Judgement("higher", "positive", "높음"));
 	}

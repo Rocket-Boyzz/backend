@@ -123,7 +123,11 @@ public class ProposedMetricsBuilder {
 				comparison.existing().uniqueViewers(), comparison.existing().uniqueBuyers());
 	}
 
-	/** 카테고리 비교 값. 비교할 수 없으면(comparison null) {@code null}이다. 기존 평균의 조회자가 0명이어도 객체는 있고 값만 비어 있다. */
+	/**
+	 * 카테고리 비교 값. 비교할 수 없으면(comparison null) {@code null}이다. 기존 평균의 조회자가 0명이어도 객체는 있고 값만 비어 있다.
+	 * 두 평균의 95% 구간(ROC-205)은 평균과 같은 합(Σ상품별 고유 구매자, Σ상품별 고유 조회자)으로 이 상품 구간과 같은 윌슨 식을 쓴다. 보여 주기만
+	 * 하고 판정에는 쓰지 않는다(ADR 2026-11-05-category-baseline-interval).
+	 */
 	private CategoryBaseline categoryBaseline(CoreCounts counts, CategoryComparison comparison,
 			CategoryBaselineRule.Code code) {
 		if (comparison == null) {
@@ -133,10 +137,12 @@ public class ProposedMetricsBuilder {
 		CategoryComparison.Sums tests = comparison.tests();
 		TestProductsBaseline testProducts = (tests != null)
 				? new TestProductsBaseline(ConversionRate.of(tests.uniqueBuyers(), tests.uniqueViewers()),
-						tests.uniqueViewers(), this.smallSample.isSmallSample(tests.uniqueViewers()))
+						interval(WilsonInterval.of(tests.uniqueBuyers(), tests.uniqueViewers())), tests.uniqueViewers(),
+						this.smallSample.isSmallSample(tests.uniqueViewers()))
 				: null;
 		return new CategoryBaseline(comparison.categoryName(),
-				ConversionRate.of(existing.uniqueBuyers(), existing.uniqueViewers()), existing.uniqueViewers(),
+				ConversionRate.of(existing.uniqueBuyers(), existing.uniqueViewers()),
+				interval(WilsonInterval.of(existing.uniqueBuyers(), existing.uniqueViewers())), existing.uniqueViewers(),
 				this.smallSample.isSmallSample(existing.uniqueViewers()),
 				CategoryBaselineRule.ratio(counts.uniqueBuyers(), counts.uniqueViewers(), existing.uniqueBuyers(),
 						existing.uniqueViewers()),
