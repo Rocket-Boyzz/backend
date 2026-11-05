@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.ai.job.service;
 
 import java.time.Clock;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -31,6 +32,8 @@ import com.naeilmarket.rocket.common.security.Ownership;
  * <ul>
  * <li>확인 순서: 기업 아님 403 {@code FORBIDDEN}(경로 규칙이 먼저 거른다) → 작업 없음·보관 기간 지남 404 {@code JOB_NOT_FOUND} → 다른 기업의
  * 작업 403 {@code FORBIDDEN_COMPANY}. 소유 확인은 저장된 작업의 기업 ID와 토큰의 계정 ID로 하고, AI 서버를 부르기 전에 끝낸다.</li>
+ * <li>메모리에 없으면(서버 재시작·보관 기간 지남·상한 정리) 종류별 저장소({@link AiJobProgressHandler#findArchived})에서 찾는다. 지금은 인사이트
+ * 완료 결과만 DB에 있다(ROC-203, 공통 ADR-053). 찾은 작업도 같은 소유 확인을 하고 AI를 부르지 않는다.</li>
  * <li><b>갱신은 조회할 때만 한다</b>(스케줄러 없음). 저장된 작업이 {@code CREATED}·{@code RUNNING}일 때만 {@link AiServerClient#getJob}으로
  * AI에 물어 메모리를 갱신하고, {@code COMPLETED}·{@code FAILED}는 AI를 다시 부르지 않고 메모리 값을 준다.</li>
  * <li>AI 조회가 실패하면(연결·시간 초과·오류 응답) 그 오류를 그대로 전달하고 작업은 바꾸지 않는다. 다음 폴링이 다시 시도한다. 단 AI가 404
@@ -79,9 +82,26 @@ public class AiJobService {
 	 */
 	public StoredAiJob get(AuthenticatedAccount account, String jobId, String requestId) {
 		Ownership.requireCompany(account);
-		StoredAiJob job = this.store.find(jobId).orElseThrow(AiJobService::notFound);
+		Optional<StoredAiJob> stored = this.store.find(jobId);
+		if (stored.isEmpty()) {
+			StoredAiJob archived = findArchived(jobId).orElseThrow(AiJobService::notFound);
+			Ownership.requireOwnedBy(account, archived.companyId());
+			return archived;
+		}
+		StoredAiJob job = stored.get();
 		Ownership.requireOwnedBy(account, job.companyId());
 		return job.isActive() ? refresh(job, requestId) : job;
+	}
+
+	/** 메모리에 없는 작업을 종류별 저장소에서 찾는다(지금은 인사이트 완료 결과만 저장한다, ROC-203). */
+	private Optional<StoredAiJob> findArchived(String jobId) {
+		for (AiJobProgressHandler handler : this.handlers.values()) {
+			Optional<StoredAiJob> archived = handler.findArchived(jobId);
+			if (archived.isPresent()) {
+				return archived;
+			}
+		}
+		return Optional.empty();
 	}
 
 	/**

@@ -197,16 +197,17 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 ## DB 스키마
 
-**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (V7 기준 표 16개, 컬럼 131개, 외래 키 25개. V8 뒤 컬럼 136개, V9 뒤 137개, 저장소의 `docs/db-schema.html`은 V9 반영. ERD, 영역별 표 카드, 표·컬럼 검색)
+**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (V7 기준 표 16개, 컬럼 131개, 외래 키 25개. V8 뒤 컬럼 136개, V9 뒤 137개, V10 뒤 표 17개·컬럼 148개·외래 키 27개. 저장소의 `docs/db-schema.html`은 V10 반영, 링크 페이지는 V9 기준이라 다시 게시가 필요합니다. ERD, 영역별 표 카드, 표·컬럼 검색)
 
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
-- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178), V7은 수정본 핵심 특징 `productRevision.keyFeatures` 추가·`companyDescription` 삭제·`description` 필수(ROC-172), V8은 상품 전체 중량 `productRevision`·`product`의 `totalAmount`·`amountUnit`과 카테고리 단위 `category.amountUnit`(ROC-180), V9는 카테고리 가격 통계 중앙값 `categoryPriceStat.medianPrice`와 상태·가격 CHECK, 가격 칸 설명을 100g(ml)당 기준으로 바꾼 것(ROC-123)입니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178), V7은 수정본 핵심 특징 `productRevision.keyFeatures` 추가·`companyDescription` 삭제·`description` 필수(ROC-172), V8은 상품 전체 중량 `productRevision`·`product`의 `totalAmount`·`amountUnit`과 카테고리 단위 `category.amountUnit`(ROC-180), V9는 카테고리 가격 통계 중앙값 `categoryPriceStat.medianPrice`와 상태·가격 CHECK, 가격 칸 설명을 100g(ml)당 기준으로 바꾼 것(ROC-123), V10은 AI 인사이트 완료 결과 `aiInsight`(ROC-203)입니다.
 - V6은 `hidden`이면 `hiddenAt`이 있어야 한다는 CHECK를 더합니다. 옛 인스턴스가 V6 뒤에 상품을 내리면 CHECK 위반으로 실패하므로, 배포할 때 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-02-product-hidden-at.md`).
 - V7은 `productRevision.companyDescription` 컬럼을 지웁니다. 옛 인스턴스가 V7 뒤에 수정본을 저장하면 없는 컬럼으로 실패하므로, 같은 방식으로 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-03-revision-key-features.md`).
 - V8은 NULL 허용 컬럼만 더해 옛 인스턴스가 실패하지는 않습니다. 다만 옛 인스턴스가 그 사이 저장한 수정본은 전체 중량이 없어 진열 요청 전에 다시 저장해야 하고, 옛 인스턴스가 승인한 상품은 `totalAmount`가 NULL로 남으므로 같은 방식으로 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-03-product-total-amount.md`).
 - V9는 `categoryPriceStat`만 바꾸고 옛 인스턴스는 이 표를 쓰지 않아 함께 떠 있어도 실패하지 않습니다. V9 전에 사람이 넣은 행은 가격 칸이 모두 NULL인 `insufficient` 행만 통과합니다. `ok` 행이나 가격 칸이 하나라도 든 `insufficient` 행이 있으면 새 CHECK 때문에 V9가 실패하고 V8에 머물므로, 행을 지우지 말고 출처를 확인합니다(`docs/adr/2026-11-03-category-price-stats.md`).
+- V10은 새 표 `aiInsight`만 만들고 옛 인스턴스는 이 표를 쓰지 않아 함께 떠 있어도 실패하지 않습니다(`docs/adr/2026-11-05-insight-result-reuse.md`).
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -320,13 +321,22 @@ List<ProductDraft> drafts = draftRepository.findByCompanyId(Ownership.requireCom
 
 결정 기록: `docs/adr/2026-11-04-insight-jobs.md`. 근거는 API 명세서 §11·§12, 공통 ADR-007·013·014·039·040·043(제안).
 
-API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GET /ai-jobs/{jobId}`입니다. 작업 상태·결과는 DB·Redis가 아니라 **backend 서버 메모리**(`ai/job/store/AiJobStore`)에 보관 기간을 두고 임시로 둡니다.
+API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GET /ai-jobs/{jobId}`입니다. 작업 상태·결과는 DB·Redis가 아니라 **backend 서버 메모리**(`ai/job/store/AiJobStore`)에 보관 기간을 두고 임시로 둡니다(인사이트 완료 결과만 예외로 DB에도 저장, 아래 ROC-203).
 
 - **갱신은 조회할 때만 합니다.** 작업 조회 때 저장된 작업이 `CREATED`·`RUNNING`이면 AI 서버를 불러 메모리를 갱신하고, 끝난 작업(`COMPLETED`·`FAILED`)은 AI를 다시 부르지 않습니다. 스케줄러가 없으므로 아무도 조회하지 않은 작업은 AI가 끝냈어도 메모리에서는 진행 중으로 남지만, 같은 키로 다시 접수하면 먼저 갱신해 봅니다.
 - **보관 기간 24시간(접수 시각 기준), 최대 2,000건**(`rocket.ai.jobs.*`, 임시값). 상한을 넘으면 가장 오래된 끝난 작업부터 지우고, 진행 중 작업만으로 꽉 차면 새 접수를 503 `AI_UNAVAILABLE`로 거절합니다. **서버를 재시작하면 작업이 사라지고**(조회는 404 `JOB_NOT_FOUND`), 서버가 둘 이상이면 서버마다 따로입니다(지금은 1대 전제).
-- 같은 기업·상품·기간의 진행 중 작업이 있으면 돌려주기 전에 AI에 한 번 물어 갱신하고(작업 조회와 같은 갱신), 아직 진행 중이면 새로 만들지 않고 같은 `jobId`를 202로 줍니다. 끝났거나 AI가 모르면 새 작업을 만들고, 갱신이 실패(503·504)하면 기존 작업을 그대로 돌려줍니다. 같은 키의 접수만 서로 기다려(키별 잠금) 동시에 와도 AI는 한 번만 부르고, 다른 키의 접수는 서로 기다리지 않습니다. AI가 이미 보관 중인 `jobId`를 주면 덮어쓰지 않고 503 `AI_UNAVAILABLE`입니다.
+- 같은 기업·상품·기간의 진행 중 작업이 있으면 돌려주기 전에 AI에 한 번 물어 갱신하고(작업 조회와 같은 갱신), 아직 진행 중이면 새로 만들지 않고 같은 `jobId`를 202로 줍니다. 끝났거나 AI가 모르면 새 작업을 만들고(오늘 접수해 `COMPLETED`로 끝난 작업은 ROC-203 재사용으로 그 결과를 줌), 갱신이 실패(503·504)하면 기존 작업을 그대로 돌려줍니다. 같은 키의 접수만 서로 기다려(키별 잠금) 동시에 와도 AI는 한 번만 부르고, 다른 키의 접수는 서로 기다리지 않습니다. AI가 이미 보관 중인 `jobId`를 주면 덮어쓰지 않고 503 `AI_UNAVAILABLE`입니다.
 - **운영자 알림**: 작업이 `FAILED`가 된 것을 처음 본 순간 작업당 한 번 ERROR 로그 `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`를 남깁니다(기업·상품·소비자 ID·지표 값 없음). 알림 채널이 정해지면 `AiJobFailureNotifier` 구현만 바꿉니다.
 - 테스트는 가짜 AI 서버(`support/FakeAiServer`, `FakeAiServerConfiguration`)로 AI 서버 요청·응답을 확인합니다. TC-AUTH-009(다른 기업의 인사이트 접수·작업 조회 거부)는 `auth.feature`에 연결돼 있습니다.
+
+## AI 인사이트 결과 저장과 같은 날 재사용 (ROC-203)
+
+결정 기록: `docs/adr/2026-11-05-insight-result-reuse.md`. 근거는 공통 ADR-053(ADR-007의 예외).
+
+- 인사이트 작업이 `COMPLETED`가 된 것을 backend가 처음 보면(작업 조회·같은 키 재접수의 갱신) 결과를 DB `aiInsight`(V10)에 한 번 저장합니다. `FAILED` 작업과 AI 입력은 저장하지 않습니다.
+- 같은 기업·상품·기간(정규화한 `from`·`to`)을 **같은 날(KST, 접수 시각 기준)** 다시 접수하면 AI를 부르지 않고 저장된 `jobId`를 202 `status: "COMPLETED"`로 줍니다. KST 자정이 지나면 새로 만듭니다. 권한·`NO_DATA` 확인은 재사용보다 먼저입니다.
+- `GET /ai-jobs/{jobId}`는 메모리에 없으면(서버 재시작·24시간 지남) DB에서 완료 결과를 찾아 줍니다(작업을 만든 기업만).
+- 진행 중 작업·중복 방지·실패 알림은 위 메모리 보관 규칙 그대로입니다. 접수한 뒤 서버가 재시작되면 그 작업의 완료 결과는 저장되지 않습니다.
 
 ## AI 인사이트 입력 (ROC-187)
 
@@ -429,7 +439,8 @@ src/main/resources/db/migration/
 ├── V6__product_hidden_at.sql                상품 내린 시각 product."hiddenAt"(지표 운영 기간 끝). 기존 hidden 행은 updatedAt으로 채움, status와 함께 CHECK
 ├── V7__product_revision_key_features.sql    수정본 핵심 특징 "keyFeatures" 추가, companyDescription 삭제, description NOT NULL
 ├── V8__product_total_amount.sql             상품 전체 중량 "totalAmount"·"amountUnit"(수정본·상품, NULL 허용·짝 CHECK), 카테고리 단위 category."amountUnit"(아이스크림만 ml)
-└── V9__category_price_stat_median.sql      가격 통계 중앙값 "categoryPriceStat"."medianPrice", ok면 네 가격 NOT NULL·insufficient면 모두 NULL, 25%≤중앙값≤75% CHECK, 100g(ml)당 설명
+├── V9__category_price_stat_median.sql      가격 통계 중앙값 "categoryPriceStat"."medianPrice", ok면 네 가격 NOT NULL·insufficient면 모두 NULL, 25%≤중앙값≤75% CHECK, 100g(ml)당 설명
+└── V10__ai_insight.sql                      AI 인사이트 완료 결과 "aiInsight"(ADR-007 예외·ADR-053). 같은 날 같은 키 한 행, jobId UNIQUE
 
 src/main/resources/content-check/
 └── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)
@@ -483,8 +494,10 @@ src/main/java/com/naeilmarket/rocket/
 │   ├── service/                             소유 확인·진행 중 작업만 AI에 물어 갱신(AiJobService, 종류별 후처리 AiJobProgressHandler), 운영자 알림 지점(AiJobFailureNotifier, 구조화 로그 구현 LoggingAiJobFailureNotifier), 접수·재사용·갱신 INFO 로그 형식(AiJobLog, ROC-118)
 │   └── store/                               메모리 보관소(AiJobStore: 접수 기준 TTL·상한·갱신 규칙, StoredAiJob 사본), 설정 AiJobProperties(rocket.ai.jobs.*)
 ├── insight/                                 AI 인사이트 접수(ROC-186)와 AI 입력(ROC-187). controller/InsightController, dto/InsightAcceptedResponse·AiInsightInput,
-│                                            service/InsightService(확인 순서·기간 정규화·대시보드 계산 한 번·NO_DATA·같은 기업·상품·기간 중복 방지·AI 접수),
-│                                            service/AiInsightInputMapper·InsightMetricNames(대시보드 응답 → AI 입력 input, 지표 이름 상수)
+│                                            service/InsightService(확인 순서·기간 정규화·대시보드 계산 한 번·NO_DATA·같은 날 완료 결과 재사용·같은 기업·상품·기간 중복 방지·AI 접수),
+│                                            service/AiInsightInputMapper·InsightMetricNames(대시보드 응답 → AI 입력 input, 지표 이름 상수),
+│                                            완료 결과 저장(ROC-203): service/InsightResultHandler(첫 COMPLETED 때 저장, 메모리에 없는 작업 DB 조회)·InsightJobTargets(접수한 작업의 상품·기간),
+│                                            persistence/AiInsightRepository·AiInsight("aiInsight" JDBC)
 ├── ideaanalysis/                            1차 아이디어 분석 접수와 네이버 단계(ROC-195, docs/adr/2026-11-04-idea-analysis.md). IdeaAnalysisController·IdeaAnalysisService(접수),
 │                                            IdeaAnalysisProgressHandler(작업 조회 때 WAITING이면 네이버 조회 → naver-results 제출을 스레드풀에 한 번, 완료 결과에 oneLiner·priceStats),
 │                                            NaverResultsCollector·NaverResults(본문), IdeaAnalysisRecords(작업별 메모리 기록), IdeaAnalysisProperties(rocket.idea-analysis.*)

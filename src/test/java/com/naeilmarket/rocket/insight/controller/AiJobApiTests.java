@@ -133,24 +133,23 @@ class AiJobApiTests extends InsightApiTestBase {
 	// ===== 끝난 뒤 재접수 =====
 
 	@Test
-	@DisplayName("ROC-186: 작업이 COMPLETED·FAILED로 끝난 뒤 같은 기업·상품·기간을 접수하면 새 작업을 만든다")
-	void submitAfterFinishCreatesNewJob() throws Exception {
+	@DisplayName("ROC-186·203: FAILED로 끝난 뒤 같은 기업·상품·기간을 접수하면 새 작업을 만들고, COMPLETED로 끝난 뒤 같은 날 접수하면 그 작업을 준다(ADR-053)")
+	void submitAfterFinish() throws Exception {
 		Accepted first = accepted();
-		aiJobIs(first.jobId(), "COMPLETED", ",\"traceId\":\"run-1\",\"result\":" + RESULT);
-		assertThat(text(getJob(first.owned().token(), first.jobId()), "$.status")).isEqualTo("COMPLETED");
+		aiJobIs(first.jobId(), "FAILED", ",\"error\":{\"code\":\"AI_UNAVAILABLE\",\"message\":\"실패\",\"details\":{}}");
+		assertThat(text(getJob(first.owned().token(), first.jobId()), "$.status")).isEqualTo("FAILED");
 
 		String second = newJobId();
 		aiAccepts(second);
 		assertThat(acceptedJobId(submit(first.owned(), PERIOD))).isEqualTo(second);
-		aiJobIs(second, "FAILED", ",\"error\":{\"code\":\"AI_UNAVAILABLE\",\"message\":\"실패\",\"details\":{}}");
-		assertThat(text(getJob(first.owned().token(), second), "$.status")).isEqualTo("FAILED");
+		aiJobIs(second, "COMPLETED", ",\"traceId\":\"run-1\",\"result\":" + RESULT);
+		assertThat(text(getJob(first.owned().token(), second), "$.status")).isEqualTo("COMPLETED");
 
-		String third = newJobId();
-		aiAccepts(third);
-		assertThat(acceptedJobId(submit(first.owned(), PERIOD))).isEqualTo(third);
-		assertThat(aiPostCount()).isEqualTo(3);
+		aiAccepts(newJobId());
+		assertThat(acceptedJobId(submit(first.owned(), PERIOD))).isEqualTo(second);
+		assertThat(aiPostCount()).isEqualTo(2);
 		// 첫 작업의 결과는 아직 조회된다.
-		assertThat(text(getJob(first.owned().token(), first.jobId()), "$.status")).isEqualTo("COMPLETED");
+		assertThat(text(getJob(first.owned().token(), first.jobId()), "$.status")).isEqualTo("FAILED");
 	}
 
 	// ===== 운영자 알림 로그 =====

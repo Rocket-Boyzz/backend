@@ -29,9 +29,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import(TestcontainersConfiguration.class)
 class SchemaMigrationTests {
 
-	// 데이터 스키마 문서 15개 + idempotencyRecord(V2, ROC-114)
+	// 데이터 스키마 문서 15개 + idempotencyRecord(V2, ROC-114) + aiInsight(V10, ROC-203)
 	private static final List<String> EXPECTED_TABLES = List.of(
-			"behaviorEvent", "category", "categoryPriceStat", "company", "consumer", "consumerIdentity",
+			"aiInsight", "behaviorEvent", "category", "categoryPriceStat", "company", "consumer", "consumerIdentity",
 			"idempotencyRecord", "operator", "product", "productCheck", "productDraft", "productImage",
 			"productReview", "productRevision", "virtualOrder", "virtualOrderItem");
 
@@ -54,12 +54,12 @@ class SchemaMigrationTests {
 	// 컬럼 8개, virtualOrderItem.position(V5, ROC-128) 1개, product.hiddenAt(V6, ROC-178) 1개를 더한 값이다. V7(ROC-172)은
 	// productRevision에 keyFeatures를 더하고 companyDescription을 지워 수가 같다. V8(ROC-180)은 category.amountUnit과
 	// productRevision·product의 totalAmount·amountUnit 5개를, V9(ROC-123)는 categoryPriceStat.medianPrice 1개를 더한다.
-	// 모두 외래 키가 없어 관계 수는 같다.
+	// 여기까지는 외래 키가 없어 관계 수는 같다. V10(ROC-203)은 aiInsight 표(컬럼 11개)와 외래 키 2개(company·product)를 더한다.
 	// 데이터 스키마 문서 갱신 필요(ADR 2026-10-29-product-review-submit-approve, 2026-11-02-virtual-order-lookup,
 	// 2026-11-02-product-hidden-at, 2026-11-03-revision-key-features, 2026-11-03-product-total-amount,
-	// 2026-11-03-category-price-stats).
+	// 2026-11-03-category-price-stats, 2026-11-05-insight-result-reuse).
 	@Test
-	@DisplayName("관계 25개와 컬럼 137개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt + 전체 중량 5개 + categoryPriceStat.medianPrice)다")
+	@DisplayName("관계 27개와 컬럼 148개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt + 전체 중량 5개 + categoryPriceStat.medianPrice + aiInsight 11개)다")
 	void matchesDocumentedRelationAndColumnCounts() {
 		Integer foreignKeys = this.jdbc.queryForObject("""
 				select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
@@ -70,12 +70,12 @@ class SchemaMigrationTests {
 				where table_schema = 'public' and table_name <> 'flyway_schema_history'
 				""", Integer.class);
 
-		assertThat(foreignKeys).isEqualTo(25);
-		assertThat(columns).isEqualTo(121 + 8 + 1 + 1 + 5 + 1);
+		assertThat(foreignKeys).isEqualTo(25 + 2);
+		assertThat(columns).isEqualTo(121 + 8 + 1 + 1 + 5 + 1 + 11);
 	}
 
 	@Test
-	@DisplayName("표 16개(데이터 스키마 문서 15개 + idempotencyRecord)가 camelCase 이름 그대로 생긴다")
+	@DisplayName("표 17개(데이터 스키마 문서 15개 + idempotencyRecord + aiInsight)가 camelCase 이름 그대로 생긴다")
 	void createsAllTables() {
 		List<String> tables = this.jdbc.queryForList("""
 				select table_name from information_schema.tables
