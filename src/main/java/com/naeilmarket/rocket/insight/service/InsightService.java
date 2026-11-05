@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import com.naeilmarket.rocket.ai.client.AiJobAccepted;
 import com.naeilmarket.rocket.ai.client.AiServerClient;
+import com.naeilmarket.rocket.ai.job.service.AiJobLog;
 import com.naeilmarket.rocket.ai.job.service.AiJobService;
 import com.naeilmarket.rocket.ai.job.store.AiJobStore;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
@@ -61,6 +62,8 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * <li>AI 접수가 실패하면 보관소에 아무것도 남기지 않는다. AI의 오류는 그대로 전달하되(상태·code·message·details), 400 {@code INVALID_INPUT}은
  * backend가 AI에 보낸 요청이 잘못된 것이므로 500 {@code INTERNAL_ERROR}로 바꾸고 AI 원문은 ERROR 로그에만 남긴다.</li>
  * <li>보관소가 진행 중 작업만으로 꽉 찼으면 AI를 부르기 전에 503 {@code AI_UNAVAILABLE}로 거절한다.</li>
+ * <li>보관한 직후 {@code AI_JOB_ACCEPTED}, 진행 중 작업을 돌려줄 때 {@code AI_JOB_REUSED}를 jobId·requestId와 함께 남긴다({@link AiJobLog},
+ * ROC-118).</li>
  * <li>DB 연결을 AI 호출·잠금 대기 동안 잡지 않는다(이 서비스에는 트랜잭션이 없다. 지표 계산은 {@link ProductMetricsService}가 자기 트랜잭션 안에서 끝내고
  * 돌아온 뒤에 잠금·AI 호출을 한다).</li>
  * </ul>
@@ -81,8 +84,6 @@ public class InsightService {
 
 	/** 경로에 쓸 수 있는 jobId. {@code AiServerClient#getJob}이 받는 모양과 같다. 이 밖의 값은 보관하지 않는다. */
 	private static final Pattern JOB_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
-
-	private static final String CAPACITY_MESSAGE = "AI 요청이 많아 지금은 접수할 수 없습니다. 잠시 후 다시 시도해 주세요.";
 
 	private static final String AI_INVALID_INPUT = "INVALID_INPUT";
 
@@ -145,13 +146,14 @@ public class InsightService {
 			if (active.isPresent()) {
 				Optional<StoredAiJob> reusable = reuseIfStillActive(active.get(), requestId);
 				if (reusable.isPresent()) {
+					AiJobLog.reused(reusable.get(), requestId);
 					return response(reusable.get());
 				}
 			}
 			if (!this.store.hasRoom()) {
 				logger.warn("AI job store is full of unfinished jobs; rejected the insight request: requestId={} size={}",
 						requestId, this.store.size());
-				throw new BusinessException(ErrorCode.AI_UNAVAILABLE, CAPACITY_MESSAGE, Map.of());
+				throw new BusinessException(ErrorCode.AI_UNAVAILABLE, AiJobStore.CAPACITY_MESSAGE, Map.of());
 			}
 			AiJobAccepted accepted = submitToAi(product.getId(), period, input, requestId);
 			StoredAiJob stored = this.store.add(accepted.jobId(), TYPE, companyId, key, accepted.status())
@@ -161,6 +163,7 @@ public class InsightService {
 							requestId);
 					return new BusinessException(ErrorCode.AI_UNAVAILABLE);
 				});
+			AiJobLog.accepted(stored, requestId);
 			return response(stored);
 		}
 		finally {

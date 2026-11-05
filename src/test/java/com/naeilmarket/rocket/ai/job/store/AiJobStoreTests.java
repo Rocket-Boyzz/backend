@@ -194,6 +194,30 @@ class AiJobStoreTests {
 	}
 
 	@Test
+	@DisplayName("ROC-118: apply 결과에 이 호출이 바꾸기 전 상태·traceId가 담긴다. 끝난 작업은 이전 값과 지금 값이 같다")
+	void updateCarriesPreviousValues() {
+		this.store.add("job-1", TYPE, this.companyId, "key-1", AiJobStatus.CREATED);
+
+		Update running = this.store
+			.apply("job-1", new AiJob("job-1", TYPE, AiJobStatus.RUNNING, "run-1", null, null, null))
+			.orElseThrow();
+		assertThat(running.previousStatus()).isEqualTo(AiJobStatus.CREATED);
+		assertThat(running.previousTraceId()).isNull();
+
+		Update completed = this.store
+			.apply("job-1", new AiJob("job-1", TYPE, AiJobStatus.COMPLETED, "run-1", null, null, null))
+			.orElseThrow();
+		assertThat(completed.previousStatus()).isEqualTo(AiJobStatus.RUNNING);
+		assertThat(completed.previousTraceId()).isEqualTo("run-1");
+
+		Update after = this.store
+			.apply("job-1", new AiJob("job-1", TYPE, AiJobStatus.FAILED, "run-2", null, null, null))
+			.orElseThrow();
+		assertThat(after.previousStatus()).isEqualTo(AiJobStatus.COMPLETED).isEqualTo(after.job().status());
+		assertThat(after.previousTraceId()).isEqualTo("run-1").isEqualTo(after.job().traceId());
+	}
+
+	@Test
 	@DisplayName("ROC-186: 진행 중에서 FAILED로 바뀐 호출 한 번만 newlyFailed가 true이고 error를 보관한다")
 	void failureIsReportedOnce() {
 		this.store.add("job-1", TYPE, this.companyId, "key-1", AiJobStatus.RUNNING);
@@ -234,6 +258,26 @@ class AiJobStoreTests {
 			.job();
 
 		assertThat(done.toString()).doesNotContain("비밀 분석 내용").doesNotContain(this.companyId.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-195: WAITING(1차 분석이 네이버 결과를 기다림)은 진행 중이라 상한 정리에서 지우지 않고, 갱신할 수 있으며 결과는 보관하지 않는다")
+	void waitingIsActive() {
+		this.store.add("job-1", "idea_analysis", this.companyId, "key-1", AiJobStatus.CREATED);
+		this.store.apply("job-1", new AiJob("job-1", "idea_analysis", AiJobStatus.WAITING, null, null,
+				JsonMapper.builder().build().readTree("{\"elements\":[]}"), null));
+		this.store.add("job-2", TYPE, this.companyId, "key-2", AiJobStatus.RUNNING);
+		this.store.add("job-3", TYPE, this.companyId, "key-3", AiJobStatus.RUNNING);
+
+		StoredAiJob waiting = this.store.find("job-1").orElseThrow();
+		assertThat(waiting.status()).isEqualTo(AiJobStatus.WAITING);
+		assertThat(waiting.isActive()).isTrue();
+		assertThat(waiting.result()).isNull();
+		assertThat(this.store.findActive("key-1")).isPresent();
+		assertThat(this.store.hasRoom()).isFalse();
+
+		this.store.apply("job-1", ai("job-1", AiJobStatus.RUNNING));
+		assertThat(this.store.find("job-1").orElseThrow().status()).isEqualTo(AiJobStatus.RUNNING);
 	}
 
 	private static AiJob ai(String jobId, AiJobStatus status) {

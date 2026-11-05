@@ -1,10 +1,14 @@
 package com.naeilmarket.rocket.ai.job.service;
 
 import java.time.Clock;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import com.naeilmarket.rocket.ai.client.AiJob;
@@ -33,6 +37,9 @@ import com.naeilmarket.rocket.common.security.Ownership;
  * {@code JOB_NOT_FOUND}(AI 쪽에서 작업이 사라짐)를 주면 메모리의 작업도 지워 404 {@code JOB_NOT_FOUND}를 준다. 지우지 않으면 같은 작업이 진행 중으로
  * 남아 같은 기업·상품·기간의 다시 접수가 계속 이 죽은 작업으로 돌아간다.</li>
  * <li>작업이 {@code FAILED}가 된 것을 처음 본 호출만 운영자 알림({@link AiJobFailureNotifier})을 보낸다. 알림이 실패해도 응답은 준다.</li>
+ * <li>작업 종류별 후처리({@link AiJobProgressHandler})가 있으면 갱신 앞뒤에 부른다(1차 분석의 네이버 단계, ROC-195). 없는 종류는 동작이 그대로다.
+ * 진행 중에는 {@code WAITING}(1차 분석이 네이버 조회를 기다림)도 포함한다.</li>
+ * <li>갱신으로 상태나 traceId가 바뀌었을 때만 {@code AI_JOB_UPDATED}(INFO, {@link AiJobLog})를 남긴다. 2초 폴링마다 남기지 않는다(ROC-118).</li>
  * </ul>
  */
 @Service
@@ -50,11 +57,17 @@ public class AiJobService {
 
 	private final Clock clock;
 
-	public AiJobService(AiJobStore store, AiServerClient client, AiJobFailureNotifier notifier, Clock clock) {
+	/** 작업 종류 → 후처리. 종류 하나에 하나다(둘이면 기동하지 않는다). */
+	private final Map<String, AiJobProgressHandler> handlers;
+
+	public AiJobService(AiJobStore store, AiServerClient client, AiJobFailureNotifier notifier, Clock clock,
+			ObjectProvider<AiJobProgressHandler> handlers) {
 		this.store = store;
 		this.client = client;
 		this.notifier = notifier;
 		this.clock = clock;
+		this.handlers = handlers.orderedStream()
+			.collect(Collectors.toUnmodifiableMap(AiJobProgressHandler::type, Function.identity()));
 	}
 
 	/**
@@ -73,7 +86,8 @@ public class AiJobService {
 
 	/**
 	 * 진행 중인 작업을 AI에 물어 갱신한다(작업 조회 때와 인사이트 재접수 때 같은 규칙을 쓴다). 진행 중에서 {@code FAILED}가 된 것을
-	 * 처음 본 호출만 운영자 알림을 보낸다.
+	 * 처음 본 호출만 운영자 알림을 보낸다. 그 종류의 후처리({@link AiJobProgressHandler})가 있으면 보관 전후에 부른다. 상태나 traceId가
+	 * 바뀌었으면 {@code AI_JOB_UPDATED}를 한 번 남긴다.
 	 * @param job 보관소에서 읽은 진행 중 작업
 	 * @param requestId 이 요청의 requestId
 	 * @return 갱신한 뒤의 작업(아직 진행 중이거나 끝남)
@@ -89,17 +103,49 @@ public class AiJobService {
 		catch (ForwardedErrorException ex) {
 			if (ex.getStatus().value() == 404 && AI_JOB_NOT_FOUND.equals(ex.getCode())) {
 				this.store.remove(job.jobId());
+				onRemoved(this.handlers.get(job.type()), job.jobId());
 				logger.warn("AI no longer knows the job; dropped it from memory: jobId={} requestId={}", job.jobId(),
 						requestId);
 				throw notFound();
 			}
 			throw ex;
 		}
-		Update update = this.store.apply(job.jobId(), ai).orElseThrow(AiJobService::notFound);
+		AiJobProgressHandler handler = this.handlers.get(job.type());
+		AiJob toStore = (handler != null) ? handler.beforeStore(job, ai) : ai;
+		Update update = this.store.apply(job.jobId(), toStore).orElseThrow(AiJobService::notFound);
+		AiJobLog.updatedIfChanged(update.previousStatus(), update.previousTraceId(), update.job(),
+				traceId(update.job(), update.job().error()), requestId);
 		if (update.newlyFailed()) {
 			notifyFailed(update.job(), requestId);
 		}
+		if (handler != null) {
+			afterStore(handler, update.job(), ai, requestId);
+		}
 		return update.job();
+	}
+
+	private static void onRemoved(AiJobProgressHandler handler, String jobId) {
+		if (handler == null) {
+			return;
+		}
+		try {
+			handler.onRemoved(jobId);
+		}
+		catch (RuntimeException ex) {
+			logger.error("AI job progress handler failed on removal: jobId={} reason={}", jobId,
+					ex.getClass().getSimpleName());
+		}
+	}
+
+	private static void afterStore(AiJobProgressHandler handler, StoredAiJob updated, AiJob ai, String requestId) {
+		try {
+			handler.afterStore(updated, ai, requestId);
+		}
+		catch (RuntimeException ex) {
+			// 후처리 오류가 작업 조회 응답을 막지 않는다. 다음 조회 때 다시 불린다.
+			logger.error("AI job progress handler failed: jobId={} type={} requestId={} reason={}", updated.jobId(),
+					updated.type(), requestId, ex.getClass().getSimpleName());
+		}
 	}
 
 	private void notifyFailed(StoredAiJob job, String requestId) {

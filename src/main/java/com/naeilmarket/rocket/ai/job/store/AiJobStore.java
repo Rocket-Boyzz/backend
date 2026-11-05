@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import tools.jackson.databind.JsonNode;
@@ -30,13 +31,19 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
  * <li>상한({@code max-entries})을 넘으면 가장 오래된 <b>끝난</b> 작업부터 지운다. 진행 중 작업은 지우지 않는다. 진행 중 작업만으로 꽉
  * 찼는지는 {@link #hasRoom()}으로 AI를 부르기 전에 확인한다. 확인과 {@link #add} 사이에 다른 접수가 끼면 상한을 잠깐 넘을 수 있고(진행 중 작업
  * 수만큼), 끝난 작업이 생기면 다음 접수 때 줄어든다.</li>
- * <li>상태는 진행 중({@code CREATED}·{@code RUNNING})인 작업만 {@link #apply}로 갱신한다. 끝난 작업은 다시 바뀌지 않는다.</li>
+ * <li>상태는 진행 중({@code CREATED}·{@code RUNNING}·{@code WAITING})인 작업만 {@link #apply}로 갱신한다. 끝난 작업은 다시 바뀌지 않는다.</li>
  * <li>모든 메서드가 한 잠금 아래에서 메모리만 만지고 I/O를 하지 않는다. AI 호출은 이 클래스 밖에서 한다.</li>
  * </ul>
  */
 @Component
 @EnableConfigurationProperties(AiJobProperties.class)
 public class AiJobStore {
+
+	/**
+	 * 진행 중 작업만으로 꽉 차({@link #hasRoom()}이 {@code false}) 새 작업을 받지 않을 때 503 {@code AI_UNAVAILABLE}에 싣는 메시지. 인사이트·설명
+	 * 초안 접수가 같은 문구를 쓴다.
+	 */
+	public static final String CAPACITY_MESSAGE = "AI 요청이 많아 지금은 접수할 수 없습니다. 잠시 후 다시 시도해 주세요.";
 
 	private final AiJobProperties properties;
 
@@ -110,8 +117,10 @@ public class AiJobStore {
 		if (entry == null) {
 			return Optional.empty();
 		}
+		AiJobStatus previousStatus = entry.status;
+		String previousTraceId = entry.traceId;
 		if (!StoredAiJob.isActive(entry.status)) {
-			return Optional.of(new Update(entry.snapshot(), false));
+			return Optional.of(new Update(entry.snapshot(), false, previousStatus, previousTraceId));
 		}
 		entry.status = ai.status();
 		if (ai.traceId() != null) {
@@ -127,12 +136,19 @@ public class AiJobStore {
 			entry.error = ai.error();
 		}
 		// 진행 중에서 FAILED로 바뀌는 것은 작업당 한 번뿐이라, 이 값이 true인 호출이 운영자 알림을 한 번만 보낸다.
-		return Optional.of(new Update(entry.snapshot(), ai.status() == AiJobStatus.FAILED));
+		return Optional.of(new Update(entry.snapshot(), ai.status() == AiJobStatus.FAILED, previousStatus,
+				previousTraceId));
 	}
 
 	/** 작업을 지운다. 없으면 아무것도 하지 않는다. */
 	public synchronized void remove(String jobId) {
 		this.jobs.remove(jobId);
+	}
+
+	/** 보관 중인 작업의 jobId 사본(보관 기간이 지난 것은 뺀다). 작업 종류별 부가 기록을 한 번에 정리할 때 쓴다. */
+	public synchronized Set<String> jobIds() {
+		purgeExpired();
+		return Set.copyOf(this.jobs.keySet());
 	}
 
 	/** 보관 중인 작업 수(보관 기간이 지난 것은 뺀다). */
@@ -167,8 +183,11 @@ public class AiJobStore {
 	 * {@link #apply}의 결과.
 	 * @param job 갱신한 뒤의 작업
 	 * @param newlyFailed 이 호출에서 진행 중이던 작업이 처음 {@code FAILED}가 됐는지
+	 * @param previousStatus 이 호출이 바꾸기 전 상태. 같은 잠금 안에서 읽어, 동시에 갱신해도 바뀐 것을 처음 반영한 호출만 {@code job}과 다르다
+	 * (ROC-118 {@code AI_JOB_UPDATED})
+	 * @param previousTraceId 이 호출이 바꾸기 전 traceId. 몰랐으면 {@code null}
 	 */
-	public record Update(StoredAiJob job, boolean newlyFailed) {
+	public record Update(StoredAiJob job, boolean newlyFailed, AiJobStatus previousStatus, String previousTraceId) {
 
 	}
 
