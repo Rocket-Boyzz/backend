@@ -17,8 +17,6 @@ class InsightJobCapacityApiTests extends InsightApiTestBase {
 
 	private static final String PERIOD = "{\"from\":\"2026-10-26\",\"to\":\"2026-11-08\"}";
 
-	private static final String RESULT = "{\"insight\":{\"summary\":\"요약\"}}";
-
 	@Test
 	@DisplayName("ROC-186: 상한을 넘으면 가장 오래된 끝난 작업부터 지우고, 진행 중 작업만으로 꽉 차면 새 접수를 503 AI_UNAVAILABLE로 거절한다")
 	void evictsOldestFinishedThenRejectsWhenFullOfActiveJobs() throws Exception {
@@ -86,11 +84,14 @@ class InsightJobCapacityApiTests extends InsightApiTestBase {
 		return new Submitted(owned, jobId);
 	}
 
-	/** AI가 작업을 끝냈다고 하게 하고 조회해 보관소의 상태를 COMPLETED로 바꾼다. */
+	/**
+	 * AI가 작업을 끝냈다고 하게 하고 조회해 보관소의 상태를 FAILED로 바꾼다. COMPLETED는 DB에 남아 보관소에서 지운 뒤에도 조회되므로
+	 * (ROC-203, ADR-053) 지워졌는지(404) 보려고 FAILED로 끝낸다.
+	 */
 	private void finish(Submitted job) throws Exception {
-		aiJobIs(job.jobId(), "COMPLETED", ",\"result\":" + RESULT);
+		aiJobIs(job.jobId(), "FAILED", ",\"error\":{\"code\":\"AI_UNAVAILABLE\",\"message\":\"실패\",\"details\":{}}");
 		MvcResult result = getJob(job.owned().token(), job.jobId());
-		assertThat(text(result, "$.status")).isEqualTo("COMPLETED");
+		assertThat(text(result, "$.status")).isEqualTo("FAILED");
 	}
 
 }

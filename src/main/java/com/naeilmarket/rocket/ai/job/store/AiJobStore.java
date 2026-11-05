@@ -20,7 +20,8 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
 
 /**
  * AI 작업의 상태·결과를 backend 서버 메모리에 보관 기간(TTL)을 두고 임시로 보관한다(공통 ADR-043 제안: Redis 없음, ADR-007: AI 결과를 DB에
- * 저장하지 않음, docs/adr/2026-11-04-insight-jobs.md).
+ * 저장하지 않음, docs/adr/2026-11-04-insight-jobs.md). 예외로 인사이트 완료 결과만 DB에도 저장한다(ROC-203, 공통 ADR-053, 이 클래스 밖
+ * {@code InsightResultHandler}).
  *
  * <p>
  * 지킬 것:
@@ -75,6 +76,22 @@ public class AiJobStore {
 			.filter((entry) -> dedupeKey.equals(entry.dedupeKey) && StoredAiJob.isActive(entry.status))
 			.findFirst()
 			.map(Entry::snapshot);
+	}
+
+	/**
+	 * 같은 중복 방지 키로 접수돼 {@code COMPLETED}로 끝난 작업 중 가장 늦게 접수한 것. 보관 기간이 지난 작업은 찾지 않는다(인사이트 같은 날 재사용,
+	 * ROC-203).
+	 * @param dedupeKey {@link #add}에 준 키
+	 */
+	public synchronized Optional<StoredAiJob> findLatestCompleted(String dedupeKey) {
+		purgeExpired();
+		StoredAiJob latest = null;
+		for (Entry entry : this.jobs.values()) {
+			if (dedupeKey.equals(entry.dedupeKey) && entry.status == AiJobStatus.COMPLETED) {
+				latest = entry.snapshot();
+			}
+		}
+		return Optional.ofNullable(latest);
 	}
 
 	/**

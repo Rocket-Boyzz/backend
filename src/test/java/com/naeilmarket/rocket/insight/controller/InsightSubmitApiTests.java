@@ -287,22 +287,21 @@ class InsightSubmitApiTests extends InsightApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-186: 조회 없이 AI가 끝낸 작업은 재접수 때 갱신해 보고 중복으로 보지 않아 새 jobId를 만든다")
-	void resubmitAfterUnpolledCompletionCreatesNewJob() throws Exception {
+	@DisplayName("ROC-186·203: 조회 없이 AI가 끝낸 작업은 재접수 때 갱신해 보고, 같은 날 완료 결과라 새로 만들지 않고 그 jobId를 COMPLETED로 준다(ADR-053)")
+	void resubmitAfterUnpolledCompletionReusesResult() throws Exception {
 		Owned owned = ownedProductWithViewers(2);
 		String first = newJobId();
 		aiAccepts(first);
 		submit(owned, PERIOD);
 
 		aiJobIs(first, "COMPLETED", ",\"traceId\":\"run-1\",\"result\":{\"insight\":{\"summary\":\"요약\"}}");
-		String second = newJobId();
-		aiAccepts(second);
+		aiAccepts(newJobId());
 		MvcResult result = submit(owned, PERIOD);
 
 		assertThat(result.getResponse().getStatus()).as(bodyOf(result)).isEqualTo(202);
-		assertThat(acceptedJobId(result)).isEqualTo(second);
-		assertThat(text(result, "$.status")).isEqualTo("CREATED");
-		assertThat(aiPostCount()).isEqualTo(2);
+		assertThat(acceptedJobId(result)).isEqualTo(first);
+		assertThat(text(result, "$.status")).isEqualTo("COMPLETED");
+		assertThat(aiPostCount()).isEqualTo(1);
 		// 갱신한 첫 작업은 끝난 것으로 보관돼 조회에서 AI를 다시 부르지 않고 결과를 준다.
 		int calls = aiGetCount(first);
 		MvcResult oldJob = getJob(owned.token(), first);
