@@ -166,10 +166,36 @@ class PrometheusMetricsApiTests {
 			.noneMatch((line) -> UUID_PATTERN.matcher(line).find());
 	}
 
-	/** 보호 경로(테스트 전용 컨트롤러)를 정상 토큰으로 부른다. 토큰이 없으면 Security가 401로 막아 uri가 UNKNOWN이 된다. */
+	/** 보호 경로(테스트 전용 컨트롤러)를 정상 토큰으로 부른다. 토큰이 없으면 Security가 401로 막는다(그 경우는 별도 테스트). */
 	private MockHttpServletRequestBuilder probe(String template, UUID id) {
 		String token = this.tokens.issueAccessToken(UUID.randomUUID(), AccountRole.COMPANY);
 		return get(template, id).header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+	}
+
+	@Test
+	@DisplayName("Security가 401로 막은 요청의 경로 변수 값도 노출되지 않고 uri는 UNKNOWN이다")
+	void hidesUniqueValuesOfRequestRejectedBySecurity() throws Exception {
+		UUID id = UUID.randomUUID();
+		double before = requestCount("UNKNOWN", "401", "CLIENT_ERROR");
+
+		this.mvc.perform(get("/test/metrics/ok/{id}", id)).andExpect(status().isUnauthorized());
+
+		String scrape = scrape();
+		assertThat(scrape).doesNotContain(id.toString());
+		assertThat(requestCount("UNKNOWN", "401", "CLIENT_ERROR")).isEqualTo(before + 1);
+	}
+
+	@Test
+	@DisplayName("매핑 없는 경로(404)의 경로 값도 노출되지 않고 uri는 /**이다")
+	void hidesUniqueValuesOfUnmappedPath() throws Exception {
+		UUID id = UUID.randomUUID();
+		double before = requestCount("/**", "404", "CLIENT_ERROR");
+
+		this.mvc.perform(probe("/test/metrics/unmapped/{id}", id)).andExpect(status().isNotFound());
+
+		String scrape = scrape();
+		assertThat(scrape).doesNotContain(id.toString());
+		assertThat(requestCount("/**", "404", "CLIENT_ERROR")).isEqualTo(before + 1);
 	}
 
 	private double requestCount(String uri, String status, String outcome) throws Exception {
