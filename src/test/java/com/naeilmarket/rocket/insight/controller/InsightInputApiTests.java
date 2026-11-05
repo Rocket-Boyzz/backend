@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.insight.controller;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -191,14 +192,21 @@ class InsightInputApiTests extends InsightApiTestBase {
 	// ===== 한 번만 계산 =====
 
 	@Test
-	@DisplayName("ROC-187: 접수 한 번에 지표 계산(core 쿼리)은 한 번이다 - NO_DATA 판단과 input이 같은 계산을 쓴다")
+	@DisplayName("ROC-187: 접수 한 번에 기간 전체 지표 계산(core 쿼리)은 한 번이다 - NO_DATA 판단과 input이 같은 계산을 쓴다. 직전 칸 노출 집계(ROC-138)만 칸 범위로 한 번 더 부른다")
 	void computesMetricsOncePerSubmit() throws Exception {
 		Scenario scenario = scenario();
 		aiAccepts(newJobId());
+		UUID productId = scenario.owned().product().id();
+		Instant periodStart = MetricsTestData.kst(LocalDate.of(2026, 10, 26), LocalTime.MIDNIGHT);
+		Instant periodEnd = MetricsTestData.kst(LocalDate.of(2026, 11, 9), LocalTime.MIDNIGHT);
+		// 입력은 주 단위라 칸은 10-26 주·11-02 주이고, 직전 칸은 10-26 주(10-26~11-01)다
+		Instant previousCellEnd = MetricsTestData.kst(LocalDate.of(2026, 11, 2), LocalTime.MIDNIGHT);
 
 		submit(scenario.owned(), PERIOD);
 
-		verify(this.metricsQuery, times(1)).countCore(any(), any(), any());
+		verify(this.metricsQuery, times(1)).countCore(productId, periodStart, periodEnd);
+		verify(this.metricsQuery, times(1)).countCore(productId, periodStart, previousCellEnd);
+		verify(this.metricsQuery, times(2)).countCore(any(), any(), any());
 		assertThat(aiPostCount()).isEqualTo(1);
 	}
 

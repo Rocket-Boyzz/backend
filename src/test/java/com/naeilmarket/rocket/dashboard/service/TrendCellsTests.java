@@ -87,6 +87,22 @@ class TrendCellsTests {
 				List.of(new TrendCounts(LocalDate.of(2026, 10, 27), 1, 0, 1, 0)), SMALL_SAMPLE));
 	}
 
+	@Test
+	@DisplayName("ROC-138: 칸의 실제 범위는 칸 이름~칸 끝을 고른 기간 R로 자른 것이다(일 단위 하루, 주 단위 월~일, R 시작·끝에 잘린 주)")
+	void cellRangeIsClippedByRange() {
+		KstDateRange range = new KstDateRange(LocalDate.of(2026, 10, 29), LocalDate.of(2026, 11, 3));
+
+		assertThat(TrendCells.cellRange(range, MetricsUnit.DAY, LocalDate.of(2026, 10, 31)))
+			.isEqualTo(new KstDateRange(LocalDate.of(2026, 10, 31), LocalDate.of(2026, 10, 31)));
+		// 10-26 주는 R 시작(10-29)에 잘리고, 11-02 주는 R 끝(11-03)에 잘린다
+		assertThat(TrendCells.cellRange(range, MetricsUnit.WEEK, OCT_26))
+			.isEqualTo(new KstDateRange(LocalDate.of(2026, 10, 29), LocalDate.of(2026, 11, 1)));
+		assertThat(TrendCells.cellRange(range, MetricsUnit.WEEK, NOV_2))
+			.isEqualTo(new KstDateRange(NOV_2, LocalDate.of(2026, 11, 3)));
+		assertThat(TrendCells.cellRange(new KstDateRange(OCT_26, LocalDate.of(2026, 11, 8)), MetricsUnit.WEEK, NOV_2))
+			.isEqualTo(new KstDateRange(NOV_2, LocalDate.of(2026, 11, 8)));
+	}
+
 	private static TrendPoint empty(LocalDate period, int days) {
 		return new TrendPoint(period, days, 0, 0, 0, 0, null, true);
 	}

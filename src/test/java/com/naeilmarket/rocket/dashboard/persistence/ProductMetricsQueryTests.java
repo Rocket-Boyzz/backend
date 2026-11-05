@@ -62,6 +62,19 @@ class ProductMetricsQueryTests {
 	}
 
 	@Test
+	@DisplayName("ROC-138: 직전 칸 노출 집계는 핵심 지표 SQL을 칸의 하루 범위로 다시 불러도 같은 인덱스로 찾고 표 전체를 읽지 않는다")
+	void coreSqlWithOneCellRangeUsesIndex() {
+		List<String> plan = new TransactionTemplate(this.transactionManager).execute((status) -> {
+			this.jdbc.execute("set local enable_seqscan = off");
+			return this.jdbc.queryForList("explain " + ProductMetricsQuery.coreSql(), String.class, UUID.randomUUID(),
+					OffsetDateTime.parse("2026-11-06T15:00:00Z"), OffsetDateTime.parse("2026-11-07T15:00:00Z"));
+		});
+
+		String text = String.join("\n", plan);
+		assertThat(text).as(text).contains(INDEX).doesNotContain("Seq Scan");
+	}
+
+	@Test
 	@DisplayName("ROC-138: 핵심 지표 SQL은 consumerId별로 묶어 행 수·고유 수·고유 노출자·노출과 조회가 모두 있는 소비자 수를 센다")
 	void coreSqlCountsImpressedViewers() {
 		MetricsTestData data = new MetricsTestData(this.jdbc);

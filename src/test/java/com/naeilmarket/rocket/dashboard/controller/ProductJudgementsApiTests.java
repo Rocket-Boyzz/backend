@@ -73,6 +73,8 @@ class ProductJudgementsApiTests {
 
 	private static final String PREVIOUS_RATE = "\"previous\":\\{\"conversionRate\":";
 
+	private static final String PREVIOUS_VIEW_RATE = PREVIOUS_RATE + "[^,]*,\"uniqueBuyers\":[0-9]+,\"uniqueViewers\":[0-9]+,\"viewRate\":";
+
 	private static final String IMPRESSION_VIEW_RATE = "\"impression\":\\{\"uniqueImpressed\":[0-9]+,\"viewRate\":";
 
 	@Autowired
@@ -314,6 +316,151 @@ class ProductJudgementsApiTests {
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed")).containsKey("previous");
 		assertThat((Object) JsonPath.read(body, "$.proposed.previous")).isNull();
 		assertThat((List<Object>) JsonPath.read(body, "$.proposed.trendIntervals")).hasSize(1);
+	}
+
+	@Test
+	@DisplayName("ROC-138: 일 단위 previous.viewRate는 직전 날짜 칸 안에서 노출과 조회가 모두 있는 소비자 ÷ 그 칸의 고유 노출자다(칸 밖 노출·조회, 노출 없는 조회는 세지 않는다)")
+	void previousViewRateDaily() throws Exception {
+		Owned owned = ownedProduct();
+		LocalDate nov9 = LocalDate.of(2026, 11, 9);
+		LocalDate nov11 = LocalDate.of(2026, 11, 11);
+		// 직전 칸 = 11-10(마지막 칸 11-11의 전날)
+		// 노출과 조회가 모두 있는 10명(분자·분모)
+		List<UUID> both = this.data.insertConsumers(10);
+		this.data.events(owned.product(), both, "impression", kst(NOV_10, 11));
+		this.data.events(owned.product(), both, "product_view", kst(NOV_10, 12));
+		// 노출만 10명(분모)
+		this.data.events(owned.product(), this.data.insertConsumers(10), "impression", kst(NOV_10, 11));
+		// 노출 없이 조회만 10명(분자에서도 분모에서도 뺀다)
+		this.data.events(owned.product(), this.data.insertConsumers(10), "product_view", kst(NOV_10, 12));
+		// 노출은 전날(칸 밖), 조회는 칸 안인 5명(분모에 없고 분자에서도 뺀다)
+		List<UUID> impressedBefore = this.data.insertConsumers(5);
+		this.data.events(owned.product(), impressedBefore, "impression", kst(nov9, 11));
+		this.data.events(owned.product(), impressedBefore, "product_view", kst(NOV_10, 12));
+		// 노출은 칸 안, 조회는 다음 날(칸 밖)인 5명(분모에만 센다)
+		List<UUID> viewedAfter = this.data.insertConsumers(5);
+		this.data.events(owned.product(), viewedAfter, "impression", kst(NOV_10, 11));
+		this.data.events(owned.product(), viewedAfter, "product_view", kst(nov11, 12));
+
+		String body = okBody(metrics(owned, "unit", "day"));
+
+		assertThat((Integer) JsonPath.read(body, "$.proposed.previous.uniqueViewers")).isEqualTo(25);
+		// 직전 칸: 분자 10 ÷ 분모 25(10 + 10 + 5)
+		assertThat(rawNumberAfter(body, PREVIOUS_VIEW_RATE)).isEqualTo("0.4");
+		// 기간 전체: 분자 20(10 + 칸 밖 노출 5 + 칸 밖 조회 5) ÷ 분모 30. previous 값과 따로 센다
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueImpressed")).isEqualTo(30);
+		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("0.667");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 주 단위 previous.viewRate는 기간 시작에 잘린 직전 주의 실제 범위(10-28~11-01)로 센다")
+	void previousViewRateWeeklyClippedAtRangeStart() throws Exception {
+		Owned owned = ownedProduct();
+		LocalDate oct27 = LocalDate.of(2026, 10, 27);
+		LocalDate oct28 = LocalDate.of(2026, 10, 28);
+		LocalDate oct29 = LocalDate.of(2026, 10, 29);
+		LocalDate oct31 = LocalDate.of(2026, 10, 31);
+		LocalDate nov2 = LocalDate.of(2026, 11, 2);
+		LocalDate nov3 = LocalDate.of(2026, 11, 3);
+		// 고른 기간 10-28 ~ 11-03의 주 칸: 10-26 주(10-28~11-01, 5일, 직전 칸)·11-02 주(2일, 마지막 칸)
+		List<UUID> both = this.data.insertConsumers(4);
+		this.data.events(owned.product(), both, "impression", kst(oct28, 11));
+		this.data.events(owned.product(), both, "product_view", kst(oct31, 12));
+		// 노출만 4명(분모)
+		this.data.events(owned.product(), this.data.insertConsumers(4), "impression", kst(oct31, 11));
+		// 기간 시작 전(10-27) 노출 + 칸 안 조회 2명: 고른 기간 밖이라 분모에도 분자에도 없다
+		List<UUID> impressedBeforeRange = this.data.insertConsumers(2);
+		this.data.events(owned.product(), impressedBeforeRange, "impression", kst(oct27, 11));
+		this.data.events(owned.product(), impressedBeforeRange, "product_view", kst(oct29, 12));
+		// 노출은 마지막 칸(11-02), 조회는 직전 칸 안인 3명: 분모에 없고 분자에서 뺀다
+		List<UUID> impressedInLastCell = this.data.insertConsumers(3);
+		this.data.events(owned.product(), impressedInLastCell, "impression", kst(nov2, 11));
+		this.data.events(owned.product(), impressedInLastCell, "product_view", kst(oct29, 12));
+		// 마지막 칸 조회(데이터가 있어야 추이가 나온다)
+		this.data.events(owned.product(), this.data.insertConsumers(5), "product_view", kst(nov3, 12));
+
+		String body = okBody(metrics(owned, "from", "2026-10-28", "to", "2026-11-03", "unit", "week"));
+
+		assertThat((List<String>) JsonPath.read(body, "$.trend[*].period")).containsExactly("2026-10-26", "2026-11-02");
+		assertThat((List<Integer>) JsonPath.read(body, "$.trend[*].days")).containsExactly(5, 2);
+		assertThat((Integer) JsonPath.read(body, "$.proposed.previous.uniqueViewers")).isEqualTo(9);
+		// 분자 4 ÷ 분모 8
+		assertThat(rawNumberAfter(body, PREVIOUS_VIEW_RATE)).isEqualTo("0.5");
+	}
+
+	@Test
+	@DisplayName("ROC-138: 직전 칸의 고유 노출자가 0명이면 previous.viewRate만 null이고 다른 previous 값은 그대로다. 노출만 있고 조회가 없으면 0이다")
+	void previousViewRateNullWithoutImpressionsAndZeroWithoutViews() throws Exception {
+		Owned noImpression = ownedProduct();
+		viewAndBuy(noImpression.product(), 40, 10, NOV_10, AgeGroup.TWENTIES, Gender.FEMALE);
+		// 마지막 칸(11-11)에 노출만 있다: 직전 칸의 노출로 세지 않는다
+		this.data.events(noImpression.product(), this.data.insertConsumers(3), "impression",
+				kst(LocalDate.of(2026, 11, 11), 11));
+		Owned impressionsOnly = ownedProduct();
+		viewAndBuy(impressionsOnly.product(), 40, 10, LocalDate.of(2026, 11, 11), AgeGroup.TWENTIES, Gender.FEMALE);
+		this.data.events(impressionsOnly.product(), this.data.insertConsumers(3), "impression", kst(NOV_10, 11));
+
+		String noImpressionBody = okBody(metrics(noImpression, "unit", "day"));
+		String impressionsOnlyBody = okBody(metrics(impressionsOnly, "unit", "day"));
+
+		assertThat((Integer) JsonPath.read(noImpressionBody, "$.proposed.previous.uniqueViewers")).isEqualTo(40);
+		assertThat((Integer) JsonPath.read(noImpressionBody, "$.proposed.previous.uniqueBuyers")).isEqualTo(10);
+		assertThat(rawNumberAfter(noImpressionBody, PREVIOUS_RATE)).isEqualTo("0.25");
+		assertThat((Object) JsonPath.read(noImpressionBody, "$.proposed.previous.viewRate")).isNull();
+		assertThat((Integer) JsonPath.read(impressionsOnlyBody, "$.proposed.previous.uniqueViewers")).isZero();
+		assertThat(rawNumberAfter(impressionsOnlyBody, PREVIOUS_VIEW_RATE)).isEqualTo("0");
+	}
+
+	@Test
+	@DisplayName("ROC-138: previous.viewRate를 채워도 trend 칸의 필드와 core·impression 값은 그대로다")
+	void previousViewRateKeepsOtherFields() throws Exception {
+		Owned owned = ownedProduct();
+		List<UUID> both = this.data.insertConsumers(10);
+		this.data.events(owned.product(), both, "impression", kst(NOV_10, 11));
+		this.data.events(owned.product(), both, "product_view", kst(NOV_10, 12));
+		this.data.purchases(owned.product(), both.subList(0, 4), kst(NOV_10, 13));
+
+		String body = okBody(metrics(owned, "unit", "day"));
+
+		// 칸 21개(10-22 ~ 11-11): trend[19]가 11-10(직전 칸), trend[18]이 11-09(이벤트 없는 칸)
+		assertThat((List<Object>) JsonPath.read(body, "$.trend")).hasSize(21);
+		Map<String, Object> eventDay = JsonPath.read(body, "$.trend[19]");
+		assertThat(eventDay).containsOnlyKeys("period", "days", "views", "purchases", "uniqueViewers", "uniqueBuyers",
+				"conversionRate", "smallSample");
+		// 10명 조회·4명 구매(같은 날 13:00, 전환 기간 안) → 전환한 조회자 4명, 전환율 0.4, 30명 미만이라 소표본
+		assertThat(eventDay).containsEntry("period", "2026-11-10")
+			.containsEntry("days", 1)
+			.containsEntry("views", 10)
+			.containsEntry("purchases", 4)
+			.containsEntry("uniqueViewers", 10)
+			.containsEntry("uniqueBuyers", 4)
+			.containsEntry("smallSample", true);
+		assertThat(((Number) eventDay.get("conversionRate")).doubleValue()).isEqualTo(0.4);
+		Map<String, Object> emptyDay = JsonPath.read(body, "$.trend[18]");
+		assertThat(emptyDay).containsEntry("period", "2026-11-09")
+			.containsEntry("views", 0)
+			.containsEntry("purchases", 0)
+			.containsEntry("uniqueViewers", 0)
+			.containsEntry("uniqueBuyers", 0)
+			.containsEntry("conversionRate", null)
+			.containsEntry("smallSample", true);
+		// 기간 전체 core·conversionRate도 같은 값이다
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.core")).containsEntry("views", 10)
+			.containsEntry("purchases", 4)
+			.containsEntry("uniqueViewers", 10)
+			.containsEntry("uniqueBuyers", 4)
+			.containsEntry("smallSample", true);
+		assertThat(JsonPath.<Number>read(body, "$.conversionRate").doubleValue()).isEqualTo(0.4);
+		// 노출 10명 모두 조회 → impression은 기간 전체 값 그대로
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.impression"))
+			.containsOnlyKeys("uniqueImpressed", "viewRate");
+		assertThat((Integer) JsonPath.read(body, "$.proposed.impression.uniqueImpressed")).isEqualTo(10);
+		assertThat(rawNumberAfter(body, IMPRESSION_VIEW_RATE)).isEqualTo("1");
+		// previous: 다른 필드는 trend[19] 값 그대로이고 viewRate만 채워진다
+		assertThat((Integer) JsonPath.read(body, "$.proposed.previous.uniqueViewers")).isEqualTo(10);
+		assertThat((Integer) JsonPath.read(body, "$.proposed.previous.uniqueBuyers")).isEqualTo(4);
+		assertThat(rawNumberAfter(body, PREVIOUS_RATE)).isEqualTo("0.4");
+		assertThat(rawNumberAfter(body, PREVIOUS_VIEW_RATE)).isEqualTo("1");
 	}
 
 	@Test

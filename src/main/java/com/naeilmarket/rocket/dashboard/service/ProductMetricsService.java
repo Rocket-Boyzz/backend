@@ -59,8 +59,11 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * <li>가격 위치({@code proposed.pricePosition}, ROC-138)는 조회 기간·이벤트와 관계없이 상품의 현재 가격·중량과 카테고리 가격 통계로
  * 계산한다({@link PricePositionCalculator}). 통계는 ROC-123의 저장하지 않는 계산 쿼리({@link CategoryPriceStatQuery#compute})를 같은
  * 트랜잭션에서 부른다. 저장할 수 있는 {@link CategoryPriceStatService#get}은 부르지 않는다(이 트랜잭션은 읽기 전용).</li>
- * <li>지표 SQL은 최대 6개다(상품·카테고리 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), segments, 수집 점검(고유
- * 구매자가 있을 때), 가격 통계 계산(테스트 상품에 중량이 있고 세부 카테고리·같은 단위일 때)). 대시보드 지표 API 3초(NFR-010).</li>
+ * <li>직전 칸 노출 대비 조회율({@code proposed.previous.viewRate}, ROC-138): 추이 칸이 2개 이상이면 core SQL을 직전 칸의 날짜 범위
+ * ({@link TrendCells#cellRange})로 한 번 더 부른다. 칸이 2개 미만이면 부르지 않고 {@code previous}도 {@code null}이다.</li>
+ * <li>지표 SQL은 최대 7개다(상품·카테고리 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), 직전 칸 core(추이 칸 2개 이상),
+ * segments, 수집 점검(고유 구매자가 있을 때), 가격 통계 계산(테스트 상품에 중량이 있고 세부 카테고리·같은 단위일 때)). 대시보드 지표 API
+ * 3초(NFR-010).</li>
  * </ul>
  */
 @Service
@@ -125,7 +128,7 @@ public class ProductMetricsService {
 	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 404 {@code PRODUCT_NOT_FOUND}, 403
 	 * {@code FORBIDDEN_COMPANY}, 400 {@code INVALID_RANGE}, 400 {@code INVALID_INPUT}
 	 */
-	// core·trend·segments·수집 점검 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합과 고객군 축별 고유 수의 합이 core와 어긋나지 않게 한다
+	// core·trend·직전 칸 core·segments·수집 점검 쿼리가 같은 스냅샷을 보게 해 칸별 views·purchases의 합과 고객군 축별 고유 수의 합이 core와 어긋나지 않게 한다
 	// (READ COMMITTED면 쿼리 사이에 들어온 이벤트가 한쪽에만 잡힐 수 있다). 읽기 전용이라 PostgreSQL REPEATABLE READ에서 직렬화 실패가 나지
 	// 않는다.
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -150,6 +153,8 @@ public class ProductMetricsService {
 		List<TrendPoint> trend = withEvents.map((range) -> trend(product, range, metricsUnit)).orElse(List.of());
 		List<TrendPoint> weekTrend = (metricsUnit == MetricsUnit.WEEK) ? trend
 				: withEvents.map((range) -> trend(product, range, MetricsUnit.WEEK)).orElse(List.of());
+		CoreCounts previousCounts = withEvents.map((range) -> previousCellCounts(product, range, metricsUnit, trend))
+			.orElse(CoreCounts.NONE);
 		Segments segments = withEvents.map((range) -> segments(product, range)).orElse(Segments.EMPTY);
 		withEvents.ifPresent((range) -> checkCollection(product, range, counts));
 		KstDateRange shown = counted.orElse(requested);
@@ -161,12 +166,26 @@ public class ProductMetricsService {
 				new ProductMetricsResponse.Core(counts.views(), counts.purchases(), counts.uniqueViewers(),
 						counts.uniqueBuyers(), this.smallSample.isSmallSample(counts.uniqueViewers())),
 				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments,
-				this.proposed.build(counts, trend, weekTrend, segments, pricePosition(product)));
+				this.proposed.build(counts, previousCounts, trend, weekTrend, segments, pricePosition(product)));
 	}
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {
 		return TrendCells.fill(range, unit, this.query.countTrend(product.getId(), range.startInclusive(),
 				range.endExclusive(), unit, this.trendConversionWindow), this.smallSample);
+	}
+
+	/**
+	 * 직전 칸(응답 {@code trend}의 끝에서 두 번째 칸, ROC-138)의 노출 집계. 칸별 노출 집계 SQL이 따로 없어 기간 전체와 같은 core SQL
+	 * ({@link ProductMetricsQuery#countCore})을 칸의 실제 날짜 범위({@link TrendCells#cellRange}, 기간 경계에 잘린 칸은 잘린 범위)로 한 번 더 불러
+	 * 산식을 한 곳에 둔다. 직전 칸이 없으면(2칸 미만) SQL을 부르지 않는다.
+	 */
+	private CoreCounts previousCellCounts(Product product, KstDateRange range, MetricsUnit unit,
+			List<TrendPoint> trend) {
+		if (trend.size() < 2) {
+			return CoreCounts.NONE;
+		}
+		KstDateRange cell = TrendCells.cellRange(range, unit, trend.get(trend.size() - 2).period());
+		return this.query.countCore(product.getId(), cell.startInclusive(), cell.endExclusive());
 	}
 
 	/**
