@@ -1,5 +1,7 @@
 package com.naeilmarket.rocket.ai.job.service;
 
+import java.util.Optional;
+
 import com.naeilmarket.rocket.ai.client.AiJob;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
 
@@ -40,6 +42,14 @@ public interface AiJobProgressHandler {
 	 * AI가 작업을 모른다(404)고 해서 보관소에서 지운 뒤에 부른다. 종류별 부가 기록을 함께 지우는 데 쓴다. 예외를 던지면 ERROR 로그만 남긴다.
 	 */
 	default void onRemoved(String jobId) {
+	}
+
+	/**
+	 * 보관소(메모리)에 없는 작업을 이 종류의 저장소에서 찾는다. 작업 조회가 보관소에서 못 찾았을 때 부른다(인사이트 완료 결과, ROC-203·ADR-053).
+	 * 기본은 저장하지 않는 종류라 비어 있다. 찾은 작업은 끝난 작업이어야 한다(AI에 다시 묻지 않는다).
+	 */
+	default Optional<StoredAiJob> findArchived(String jobId) {
+		return Optional.empty();
 	}
 
 }

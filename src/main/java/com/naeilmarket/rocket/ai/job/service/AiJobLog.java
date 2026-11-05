@@ -15,7 +15,8 @@ import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
  *
  * <ul>
  * <li>{@code AI_JOB_ACCEPTED jobId type status requestId}: 접수한 작업을 보관한 직후 한 번.</li>
- * <li>{@code AI_JOB_REUSED jobId type status requestId}: 인사이트 접수가 같은 키의 진행 중 작업을 돌려줄 때.</li>
+ * <li>{@code AI_JOB_REUSED jobId type status requestId}: 인사이트 접수가 같은 키의 진행 중 작업이나 같은 날 저장된 완료 결과(ROC-203)를
+ * 돌려줄 때.</li>
  * <li>{@code AI_JOB_UPDATED jobId type from to traceId requestId}: 조회 갱신으로 상태나 traceId가 바뀌었을 때만. 2초 폴링마다 남기지 않는다.</li>
  * </ul>
  *
@@ -45,6 +46,12 @@ public final class AiJobLog {
 	/** 접수 요청에 새 작업 대신 진행 중 작업을 돌려줄 때. */
 	public static void reused(StoredAiJob job, String requestId) {
 		logger.info("AI_JOB_REUSED jobId={} type={} status={} requestId={}", job.jobId(), job.type(), job.status(),
+				requestId);
+	}
+
+	/** 접수 요청에 새 작업 대신 DB에 저장된 같은 날 완료 결과를 돌려줄 때(ROC-203). {@code jobId}는 저장 전에 검사한 값이다. */
+	public static void reusedCompleted(String jobId, String type, String requestId) {
+		logger.info("AI_JOB_REUSED jobId={} type={} status={} requestId={}", jobId, type, AiJobStatus.COMPLETED,
 				requestId);
 	}
 
