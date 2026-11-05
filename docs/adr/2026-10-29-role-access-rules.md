@@ -72,6 +72,6 @@ API 명세서 §3 [초안]은 영역별로 비회원·소비자·기업·운영�
 - `POST /auth/logout`(#8)은 명세상 "각 역할"이지만 ROC-109에서 공개로 두었다(쿠키 삭제만 함). 그대로 유지한다.
 - `GET /categories/{id}`처럼 명세에 없는 카테고리 하위 경로는 인증만 확인한다.
 - 운영자가 기업 등록 건·상품을 직접 조회해야 하는 경우(심사 외) 규칙이 없다. 지금은 심사 API(`/operator/**`)로만 본다.
-- `/actuator/info`는 `management.endpoints.web.exposure.include=health,info`로 노출되어 있고, 지금은 로그인한 모든 역할이 볼 수 있다. 노출을 유지할지, 운영자만 볼지, 끌지 정해야 한다.
+- `/actuator/info`는 `management.endpoints.web.exposure.include=health,info,prometheus`(prometheus는 ROC-105)로 노출되어 있고, 지금은 로그인한 모든 역할이 볼 수 있다. 노출을 유지할지, 운영자만 볼지, 끌지 정해야 한다.
 - 소유 확인(`Ownership`)은 관례로만 강제된다. 기업·소비자 소유 자원을 다루는 기능 API는 완료 기준에 "다른 기업(소비자)의 토큰으로 요청하면 403이고 응답에 상대 데이터가 없다"는 API 테스트를 넣는다. 자원 조회와 소유 확인을 함께 하는 헬퍼는 기능 API가 생긴 뒤 필요하면 정한다.
 - 오류 코드 이름은 제안이다. ROC-14(공통 오류 코드 목록 확정)에서 확정한다.
