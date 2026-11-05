@@ -20,6 +20,8 @@ repositories {
 
 dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	// Prometheus가 읽는 /actuator/prometheus를 만든다(공통 ADR-046, ROC-105). 버전은 Spring Boot BOM이 관리한다.
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
 	implementation 'org.springframework.boot:spring-boot-starter-flyway'
 	// 인증 필터(Spring Security)와 JWT 발급·검증(Nimbus JOSE, HS256). 버전은 Spring Boot BOM이 관리한다(ADR 2026-10-29-jwt-auth).
