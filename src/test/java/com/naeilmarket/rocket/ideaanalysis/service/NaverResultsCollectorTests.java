@@ -38,7 +38,7 @@ class NaverResultsCollectorTests {
 
 	private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-04T03:00:00Z"), ZoneOffset.UTC);
 
-	private static final String KEYWORDS = "/v1/datalab/shopping/category/keywords";
+	private static final String KEYWORDS = "/shopping/v1/category/keywords";
 
 	private static final String KEYWORDS_TOOL = "/keywordstool";
 
@@ -140,7 +140,7 @@ class NaverResultsCollectorTests {
 			}
 
 		};
-		this.naver.respond("POST", "/v1/datalab/shopping/category/keyword/age", 200,
+		this.naver.respond("POST", "/shopping/v1/category/keyword/age", 200,
 				"{\"results\":[{\"title\":\"x\",\"data\":[{\"period\":\"2026-09-07\",\"group\":\"20\",\"ratio\":3}]}]}");
 
 		JsonNode body = JSON.valueToTree(collector(properties, throwing).collect(phaseOne(), "req_1"));

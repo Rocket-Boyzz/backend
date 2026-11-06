@@ -59,7 +59,7 @@ class IdeaAnalysisProgressHandlerTests {
 
 	private static final String REQUEST_ID = "req_0123456789ab";
 
-	private static final String KEYWORDS = "/v1/datalab/shopping/category/keywords";
+	private static final String KEYWORDS = "/shopping/v1/category/keywords";
 
 	private final MutableClock clock = new MutableClock();
 
@@ -81,8 +81,8 @@ class IdeaAnalysisProgressHandlerTests {
 		this.ai = FakeAiServer.start();
 		this.naver = FakeNaverServer.start();
 		this.naver.respond("POST", KEYWORDS, 200, "{\"results\":[{\"title\":\"트러플\",\"data\":[{\"period\":\"2026-09-07\",\"ratio\":1}]}]}");
-		this.naver.respond("POST", "/v1/datalab/shopping/category/keyword/gender", 200, "{\"results\":[]}");
-		this.naver.respond("POST", "/v1/datalab/shopping/category/keyword/age", 200, "{\"results\":[]}");
+		this.naver.respond("POST", "/shopping/v1/category/keyword/gender", 200, "{\"results\":[]}");
+		this.naver.respond("POST", "/shopping/v1/category/keyword/age", 200, "{\"results\":[]}");
 		this.naver.respond("GET", "/keywordstool", 200, "{\"keywordList\":[]}");
 		AiJobProperties jobProperties = new AiJobProperties(Duration.ofHours(24), 100);
 		this.store = new AiJobStore(jobProperties, this.clock);
