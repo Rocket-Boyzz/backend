@@ -389,7 +389,7 @@ class IdeaAnalysisProgressHandlerTests {
 		this.records.add(job.jobId(), "트러플 짜장 봉지라면");
 		accept(job);
 		return new StoredAiJob(job.jobId(), job.type(), job.companyId(), job.status(), "trace-1", null, job.createdAt(),
-				null, null);
+				null, null, null);
 	}
 
 	/** 이 작업의 naver-results를 202로 받게 한다(테스트가 덮어쓸 수 있다). */

@@ -235,7 +235,8 @@ public class InsightService {
 		}
 		return jobId.map((reused) -> {
 			AiJobLog.reusedCompleted(reused, TYPE, requestId);
-			return new InsightAcceptedResponse(reused, TYPE, AiJobStatus.COMPLETED, STATUS_URL_PREFIX + reused);
+			return new InsightAcceptedResponse(reused, TYPE, AiJobStatus.COMPLETED, STATUS_URL_PREFIX + reused,
+					KstDateRange.nextKstMidnight(this.clock.instant()));
 		});
 	}
 
@@ -321,7 +322,7 @@ public class InsightService {
 	}
 
 	private static InsightAcceptedResponse response(StoredAiJob job) {
-		return new InsightAcceptedResponse(job.jobId(), TYPE, job.status(), STATUS_URL_PREFIX + job.jobId());
+		return new InsightAcceptedResponse(job.jobId(), TYPE, job.status(), STATUS_URL_PREFIX + job.jobId(), null);
 	}
 
 	/**

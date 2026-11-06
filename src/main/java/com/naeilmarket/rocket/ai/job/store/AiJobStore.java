@@ -148,6 +148,7 @@ public class AiJobStore {
 		}
 		if (ai.status() == AiJobStatus.COMPLETED) {
 			entry.result = ai.result();
+			entry.completedAt = this.clock.instant();
 		}
 		if (ai.status() == AiJobStatus.FAILED) {
 			entry.error = ai.error();
@@ -231,6 +232,8 @@ public class AiJobStore {
 
 		private AiJobError error;
 
+		private Instant completedAt;
+
 		Entry(String jobId, String type, UUID companyId, String dedupeKey, AiJobStatus status, Instant createdAt) {
 			this.jobId = jobId;
 			this.type = type;
@@ -242,7 +245,7 @@ public class AiJobStore {
 
 		StoredAiJob snapshot() {
 			return new StoredAiJob(this.jobId, this.type, this.companyId, this.status, this.traceId, this.attempts,
-					this.createdAt, this.result, this.error);
+					this.createdAt, this.result, this.error, this.completedAt);
 		}
 
 	}

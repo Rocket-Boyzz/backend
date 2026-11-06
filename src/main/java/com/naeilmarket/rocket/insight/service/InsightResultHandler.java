@@ -90,7 +90,7 @@ class InsightResultHandler implements AiJobProgressHandler {
 	void save(StoredAiJob job, UUID productId, KstDateRange period) {
 		this.results.insertIfAbsent(new AiInsight(job.companyId(), productId, period.from(), period.to(), job.jobId(),
 				job.traceId(), job.result(), job.createdAt(), KstDateRange.kstDate(job.createdAt()),
-				this.clock.instant()));
+				(job.completedAt() != null) ? job.completedAt() : this.clock.instant()));
 		this.targets.remove(job.jobId());
 	}
 
@@ -107,7 +107,7 @@ class InsightResultHandler implements AiJobProgressHandler {
 	/** 저장된 결과를 작업 조회 응답에 쓰는 완료 작업으로 바꾼다. 접수 시각이 {@code createdAt}이다. */
 	static StoredAiJob toJob(AiInsight insight) {
 		return new StoredAiJob(insight.jobId(), InsightService.TYPE, insight.companyId(), AiJobStatus.COMPLETED,
-				insight.traceId(), null, insight.requestedAt(), insight.result(), null);
+				insight.traceId(), null, insight.requestedAt(), insight.result(), null, insight.completedAt());
 	}
 
 }

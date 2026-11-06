@@ -8,15 +8,21 @@ import tools.jackson.databind.JsonNode;
 import com.naeilmarket.rocket.ai.client.AiJobError;
 import com.naeilmarket.rocket.ai.client.AiJobStatus;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
+import com.naeilmarket.rocket.dashboard.service.KstDateRange;
 
 /**
  * AI 작업 조회 응답(API 명세서 §12). 값이 없는 필드(아직 모르는 {@code traceId}, 끝나지 않은 작업의 {@code result}, 실패하지 않은 작업의
- * {@code error})는 {@code null}이 아니라 키를 빼서 화면의 선택 필드({@code traceId?}·{@code result?}·{@code error?})와 맞춘다.
+ * {@code error}, 인사이트 완료가 아닌 작업의 {@code generatedAt}·{@code regenerableAt})는 {@code null}이 아니라 키를 빼서 화면의 선택
+ * 필드와 맞춘다.
  *
  * <p>
  * AI 서버의 {@code WAITING}(1차 분석이 backend의 네이버 조회를 기다림)은 {@code RUNNING}으로 보이고 결과를 싣지 않는다. 명세서 §12의 상태는
  * {@code CREATED}·{@code RUNNING}·{@code COMPLETED}·{@code FAILED} 4개뿐이고, 기다리는 동안의 1차 결과는 backend가 네이버 조회에만 쓴다
  * (docs/adr/2026-11-04-idea-analysis.md).
+ *
+ * <p>
+ * 인사이트는 같은 기업·상품·기간을 하루(KST, 접수일 기준)에 한 번 만든다(ROC-203·221, 공통 ADR-053). 완료한 인사이트에는 생성 시각과 새로 만들
+ * 수 있는 시각을 싣는다(docs/adr/2026-11-06-insight-generation-times.md).
  *
  * <p>
  * 기업 ID·상품 ID는 싣지 않는다.
@@ -27,15 +33,24 @@ import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
  * @param createdAt 접수한 시각(ISO 8601 UTC)
  * @param result 완료한 작업의 결과. AI가 준 JSON 그대로
  * @param error 실패한 작업의 오류. AI가 준 {@code code}·{@code message}·{@code details}
+ * @param generatedAt 완료한 인사이트만: 생성 시각(backend가 완료를 처음 본 시각, ISO 8601 UTC)
+ * @param regenerableAt 완료한 인사이트만: 같은 기간을 새로 만들 수 있는 시각(접수일 다음 KST 자정, ISO 8601 UTC). 이미 지났으면 지금 새로
+ * 만들 수 있다
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AiJobResponse(String jobId, String type, AiJobStatus status, String traceId, Instant createdAt,
-		JsonNode result, AiJobError error) {
+		JsonNode result, AiJobError error, Instant generatedAt, Instant regenerableAt) {
+
+	/** 하루 한 번 만드는 작업 종류(인사이트). {@code InsightService.TYPE}과 같다. */
+	private static final String INSIGHT = "insight";
 
 	public static AiJobResponse from(StoredAiJob job) {
 		boolean waiting = job.status() == AiJobStatus.WAITING;
+		boolean completedInsight = INSIGHT.equals(job.type()) && job.status() == AiJobStatus.COMPLETED;
 		return new AiJobResponse(job.jobId(), job.type(), waiting ? AiJobStatus.RUNNING : job.status(), job.traceId(),
-				job.createdAt(), waiting ? null : job.result(), job.error());
+				job.createdAt(), waiting ? null : job.result(), job.error(),
+				completedInsight ? job.completedAt() : null,
+				completedInsight ? KstDateRange.nextKstMidnight(job.createdAt()) : null);
 	}
 
 	// 결과(분석 내용)가 로그에 통째로 찍히지 않게 한다.

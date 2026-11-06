@@ -22,9 +22,10 @@ import com.naeilmarket.rocket.ai.client.AiJobStatus;
  * @param createdAt 접수한 시각. 보관 기간의 기준이다
  * @param result {@link AiJobStatus#COMPLETED}일 때 AI가 준 결과 JSON 원본. 아니면 {@code null}
  * @param error {@link AiJobStatus#FAILED}일 때 AI가 준 오류. 아니면 {@code null}
+ * @param completedAt backend가 {@link AiJobStatus#COMPLETED}를 처음 본 시각(인사이트 생성 시각, ROC-221). 끝나지 않았으면 {@code null}
  */
 public record StoredAiJob(String jobId, String type, UUID companyId, AiJobStatus status, String traceId,
-		Integer attempts, Instant createdAt, JsonNode result, AiJobError error) {
+		Integer attempts, Instant createdAt, JsonNode result, AiJobError error, Instant completedAt) {
 
 	/**
 	 * 아직 끝나지 않아 AI에 물어 갱신할 수 있는 상태인지({@code CREATED}·{@code RUNNING}·{@code WAITING}). {@code WAITING}(1차 분석이

@@ -188,7 +188,7 @@ class InsightResultReuseApiTests extends InsightApiTestBase {
 		assertThat(result.getResponse().getStatus()).as(bodyOf(result)).isEqualTo(202);
 		assertThat((Map<String, Object>) JsonPath.read(bodyOf(result), "$")).containsExactlyInAnyOrderEntriesOf(Map.of(
 				"jobId", job.jobId(), "type", "insight", "status", "COMPLETED", "statusUrl",
-				"/api/v1/ai-jobs/" + job.jobId()));
+				"/api/v1/ai-jobs/" + job.jobId(), "regenerableAt", MIDNIGHT.toString()));
 		assertThat(aiPostCount()).isEqualTo(1);
 		assertThat(output.getAll()).contains("AI_JOB_REUSED jobId=" + job.jobId() + " type=insight status=COMPLETED requestId="
 				+ result.getResponse().getHeader("X-Request-Id"));
@@ -224,7 +224,7 @@ class InsightResultReuseApiTests extends InsightApiTestBase {
 		assertThat(aiPostCount()).isEqualTo(1);
 		assertThat(lookup.getResponse().getStatus()).as(bodyOf(lookup)).isEqualTo(200);
 		assertThat((Map<String, Object>) JsonPath.read(bodyOf(lookup), "$")).containsOnlyKeys("jobId", "type", "status",
-				"traceId", "createdAt", "result");
+				"traceId", "createdAt", "result", "generatedAt", "regenerableAt");
 		assertThat(text(lookup, "$.type")).isEqualTo("insight");
 		assertThat(text(lookup, "$.status")).isEqualTo("COMPLETED");
 		assertThat(text(lookup, "$.traceId")).isEqualTo("run-1");
@@ -261,6 +261,76 @@ class InsightResultReuseApiTests extends InsightApiTestBase {
 		assertThat(lookup.getResponse().getStatus()).isEqualTo(403);
 		assertThat(errorCode(lookup)).isEqualTo("FORBIDDEN_COMPANY");
 		assertThat(bodyOf(lookup)).doesNotContain("관심은 있으나").doesNotContain("result");
+	}
+
+	// ===== 생성 시각·다시 만들 수 있는 시각(ROC-221) =====
+
+	@Test
+	@DisplayName("ROC-221: 완료 작업 조회는 생성 시각(backend가 완료를 처음 본 시각)과 다시 만들 수 있는 시각(접수일 다음 KST 자정)을 주고, 메모리에서 사라져도 DB에서 같은 값을 준다")
+	void completedJobShowsGeneratedAndRegenerableAt() throws Exception {
+		Accepted job = accepted();
+		Instant doneAt = NOW.plus(Duration.ofMinutes(5));
+		this.clock.fixAt(doneAt);
+		aiJobIs(job.jobId(), "COMPLETED", ",\"traceId\":\"run-1\",\"result\":" + RESULT);
+
+		MvcResult first = getJob(job.owned().token(), job.jobId());
+		this.clock.fixAt(doneAt.plus(Duration.ofMinutes(30)));
+		this.store.remove(job.jobId());
+		MvcResult fromDb = getJob(job.owned().token(), job.jobId());
+
+		for (MvcResult result : new MvcResult[] { first, fromDb }) {
+			assertThat(text(result, "$.status")).isEqualTo("COMPLETED");
+			assertThat(text(result, "$.generatedAt")).isEqualTo(doneAt.toString());
+			assertThat(text(result, "$.regenerableAt")).isEqualTo(MIDNIGHT.toString());
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-221: 진행 중 작업 조회와 새로 만든 접수(CREATED)에는 생성 시각·다시 만들 수 있는 시각이 없다")
+	void activeJobHasNoGenerationTimes() throws Exception {
+		Accepted job = accepted();
+		aiJobIs(job.jobId(), "RUNNING", ",\"traceId\":\"run-1\"");
+
+		MvcResult running = getJob(job.owned().token(), job.jobId());
+
+		assertThat((Map<String, Object>) JsonPath.read(bodyOf(running), "$")).doesNotContainKeys("generatedAt",
+				"regenerableAt");
+		String next = newJobId();
+		aiAccepts(next);
+		Owned other = ownedProductWithViewers(2);
+		MvcResult created = submit(other, PERIOD);
+		assertThat(text(created, "$.status")).isEqualTo("CREATED");
+		assertThat((Map<String, Object>) JsonPath.read(bodyOf(created), "$")).doesNotContainKeys("generatedAt",
+				"regenerableAt");
+	}
+
+	@Test
+	@DisplayName("ROC-221: 23:50에 접수해 00:10에 끝난 결과는 다시 만들 수 있는 시각이 이미 지난 자정이다(접수일 기준, 재접수는 새 작업)")
+	void regenerableAtFollowsSubmissionDate() throws Exception {
+		this.clock.fixAt(BEFORE_MIDNIGHT);
+		Accepted job = accepted();
+		Instant doneAt = MIDNIGHT.plus(Duration.ofMinutes(10));
+		this.clock.fixAt(doneAt);
+		aiJobIs(job.jobId(), "COMPLETED", ",\"traceId\":\"run-1\",\"result\":" + RESULT);
+
+		MvcResult result = getJob(job.owned().token(), job.jobId());
+
+		assertThat(text(result, "$.generatedAt")).isEqualTo(doneAt.toString());
+		assertThat(text(result, "$.regenerableAt")).isEqualTo(MIDNIGHT.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-221: 다른 종류 작업(1차 분석 등)의 완료 조회에는 두 필드가 없다")
+	void otherJobTypesHaveNoGenerationTimes() {
+		com.naeilmarket.rocket.ai.job.store.StoredAiJob idea = new com.naeilmarket.rocket.ai.job.store.StoredAiJob(
+				"job-1", "idea-analysis", UUID.randomUUID(), com.naeilmarket.rocket.ai.client.AiJobStatus.COMPLETED,
+				"run-1", 1, NOW, null, null, NOW);
+
+		com.naeilmarket.rocket.ai.job.dto.AiJobResponse response = com.naeilmarket.rocket.ai.job.dto.AiJobResponse
+			.from(idea);
+
+		assertThat(response.generatedAt()).isNull();
+		assertThat(response.regenerableAt()).isNull();
 	}
 
 	// ===== 날짜 경계(KST) =====
