@@ -23,10 +23,10 @@ import org.springframework.stereotype.Component;
  * 조회한다.
  *
  * <ul>
- * <li>{@code POST /v1/datalab/shopping/category/keywords}: 한 분야에서 키워드 그룹 최대 5개({@link #MAX_KEYWORD_GROUPS}). 지수는 이 요청
+ * <li>{@code POST /shopping/v1/category/keywords}: 한 분야에서 키워드 그룹 최대 5개({@link #MAX_KEYWORD_GROUPS}). 지수는 이 요청
  * 안에서만 비교할 수 있다(가장 큰 값이 100).</li>
- * <li>{@code POST /v1/datalab/shopping/category/keyword/gender}·{@code /age}: 한 분야·키워드 하나.</li>
- * <li>헤더 {@code X-Naver-Client-Id}·{@code X-Naver-Client-Secret}. 키가 설정되지 않았으면 부르지 않고 {@code AUTH}로 실패한다.</li>
+ * <li>{@code POST /shopping/v1/category/keyword/gender}·{@code /age}: 한 분야·키워드 하나.</li>
+ * <li>네이버 API Hub(네이버 클라우드) 방식으로 부른다(ROC-226): 주소 {@code https://naverapihub.apigw.ntruss.com}, 헤더 {@code X-NCP-APIGW-API-KEY-ID}·{@code X-NCP-APIGW-API-KEY}. 데이터랩 키가 API Hub에서 발급한 키라, 옛 개발자센터 방식({@code openapi.naver.com}, {@code X-Naver-Client-*})으로 부르면 401(errorCode 024)이다. 키가 설정되지 않았으면 부르지 않고 {@code AUTH}로 실패한다.</li>
  * <li>재시도하지 않는다. 검색어·키는 로그에 남기지 않는다.</li>
  * </ul>
  */
@@ -39,11 +39,11 @@ public class NaverDatalabClient {
 	/** 쇼핑인사이트 키워드 비교 한 요청의 최대 키워드 그룹 수(네이버 API 제한). */
 	public static final int MAX_KEYWORD_GROUPS = 5;
 
-	static final String KEYWORDS_PATH = "/v1/datalab/shopping/category/keywords";
+	static final String KEYWORDS_PATH = "/shopping/v1/category/keywords";
 
-	static final String GENDER_PATH = "/v1/datalab/shopping/category/keyword/gender";
+	static final String GENDER_PATH = "/shopping/v1/category/keyword/gender";
 
-	static final String AGE_PATH = "/v1/datalab/shopping/category/keyword/age";
+	static final String AGE_PATH = "/shopping/v1/category/keyword/age";
 
 	private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
@@ -158,8 +158,8 @@ public class NaverDatalabClient {
 		}
 		return this.http.send(api, requestId, HttpMethod.POST, URI.create(this.settings.baseUrl() + path),
 				(headers) -> {
-					headers.set("X-Naver-Client-Id", this.settings.clientId());
-					headers.set("X-Naver-Client-Secret", this.settings.clientSecret());
+					headers.set("X-NCP-APIGW-API-KEY-ID", this.settings.clientId());
+					headers.set("X-NCP-APIGW-API-KEY", this.settings.clientSecret());
 				}, payload);
 	}
 

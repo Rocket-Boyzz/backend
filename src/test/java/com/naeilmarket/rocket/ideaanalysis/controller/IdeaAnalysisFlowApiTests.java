@@ -48,11 +48,11 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 
 	private static final String ONE_LINER = "트러플 향을 더한 짜장 봉지라면";
 
-	private static final String DATALAB_KEYWORDS = "/v1/datalab/shopping/category/keywords";
+	private static final String DATALAB_KEYWORDS = "/shopping/v1/category/keywords";
 
-	private static final String DATALAB_GENDER = "/v1/datalab/shopping/category/keyword/gender";
+	private static final String DATALAB_GENDER = "/shopping/v1/category/keyword/gender";
 
-	private static final String DATALAB_AGE = "/v1/datalab/shopping/category/keyword/age";
+	private static final String DATALAB_AGE = "/shopping/v1/category/keyword/age";
 
 	private static final String KEYWORDS_TOOL = "/keywordstool";
 
@@ -99,8 +99,8 @@ class IdeaAnalysisFlowApiTests extends IdeaAnalysisApiTestSupport {
 		// 데이터랩: 식품 분야 요소 한 요청, 상품 종류가 아닌 요소만 성별·연령, 세부 카테고리 분야 합성어 한 요청
 		List<FakeNaverServer.RecordedRequest> keywords = this.naver.requests("POST", DATALAB_KEYWORDS);
 		assertThat(keywords).hasSize(2);
-		assertThat(keywords.get(0).header("X-Naver-Client-Id")).isEqualTo("test-datalab-id");
-		assertThat(keywords.get(0).header("X-Naver-Client-Secret")).isEqualTo("test-datalab-secret");
+		assertThat(keywords.get(0).header("X-NCP-APIGW-API-KEY-ID")).isEqualTo("test-datalab-id");
+		assertThat(keywords.get(0).header("X-NCP-APIGW-API-KEY")).isEqualTo("test-datalab-secret");
 		assertThat(JSON.readTree(keywords.get(0).body())).isEqualTo(JSON.readTree("""
 				{"startDate":"2026-09-07","endDate":"2026-11-01","timeUnit":"week","category":"50000006",
 				 "keyword":[{"name":"트러플","param":["트러플"]},{"name":"짜장","param":["짜장"]},{"name":"봉지라면","param":["봉지라면"]}]}

@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /**
  * 네이버 데이터랩 쇼핑인사이트·검색광고 호출 설정({@code rocket.naver.*}, ROC-195, docs/adr/2026-11-04-idea-analysis.md).
  *
- * <p>키는 코드에 쓰지 않고 환경변수로 받는다(공통 ADR-018). 데이터랩은 {@code NAVER_DATALAB_CLIENT_ID}·{@code NAVER_DATALAB_CLIENT_SECRET}
+ * <p>키는 코드에 쓰지 않고 환경변수로 받는다(공통 ADR-018). 데이터랩은 네이버 API Hub(네이버 클라우드)에서 발급한 {@code NAVER_DATALAB_CLIENT_ID}·{@code NAVER_DATALAB_CLIENT_SECRET}
  * (소비자 소셜 로그인의 {@code NAVER_CLIENT_*}와 다른 앱 키), 검색광고는 {@code NAVER_SEARCHAD_CUSTOMER_ID}·{@code NAVER_SEARCHAD_API_KEY}·
  * {@code NAVER_SEARCHAD_SECRET_KEY}(공통 ADR-025)다. <b>키가 비어 있어도 기동한다.</b> 데이터랩 키가 없으면 호출하지 않고 항목을
  * {@code failed}(AUTH)로, 검색광고 키가 하나라도 없으면 검색 수를 빈 목록으로 보낸다. 키 값은 문자열 표현·오류 메시지에 넣지 않는다.
@@ -40,11 +40,12 @@ public record NaverProperties(@DefaultValue Datalab datalab, @DefaultValue Searc
 
 	/**
 	 * @param baseUrl 데이터랩 서버 주소(경로 없이). 테스트만 가짜 서버로 바꾼다
-	 * @param clientId 애플리케이션 Client ID({@code X-Naver-Client-Id})
-	 * @param clientSecret 애플리케이션 Client Secret({@code X-Naver-Client-Secret})
+	 * @param clientId 네이버 API Hub API Key ID({@code X-NCP-APIGW-API-KEY-ID}, ROC-226)
+	 * @param clientSecret 네이버 API Hub API Key({@code X-NCP-APIGW-API-KEY})
 	 * @param foodCategoryCode 요소 추이를 조회하는 쇼핑 분야 코드. 기본은 "식품"(50000006)
 	 */
-	public record Datalab(@DefaultValue("https://openapi.naver.com") String baseUrl, @DefaultValue("") String clientId,
+	public record Datalab(@DefaultValue("https://naverapihub.apigw.ntruss.com") String baseUrl,
+			@DefaultValue("") String clientId,
 			@DefaultValue("") String clientSecret, @DefaultValue("50000006") String foodCategoryCode) {
 
 		public Datalab {

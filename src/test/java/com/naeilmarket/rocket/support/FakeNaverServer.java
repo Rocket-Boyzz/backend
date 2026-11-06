@@ -21,7 +21,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 /**
- * 네이버 데이터랩 쇼핑인사이트({@code /v1/datalab/shopping/...})와 검색광고({@code /keywordstool})를 흉내 내는 로컬 HTTP 서버(ROC-195).
+ * 네이버 데이터랩 쇼핑인사이트({@code /shopping/v1/...})와 검색광고({@code /keywordstool})를 흉내 내는 로컬 HTTP 서버(ROC-195).
  * {@link FakeAiServer}와 같은 방식(JDK HttpServer, 실제 소켓)이고, 검색광고가 쿼리 문자열을 쓰므로 받은 요청의 쿼리도 기록한다.
  *
  * <p>메서드·경로마다 응답을 정하고, 요청 본문에 특정 글자가 있을 때만 쓰는 응답을 먼저 맞춰 본다(같은 경로에 키워드별로 다른 응답).
