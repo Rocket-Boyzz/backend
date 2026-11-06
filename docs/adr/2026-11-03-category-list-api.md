@@ -41,7 +41,7 @@ ROC-173은 `GET /api/v1/categories`로 카테고리 트리를 평평한 목록 `
 - 바뀌는 것: `category/controller/CategoryController`, `category/service/CategoryService`, `category/dto/CategoryListResponse`·`CategoryItem`(새 파일), `category/entity/Category`(필드 두 개 추가), `CategoryListApiTests`(새 파일). 마이그레이션·역할 규칙은 바꾸지 않았다.
 - frontend(ROC-43): 응답 필드 이름은 목데이터와 같다. 중분류 선택 목록은 `depth === 2`, 소분류 선택 목록은 `depth === 3 && parentCategoryId === 선택한 중분류 id`로 거르면 sortOrder 순서가 유지된다. `isOpen === false`면 "준비 중"으로 보인다.
 - 수정해야 할 문서: Confluence 백엔드 API 명세서 §5(정렬, isOpen=false 포함, 페이지네이션 없음, naverCategoryCode null) — `2026-10-29-confluence-spec-gaps.md` §5 ROC-173 행
-- 후속 작업: 카테고리 시드 마이그레이션(ROC-155·170)이 들어오면 실제 49개로 응답을 다시 본다.
+- 후속 작업: ~~카테고리 시드 마이그레이션(ROC-155·170)이 들어오면 실제 49개로 응답을 다시 본다.~~ → V12(ROC-228)로 들어왔다(2026-11-06-category-seed).
 
 ## 확인 필요
 - 화면 표시 이름: 네이버 원명과 표시용 이름 중 무엇을 `name`으로 줄지(ADR-032 미정). 지금은 `name` 그대로 준다. 표시용 이름 컬럼이 생기면 필드를 더할지 정한다.
