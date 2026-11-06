@@ -30,6 +30,11 @@ public record KstDateRange(LocalDate from, LocalDate to) {
 		return LocalDate.ofInstant(instant, ZONE);
 	}
 
+	/** 그 시각의 Asia/Seoul 날짜 다음 날 00:00(KST). 인사이트를 다시 만들 수 있는 시각이다(ROC-221). */
+	public static Instant nextKstMidnight(Instant instant) {
+		return kstDate(instant).plusDays(1).atStartOfDay(ZONE).toInstant();
+	}
+
 	/**
 	 * 운영 기간 = 진열 시각의 KST 날짜 ~ 끝(초안 3.1절, ADR 2026-11-02-product-hidden-at). 끝은 진열 중이면 오늘(KST), 내린 상품이면 내린
 	 * 시각의 KST 날짜다. 내린 날은 오늘을 넘지 않는다({@code min(내린 날, 오늘)}). 내린 시각은 DB 시계, 오늘은 앱 시계라 DB 시계가 앞서면
