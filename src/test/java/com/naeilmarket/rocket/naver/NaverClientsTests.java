@@ -21,6 +21,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -74,7 +76,7 @@ class NaverClientsTests {
 	// ---- 데이터랩 ----
 
 	@Test
-	@DisplayName("ROC-195: 키워드 추이는 POST /v1/datalab/shopping/category/keywords에 키 헤더와 {기간, week, 분야, keyword[{name,param}]}를 보내고 title별 주별 값을 읽는다")
+	@DisplayName("ROC-195: 키워드 추이는 POST /shopping/v1/category/keywords에 키 헤더와 {기간, week, 분야, keyword[{name,param}]}를 보내고 title별 주별 값을 읽는다")
 	void keywordTrendsRequestAndResponse() throws Exception {
 		this.naver.respond("POST", NaverDatalabClient.KEYWORDS_PATH, 200, """
 				{"startDate":"2026-09-07","endDate":"2026-11-01","timeUnit":"week","results":[
@@ -92,8 +94,12 @@ class NaverClientsTests {
 		assertThat(result.value().get("짜장")).isEmpty();
 
 		RecordedRequest sent = this.naver.requests().get(0);
-		assertThat(sent.header("X-Naver-Client-Id")).isEqualTo(DATALAB_ID);
-		assertThat(sent.header("X-Naver-Client-Secret")).isEqualTo(DATALAB_SECRET);
+		// ROC-226: 데이터랩 키는 네이버 API Hub(네이버 클라우드) 키라 API Hub 경로·헤더로 부른다. 옛 개발자센터 헤더는 보내지 않는다.
+		assertThat(sent.path()).isEqualTo("/shopping/v1/category/keywords");
+		assertThat(sent.header("X-NCP-APIGW-API-KEY-ID")).isEqualTo(DATALAB_ID);
+		assertThat(sent.header("X-NCP-APIGW-API-KEY")).isEqualTo(DATALAB_SECRET);
+		assertThat(sent.header("X-Naver-Client-Id")).isNull();
+		assertThat(sent.header("X-Naver-Client-Secret")).isNull();
 		assertThat(sent.header("Content-Type")).startsWith("application/json");
 		assertThat(JSON.readTree(sent.body())).isEqualTo(JSON.readTree("""
 				{"startDate":"2026-09-07","endDate":"2026-11-01","timeUnit":"week","category":"50000006",
@@ -121,6 +127,18 @@ class NaverClientsTests {
 			.isEqualTo(JSON.readTree("""
 					{"startDate":"2026-09-07","endDate":"2026-11-01","timeUnit":"week","category":"50000006","keyword":"트러플"}
 					"""));
+		// ROC-226: API Hub 경로
+		assertThat(this.naver.requests()).extracting(RecordedRequest::path)
+			.containsExactlyInAnyOrder("/shopping/v1/category/keyword/gender", "/shopping/v1/category/keyword/age");
+	}
+
+	@Test
+	@DisplayName("ROC-226: 데이터랩 기본 주소는 네이버 API Hub(https://naverapihub.apigw.ntruss.com)다")
+	void datalabDefaultBaseUrlIsApiHub() {
+		NaverProperties.Datalab defaults = new Binder(new MapConfigurationPropertySource(Map.of()))
+			.bindOrCreate("rocket.naver.datalab", NaverProperties.Datalab.class);
+
+		assertThat(defaults.baseUrl()).isEqualTo("https://naverapihub.apigw.ntruss.com");
 	}
 
 	@ParameterizedTest(name = "{0} → {1}")

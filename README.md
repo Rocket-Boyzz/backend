@@ -41,7 +41,7 @@
    | `S3_BUCKET`, `S3_REGION` | `s3`일 때 버킷 이름과 리전(예: `ap-northeast-2`) |
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 자격 증명. AWS SDK가 **OS 환경변수**(또는 `~/.aws` 프로필, IAM 역할)에서 직접 읽어 `.env`에 써도 전달되지 않습니다. 로컬에서 S3를 쓰려면 셸 환경변수로 넣습니다 |
    | `AI_BASE_URL`, `AI_SERVICE_TOKEN` | AI 서버 주소(서버 주소만. 예: `http://localhost:8000`, `/ai/v1`은 코드가 붙임)와 서비스 간 인증 토큰. 값은 infra가 넣습니다(infra#22). 비워도 기동하고, 주소가 비면 AI를 부르는 API만 503 `AI_UNAVAILABLE`, 토큰이 비면 `Authorization` 없이 부릅니다 |
-   | `NAVER_DATALAB_CLIENT_ID`, `NAVER_DATALAB_CLIENT_SECRET` | 1차 분석의 네이버 데이터랩(쇼핑인사이트) 애플리케이션 키(ROC-195). 소셜 로그인 `NAVER_CLIENT_*`와 다른 앱. 비워도 기동하고, 비면 트렌드 항목을 조회하지 않고 `failed`(AUTH)로 보냅니다 |
+   | `NAVER_DATALAB_CLIENT_ID`, `NAVER_DATALAB_CLIENT_SECRET` | 1차 분석의 네이버 데이터랩(쇼핑인사이트) 키(ROC-195). **네이버 API Hub(네이버 클라우드)에서 발급한 API Key ID·API Key**이고 `https://naverapihub.apigw.ntruss.com`으로 부릅니다(ROC-226). 소셜 로그인 `NAVER_CLIENT_*`(네이버 개발자센터)와 다른 키. 비워도 기동하고, 비면 트렌드 항목을 조회하지 않고 `failed`(AUTH)로 보냅니다 |
    | `NAVER_SEARCHAD_CUSTOMER_ID`, `NAVER_SEARCHAD_API_KEY`, `NAVER_SEARCHAD_SECRET_KEY` | 1차 분석의 네이버 검색광고 키(월간 검색 수, 공통 ADR-025). 하나라도 비면 검색 수를 조회하지 않습니다(`searchVolume: []`) |
 
 2. 로컬 PostgreSQL 17을 띄웁니다.
