@@ -203,13 +203,14 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
 - 마이그레이션 파일: `src/main/resources/db/migration/V<번호>__<설명>.sql`. 적용된 파일은 고치지 않고, 바꿀 내용은 다음 번호 파일로 추가합니다.
-- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178), V7은 수정본 핵심 특징 `productRevision.keyFeatures` 추가·`companyDescription` 삭제·`description` 필수(ROC-172), V8은 상품 전체 중량 `productRevision`·`product`의 `totalAmount`·`amountUnit`과 카테고리 단위 `category.amountUnit`(ROC-180), V9는 카테고리 가격 통계 중앙값 `categoryPriceStat.medianPrice`와 상태·가격 CHECK, 가격 칸 설명을 100g(ml)당 기준으로 바꾼 것(ROC-123), V10은 AI 인사이트 완료 결과 `aiInsight`(ROC-203), V11은 카테고리 네이버 코드 `category.naverCategoryCode` NOT NULL·UNIQUE·공백 금지(ROC-227)입니다.
+- 여러 브랜치가 같은 번호(예: V2)를 쓰면 병합 뒤 Flyway가 기동에 실패하거나 한쪽이 적용되지 않습니다. 새 번호를 쓰기 전에 develop과 진행 중인 브랜치(가상 주문 등)의 번호를 확인하고, 겹치면 나중에 병합하는 쪽이 번호를 올립니다. V2는 `idempotencyRecord`(ROC-114), V3은 `virtualOrder.totalAmount` bigint 변경(ROC-112 개선), V4는 연령대 5구간(ROC-165), V5는 가상 주문 항목 순서 `virtualOrderItem.position`(ROC-128), V6은 상품 내린 시각 `product.hiddenAt`(ROC-178), V7은 수정본 핵심 특징 `productRevision.keyFeatures` 추가·`companyDescription` 삭제·`description` 필수(ROC-172), V8은 상품 전체 중량 `productRevision`·`product`의 `totalAmount`·`amountUnit`과 카테고리 단위 `category.amountUnit`(ROC-180), V9는 카테고리 가격 통계 중앙값 `categoryPriceStat.medianPrice`와 상태·가격 CHECK, 가격 칸 설명을 100g(ml)당 기준으로 바꾼 것(ROC-123), V10은 AI 인사이트 완료 결과 `aiInsight`(ROC-203), V11은 카테고리 네이버 코드 `category.naverCategoryCode` NOT NULL·UNIQUE·공백 금지(ROC-227), V12는 카테고리 49개 시드(ROC-228)입니다.
 - V6은 `hidden`이면 `hiddenAt`이 있어야 한다는 CHECK를 더합니다. 옛 인스턴스가 V6 뒤에 상품을 내리면 CHECK 위반으로 실패하므로, 배포할 때 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-02-product-hidden-at.md`).
 - V7은 `productRevision.companyDescription` 컬럼을 지웁니다. 옛 인스턴스가 V7 뒤에 수정본을 저장하면 없는 컬럼으로 실패하므로, 같은 방식으로 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-03-revision-key-features.md`).
 - V8은 NULL 허용 컬럼만 더해 옛 인스턴스가 실패하지는 않습니다. 다만 옛 인스턴스가 그 사이 저장한 수정본은 전체 중량이 없어 진열 요청 전에 다시 저장해야 하고, 옛 인스턴스가 승인한 상품은 `totalAmount`가 NULL로 남으므로 같은 방식으로 옛 인스턴스를 멈춘 뒤 새 인스턴스를 띄웁니다(`docs/adr/2026-11-03-product-total-amount.md`).
 - V9는 `categoryPriceStat`만 바꾸고 옛 인스턴스는 이 표를 쓰지 않아 함께 떠 있어도 실패하지 않습니다. V9 전에 사람이 넣은 행은 가격 칸이 모두 NULL인 `insufficient` 행만 통과합니다. `ok` 행이나 가격 칸이 하나라도 든 `insufficient` 행이 있으면 새 CHECK 때문에 V9가 실패하고 V8에 머물므로, 행을 지우지 말고 출처를 확인합니다(`docs/adr/2026-11-03-category-price-stats.md`).
 - V10은 새 표 `aiInsight`만 만들고 옛 인스턴스는 이 표를 쓰지 않아 함께 떠 있어도 실패하지 않습니다(`docs/adr/2026-11-05-insight-result-reuse.md`).
 - V11은 기존 카테고리를 고치지 않습니다. 네이버 코드가 없거나(NULL·공백) 겹치는 카테고리가 하나라도 있으면 그 수를 알리며 실패하고 V10에 머물러 **앱이 기동하지 않습니다**. dev RDS 등에 배포하기 전에 V11 파일 주석의 SELECT 두 개로 확인하고, 있으면 올바른 코드를 채웁니다(`docs/adr/2026-11-06-category-naver-code-constraint.md`).
+- V12는 카테고리 49개(식품 → 5개 → 세부 43개)를 넣습니다. 새 DB는 CSV id(1–39, 50–59)로, 이미 같은 코드가 있으면 새로 넣지 않고 이름·상위·정렬·단위만 맞추며 id와 `isOpen`은 그대로 둡니다. 목록에 없는 카테고리는 건드리지 않습니다. 같은 상위 아래 같은 이름인데 코드가 다른 행이 있으면 실패하고 V11에 머뭅니다(`docs/adr/2026-11-06-category-seed.md`).
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -443,7 +444,8 @@ src/main/resources/db/migration/
 ├── V8__product_total_amount.sql             상품 전체 중량 "totalAmount"·"amountUnit"(수정본·상품, NULL 허용·짝 CHECK), 카테고리 단위 category."amountUnit"(아이스크림만 ml)
 ├── V9__category_price_stat_median.sql      가격 통계 중앙값 "categoryPriceStat"."medianPrice", ok면 네 가격 NOT NULL·insufficient면 모두 NULL, 25%≤중앙값≤75% CHECK, 100g(ml)당 설명
 ├── V10__ai_insight.sql                      AI 인사이트 완료 결과 "aiInsight"(ADR-007 예외·ADR-053). 같은 날 같은 키 한 행, jobId UNIQUE
-└── V11__category_naver_code_not_null_unique.sql  카테고리 네이버 코드 NOT NULL·UNIQUE·공백 CHECK(ADR-032). 코드 없음·중복이 있으면 고치지 않고 실패
+├── V11__category_naver_code_not_null_unique.sql  카테고리 네이버 코드 NOT NULL·UNIQUE·공백 CHECK(ADR-032). 코드 없음·중복이 있으면 고치지 않고 실패
+└── V12__category_seed.sql                   카테고리 49개 시드(ADR-032 결정 2, category.csv). 코드 기준으로 맞춤, id·isOpen 유지, 시퀀스 뒤로
 
 src/main/resources/content-check/
 └── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)
