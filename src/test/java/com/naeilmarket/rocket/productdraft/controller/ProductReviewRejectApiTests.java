@@ -568,7 +568,7 @@ class ProductReviewRejectApiTests {
 
 	private int insertCategory(int depth, Integer parentId) {
 		return this.jdbc.queryForObject("""
-				insert into category (depth, "parentCategoryId", name) values (?, ?, ?) returning id
+				insert into category (depth, "parentCategoryId", name, "naverCategoryCode") values (?, ?, ?, 'T-' || gen_random_uuid()) returning id
 				""", Integer.class, depth, parentId, "카테고리-" + UUID.randomUUID());
 	}
 

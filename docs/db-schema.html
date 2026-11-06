@@ -167,7 +167,7 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V10</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V11</div>
       <h1>내일의 장 DB 스키마</h1>
       <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
@@ -224,7 +224,7 @@ erDiagram
     integer parentCategoryId FK
     smallint depth
     text name
-    text naverCategoryCode
+    text naverCategoryCode UK
     boolean isOpen
     smallint sortOrder
     text amountUnit
@@ -413,7 +413,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -466,7 +466,7 @@ const DOMAINS = [
       { n: "parentCategoryId", t: "integer", fk: "category", d: "상위 카테고리. 대분류는 NULL" },
       { n: "depth", t: "smallint", nn: 1, ck: "1~3", d: "1 대분류 · 2 중분류 · 3 소분류(세부 카테고리)" },
       { n: "name", t: "text", nn: 1, d: "이름" },
-      { n: "naverCategoryCode", t: "text", d: "네이버 쇼핑인사이트 분야 코드. 1차 분석 때 트렌드 API를 부를 때 쓴다. NULL이면 외부 분석 불가로 표시" },
+      { n: "naverCategoryCode", t: "text", nn: 1, uq: 1, ck: "공백만은 안 됨", d: "네이버 쇼핑 분야 코드(데이터랩 쇼핑인사이트 category). 카테고리를 찾는 키라 비울 수 없고 겹칠 수 없다(V11, ADR-032). 1차 분석 후보·네이버 트렌드 조회·기존 상품 적재·코드 기준 upsert에 쓴다" },
       { n: "isOpen", t: "boolean", nn: 1, df: "true", d: "false면 메뉴에 \"준비 중\"" },
       { n: "sortOrder", t: "smallint", nn: 1, df: "0", d: "표시 순서" },
       { n: "amountUnit", t: "text", nn: 1, df: "'g'", vals: ["g","ml"], d: "세부 카테고리의 중량 단위 g / ml. 상품 전체 중량(totalAmount)의 단위이고, 가격 참고 통계는 100g(ml)당 가격으로 비교한다. 아이스크림(50023080)만 ml" },

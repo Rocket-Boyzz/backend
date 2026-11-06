@@ -155,7 +155,7 @@ class ProductPricePositionApiTests {
 		UUID companyId = this.data.insertCompany();
 		TestProduct withoutAmount = this.data.insertListedProduct(companyId, LISTED_AT, categoryId, 5000, null, null);
 		Owned otherUnit = ownedProduct(categoryId, 5000, "240", "ml");
-		int topCategory = this.jdbc.queryForObject("insert into category (depth, name) values (1, ?) returning id",
+		int topCategory = this.jdbc.queryForObject("insert into category (depth, name, \"naverCategoryCode\") values (1, ?, 'T-' || gen_random_uuid()) returning id",
 				Integer.class, "가격위치-대분류-" + UUID.randomUUID());
 		Owned notLeaf = ownedProduct(topCategory, 5000, "240", "g");
 

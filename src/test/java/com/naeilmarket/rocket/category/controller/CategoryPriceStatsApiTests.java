@@ -519,7 +519,7 @@ class CategoryPriceStatsApiTests {
 
 	private int category(Integer parentCategoryId, int depth, String amountUnit) {
 		return this.jdbc.queryForObject("""
-				insert into category ("parentCategoryId", depth, name, "amountUnit") values (?, ?, ?, ?) returning id
+				insert into category ("parentCategoryId", depth, name, "amountUnit", "naverCategoryCode") values (?, ?, ?, ?, 'T-' || gen_random_uuid()) returning id
 				""", Integer.class, parentCategoryId, depth, "가격통계-" + UUID.randomUUID(), amountUnit);
 	}
 

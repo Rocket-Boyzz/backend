@@ -48,15 +48,12 @@ class IdeaAnalysisSubmitApiTests extends IdeaAnalysisApiTestSupport {
 	private AiJobProperties aiJobProperties;
 
 	@Test
-	@DisplayName("ROC-195: 접수하면 202 { jobId, type: idea_analysis, status, statusUrl }을 주고 AI에는 앞뒤 공백을 지운 oneLiner와 코드 있는 세부 카테고리만 [대, 중, 소] 경로로 보낸다")
+	@DisplayName("ROC-195: 접수하면 202 { jobId, type: idea_analysis, status, statusUrl }을 주고 AI에는 앞뒤 공백을 지운 oneLiner와 세부 카테고리만 [대, 중, 소] 경로·네이버 코드로 보낸다")
 	void acceptsAndForwardsCategories() throws Exception {
 		UUID companyId = insertCompany();
 		int[] withCode = insertLeafWithCode("봉지라면-" + UUID.randomUUID());
-		int[] withoutCode = insertCategoryTree("컵라면-" + UUID.randomUUID(), "g");
-		int[] blankCode = insertCategoryTree("냉면-" + UUID.randomUUID(), "g");
-		setNaverCode(blankCode[2], "   ");
-		// 중분류에 코드가 있어도 세부 카테고리가 아니면 보내지 않는다.
-		setNaverCode(withoutCode[1], randomCode());
+		// 대분류·중분류도 코드가 있지만(V11부터 모든 카테고리에 코드가 있다, ROC-227) 세부 카테고리가 아니면 보내지 않는다.
+		int[] other = insertCategoryTree("컵라면-" + UUID.randomUUID(), "g");
 		String aiJobId = aiAccepts("CREATED");
 
 		MvcResult result = this.mvc
@@ -83,7 +80,7 @@ class IdeaAnalysisSubmitApiTests extends IdeaAnalysisApiTestSupport {
 		for (JsonNode category : body.get("categories")) {
 			assertThat(category.get("path").size()).isEqualTo(3);
 			assertThat(category.get("naverCategoryCode").stringValue()).isNotBlank();
-			assertThat(category.get("id").intValue()).isNotIn(withoutCode[2], withoutCode[1], blankCode[2]);
+			assertThat(category.get("id").intValue()).isNotIn(withCode[0], withCode[1], other[0], other[1]);
 			if (category.get("id").intValue() == withCode[2]) {
 				mine = category;
 			}
@@ -256,31 +253,6 @@ class IdeaAnalysisSubmitApiTests extends IdeaAnalysisApiTestSupport {
 			this.clock.fixAt(filledAt.plus(this.aiJobProperties.ttl()));
 			this.aiJobStore.size();
 			this.clock.reset();
-		}
-	}
-
-	@Test
-	@DisplayName("ROC-195: 네이버 분야 코드가 있는 세부 카테고리가 하나도 없으면 설정 문제라 AI를 부르지 않고 503 AI_UNAVAILABLE(ERROR 로그)이다")
-	void noCategoryWithCode(CapturedOutput output) throws Exception {
-		UUID companyId = insertCompany();
-		// 공유 DB의 다른 테스트 카테고리 코드를 잠시 지웠다가 되돌린다.
-		List<Map<String, Object>> saved = this.jdbc.queryForList(
-				"select id, \"naverCategoryCode\" as code from category where \"naverCategoryCode\" is not null");
-		this.jdbc.update("update category set \"naverCategoryCode\" = null");
-		try {
-			aiAccepts("CREATED");
-			this.mvc
-				.perform(as(post(IDEA_ANALYSES), companyId, AccountRole.COMPANY).contentType(MediaType.APPLICATION_JSON)
-					.content("{\"oneLiner\":\"짜장 라면\"}"))
-				.andExpect(status().isServiceUnavailable())
-				.andExpect(jsonPath("$.error.code").value("AI_UNAVAILABLE"));
-			assertThat(this.ai.requests()).isEmpty();
-			assertThat(output.getAll()).contains("idea analysis has no leaf category with a naver category code");
-		}
-		finally {
-			for (Map<String, Object> row : saved) {
-				setNaverCode((Integer) row.get("id"), (String) row.get("code"));
-			}
 		}
 	}
 

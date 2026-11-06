@@ -246,7 +246,7 @@ public class ProductRegisterSteps {
 		Integer id = null;
 		for (int depth = 1; depth <= 3; depth++) {
 			id = this.jdbc.queryForObject(
-					"insert into category (\"parentCategoryId\", depth, name) values (?, ?, ?) returning id",
+					"insert into category (\"parentCategoryId\", depth, name, \"naverCategoryCode\") values (?, ?, ?, 'T-' || gen_random_uuid()) returning id",
 					Integer.class, parentId, depth, "카테고리-" + UUID.randomUUID());
 			parentId = id;
 		}

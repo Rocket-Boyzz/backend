@@ -427,7 +427,7 @@ class ProductImageApiTests {
 		Integer parent = null;
 		for (int depth = 1; depth <= 3; depth++) {
 			parent = this.jdbc.queryForObject("""
-					insert into category (depth, "parentCategoryId", name) values (?, ?, ?) returning id
+					insert into category (depth, "parentCategoryId", name, "naverCategoryCode") values (?, ?, ?, 'T-' || gen_random_uuid()) returning id
 					""", Integer.class, depth, parent, "카테고리-" + UUID.randomUUID());
 		}
 		return parent;

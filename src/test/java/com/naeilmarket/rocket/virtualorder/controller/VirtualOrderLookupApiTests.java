@@ -523,7 +523,7 @@ class VirtualOrderLookupApiTests {
 
 	/** 대분류(depth 1) 카테고리를 새로 넣는다. */
 	private int insertCategory() {
-		return this.jdbc.queryForObject("insert into category (depth, name) values (1, ?) returning id",
+		return this.jdbc.queryForObject("insert into category (depth, name, \"naverCategoryCode\") values (1, ?, 'T-' || gen_random_uuid()) returning id",
 				Integer.class, "카테고리-" + UUID.randomUUID());
 	}
 

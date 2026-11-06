@@ -930,7 +930,7 @@ class ShoppingProductApiTests {
 
 	private int insertCategory(Integer parentCategoryId, int depth) {
 		Integer id = this.jdbc.queryForObject(
-				"insert into category (\"parentCategoryId\", depth, name) values (?, ?, ?) returning id", Integer.class,
+				"insert into category (\"parentCategoryId\", depth, name, \"naverCategoryCode\") values (?, ?, ?, 'T-' || gen_random_uuid()) returning id", Integer.class,
 				parentCategoryId, depth, "카테고리-" + UUID.randomUUID());
 		return id;
 	}

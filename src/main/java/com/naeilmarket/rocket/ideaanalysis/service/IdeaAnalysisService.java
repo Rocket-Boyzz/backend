@@ -154,9 +154,9 @@ public class IdeaAnalysisService {
 	}
 
 	/**
-	 * AI가 분류에 쓸 서비스 세부 카테고리. depth 3이고 네이버 분야 코드가 있는 것을 ID 순서로, 경로는 [대, 중, 소] 이름이다. 부모가 없거나 depth가
-	 * 맞지 않는 행, 앞의 카테고리와 코드가 겹치는 행은 뺀다(AI가 id·코드가 겹치는 목록을 400으로 거절한다). 하나도 없으면 운영 데이터 설정 문제라 AI를
-	 * 부르지 않고 503이다.
+	 * AI가 분류에 쓸 서비스 세부 카테고리. depth 3인 것을 ID 순서로, 경로는 [대, 중, 소] 이름이다. 부모가 없거나 depth가 맞지 않는 행은 뺀다.
+	 * V11부터 네이버 코드는 모든 행에 있고 겹치지 않지만(ROC-227), 코드가 비었거나 앞의 카테고리와 겹치는 행을 빼는 확인은 방어로 남겨 둔다(AI가
+	 * id·코드가 겹치는 목록을 400으로 거절한다). 하나도 없으면(카테고리 데이터를 넣지 않은 DB) 운영 데이터 설정 문제라 AI를 부르지 않고 503이다.
 	 */
 	private List<AiCategory> serviceCategories(String requestId) {
 		List<Category> all = this.categories.findAll(Sort.by("id"));

@@ -70,7 +70,7 @@ public abstract class FakeAiServerApiTestSupport {
 
 	protected int insertCategory(int depth, Integer parentId, String name, String amountUnit) {
 		return this.jdbc.queryForObject("""
-				insert into category (depth, "parentCategoryId", name, "amountUnit") values (?, ?, ?, ?) returning id
+				insert into category (depth, "parentCategoryId", name, "amountUnit", "naverCategoryCode") values (?, ?, ?, ?, 'T-' || gen_random_uuid()) returning id
 				""", Integer.class, depth, parentId, name, amountUnit);
 	}
 
