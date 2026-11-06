@@ -1,6 +1,6 @@
 # 1차 아이디어 분석 접수(`POST /idea-analyses`)와 네이버 트렌드 조회: AI `WAITING` → 작업 조회 때 backend가 네이버를 조회해 `naver-results`로 이어 감
 
-- 상태: 확정(ai#72 미병합 계약·대기 시간·기간·호출 한도 등은 미정, 아래 「확인 필요」)
+- 상태: 확정(ai#72 미병합 계약·대기 시간·기간·호출 한도 등은 미정, 아래 「확인 필요」). 데이터랩 호출 방식 변경(ROC-226, 2026-11-06): 키가 네이버 API Hub(네이버 클라우드) 키라 주소를 `https://naverapihub.apigw.ntruss.com`, 경로를 `/shopping/v1/category/...`, 헤더를 `X-NCP-APIGW-API-KEY-ID`·`X-NCP-APIGW-API-KEY`로 바꿨다(옛 개발자센터 방식은 같은 키로 401 errorCode 024). 요청·응답 본문은 같다
 - 날짜: 2026-11-04
 - 범위: backend
 - 결정한 사람: Jh A
@@ -85,7 +85,7 @@ ai#72 계약(사본·`app/trends/schemas.py`로 확인):
 ### 7. 네이버 호출(`naver` 패키지, RestClient + JDK HttpClient, 새 의존성 없음)
 | 설정 | 환경변수 | 기본값 |
 |---|---|---|
-| `rocket.naver.datalab.base-url` | | `https://openapi.naver.com` |
+| `rocket.naver.datalab.base-url` | | `https://naverapihub.apigw.ntruss.com`(ROC-226에서 변경, 처음에는 `https://openapi.naver.com`) |
 | `rocket.naver.datalab.client-id`·`client-secret` | `NAVER_DATALAB_CLIENT_ID`·`NAVER_DATALAB_CLIENT_SECRET` | 빈 값 |
 | `rocket.naver.datalab.food-category-code` | | `50000006`(식품) |
 | `rocket.naver.searchad.base-url` | | `https://api.searchad.naver.com` |
@@ -94,7 +94,7 @@ ai#72 계약(사본·`app/trends/schemas.py`로 확인):
 | `rocket.naver.trend-weeks` | | `8` |
 - 키가 없어도 기동한다. 키 값은 로그·예외·`toString`에 남기지 않는다(`(set)`/`(none)`). 재시도하지 않는다. 리다이렉트를 따라가지 않는다(키 헤더가 다른 주소로 가지 않게). 주소는 http(s) 절대 주소만, userinfo·query·fragment가 있으면 기동하지 않는다.
 - **기간**: Asia/Seoul 오늘 기준 **지난주 일요일**이 `endDate`, 그보다 `trend-weeks`주 앞 월요일이 `startDate`(8주 = 56일), `timeUnit: week`. 끝나지 않은 이번 주는 값이 덜 쌓여 넣지 않는다.
-- **elements 그룹**(정확히 1개): `POST /v1/datalab/shopping/category/keywords` `{ startDate, endDate, timeUnit, category: 식품코드, keyword: [{ name: term, param: [term] }, …최대 5] }`(헤더 `X-Naver-Client-Id`·`X-Naver-Client-Secret`). 요소 순서·term 그대로, `queriedTerm = term`, `categoryName: "식품"`. `results[].data[{period, ratio}]`를 `weekly`로 쓰고(값 없는 주는 네이버가 빼므로 채우지 않음), 비었으면 `no_data`. **대체 낱말(alternatives)은 쓰지 않는다**(지수는 같은 요청 안에서만 비교할 수 있다).
+- **elements 그룹**(정확히 1개): `POST /shopping/v1/category/keywords`(ROC-226 전에는 `/v1/datalab/shopping/category/keywords`) `{ startDate, endDate, timeUnit, category: 식품코드, keyword: [{ name: term, param: [term] }, …최대 5] }`(헤더 `X-NCP-APIGW-API-KEY-ID`·`X-NCP-APIGW-API-KEY`, ROC-226 전에는 `X-Naver-Client-Id`·`X-Naver-Client-Secret`). 요소 순서·term 그대로, `queriedTerm = term`, `categoryName: "식품"`. `results[].data[{period, ratio}]`를 `weekly`로 쓰고(값 없는 주는 네이버가 빼므로 채우지 않음), 비었으면 `no_data`. **대체 낱말(alternatives)은 쓰지 않는다**(지수는 같은 요청 안에서만 비교할 수 있다).
 - **성별·연령**: elements 항목 중 `type`이 `product`가 아니고 추이가 `ok`인 것만 `POST …/keyword/gender`·`/age` `{ startDate, endDate, timeUnit, category: 식품코드, keyword: term }`. `{period, group, ratio}` 그대로 쓰되 AI가 받는 값(f·m, 10~60)만 넘긴다(모르는 값이 섞이면 AI가 본문 전체를 거절한다). 이 조회가 실패하면 그 항목의 성별·연령은 빈 목록이다(항목 상태는 추이 기준, `errorCode`는 추이에만).
 - **compound 그룹**(0~1개): 분류된 세부 카테고리(`result.category`)의 `naverCategoryCode`·이름(path 마지막). `productTerm`은 첫 `product` 요소의 term, 없으면 세부 카테고리 이름. `ingredient`·`form` 요소마다(최대 4) `compoundCandidates` 중 `product`가 `productTerm`인 후보의 `terms[0]`(없으면 첫 후보의 `terms[0]`)을 `queriedTerm`으로, `tried: [queriedTerm]`. 한 요청(`/category/keywords`)으로 조회하고 성별·연령은 없다. 항목이 없으면 그룹을 빼고, 카테고리 코드·이름이 없으면(또는 AI 상한 50자·20자를 넘으면) 그룹을 빼고 WARN.
 - **검색광고** `GET /keywordstool?hintKeywords=a,b,…&showDetail=1`, 헤더 `X-Timestamp`(ms)·`X-API-KEY`·`X-Customer`·`X-Signature` = Base64(HMAC-SHA256(비밀키, `{timestamp}.GET./keywordstool`)). 대상은 (종류, 낱말)이 겹치지 않게 element(요소 term) → combination(`result.combinations`) → compound(합성어 `queriedTerm`) 순서 최대 20개, 힌트 5개씩 묶어 조회한다. **힌트는 공백·쉼표를 빼고, URI 변수로 엄격하게 인코딩한다**(`{`·`}`·`%`·`&` 등은 퍼센트 인코딩, `+`는 `%2B`, 힌트 사이 쉼표만 구분자). 주소를 만들다 실패하면 그 묶음의 `failed`다(수집 전체를 끝내지 않는다). **한글 음절·영문·숫자 밖의 문자가 남는 낱말(예: `{신상}`, `1+1`, `50%`)은 검색광고에 보내지 않고 `searchVolume`에서도 뺀다(판단)**: 조회하지 않은 값을 `no_data`로 보내면 "검색이 없다"로 해석되므로 항목을 넣지 않는다. 데이터랩 추이는 본문 JSON이라 그대로 조회한다. 공백을 빼고 대소문자를 무시해 같은 `relKeyword`가 있으면 `ok`(값은 정수 또는 `"< 10"` 그대로), 없으면 `no_data`, 그 묶음 요청이 실패하면 `failed`(검색 수에는 `errorCode`가 없다). 키 셋 중 하나라도 없으면 부르지 않고 `searchVolume: []`.
