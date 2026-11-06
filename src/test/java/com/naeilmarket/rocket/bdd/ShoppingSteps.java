@@ -347,7 +347,7 @@ public class ShoppingSteps {
 
 	/** 대분류 카테고리와 이미지를 새로 넣고 그 아래 진열 중인 기존 상품(existing, 기업 없음) 한 행을 넣는다. */
 	private UUID insertListedProduct(String name, int price) {
-		Integer categoryId = this.jdbc.queryForObject("insert into category (depth, name) values (1, ?) returning id",
+		Integer categoryId = this.jdbc.queryForObject("insert into category (depth, name, \"naverCategoryCode\") values (1, ?, 'T-' || gen_random_uuid()) returning id",
 				Integer.class, "카테고리-" + UUID.randomUUID());
 		UUID imageId = this.jdbc.queryForObject("""
 				insert into "productImage" ("imageType", "storageKey", "mimeType", "byteSize")

@@ -63,7 +63,9 @@ class ProductTotalAmountMigrationTests {
 		int cupNoodle = insertCategory("50001001");
 		int noCode = insertCategory(null);
 
-		flyway().load().migrate();
+		// V8 당시에는 코드 없는 카테고리가 있을 수 있었다. V11(ROC-227)은 그런 행이 있으면 실패하므로 V8까지만 적용해 본다
+		// (V11의 처리는 CategoryNaverCodeMigrationTests).
+		flyway().target("8").load().migrate();
 
 		assertThat(amountUnitOf(iceCream)).isEqualTo("ml");
 		assertThat(amountUnitOf(cupNoodle)).isEqualTo("g");

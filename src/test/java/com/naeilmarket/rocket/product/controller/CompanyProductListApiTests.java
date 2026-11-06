@@ -522,7 +522,7 @@ class CompanyProductListApiTests {
 
 	private int category(int depth, Integer parentId, String name) {
 		return this.jdbc.queryForObject("""
-				insert into category (depth, "parentCategoryId", name) values (?, ?, ?) returning id
+				insert into category (depth, "parentCategoryId", name, "naverCategoryCode") values (?, ?, ?, 'T-' || gen_random_uuid()) returning id
 				""", Integer.class, depth, parentId, name);
 	}
 

@@ -36,7 +36,8 @@ public class Category {
 	@Column(nullable = false)
 	private short sortOrder;
 
-	/** 네이버 쇼핑인사이트 분야 코드. 아직 NULL을 허용한다(ADR-032 NOT NULL·UNIQUE는 제안). */
+	/** 네이버 쇼핑인사이트 분야 코드. 카테고리를 찾는 키라 비울 수 없고 겹칠 수 없다(V11, ROC-227, ADR-032). */
+	@Column(nullable = false, unique = true)
 	private String naverCategoryCode;
 
 	/**

@@ -135,15 +135,14 @@ class CategoryListApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-173: naverCategoryCode가 NULL이면 키를 빼지 않고 null로 준다")
-	void nullNaverCategoryCodeIsNull() throws Exception {
-		int top = insert(null, 1, "식품", 0, true, null);
+	@DisplayName("ROC-173·227: 항목의 naverCategoryCode는 저장된 값 그대로다(V11부터 NULL·빈 값·중복이 없다)")
+	void naverCategoryCodeIsStoredValue() throws Exception {
+		int top = insert(null, 1, "식품", 0, true, "50000006");
 
 		List<Map<String, Object>> items = items(this.mvc.perform(as(get(CATEGORIES), AccountRole.OPERATOR)).andReturn());
 
 		assertThat(items).hasSize(1);
-		assertThat(items.get(0)).containsKey("naverCategoryCode")
-			.containsEntry("naverCategoryCode", null)
+		assertThat(items.get(0)).containsEntry("naverCategoryCode", "50000006")
 			.containsEntry("id", top)
 			.containsEntry("parentCategoryId", null);
 	}

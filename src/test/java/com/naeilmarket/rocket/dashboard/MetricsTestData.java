@@ -301,12 +301,12 @@ public class MetricsTestData {
 
 	private int insertCategory(Integer parentCategoryId, int depth, String amountUnit) {
 		return this.jdbc.queryForObject("""
-				insert into category ("parentCategoryId", depth, name, "amountUnit") values (?, ?, ?, ?) returning id
+				insert into category ("parentCategoryId", depth, name, "amountUnit", "naverCategoryCode") values (?, ?, ?, ?, 'T-' || gen_random_uuid()) returning id
 				""", Integer.class, parentCategoryId, depth, "지표카테고리-" + UUID.randomUUID(), amountUnit);
 	}
 
 	private int insertCategory() {
-		return this.jdbc.queryForObject("insert into category (depth, name) values (1, ?) returning id", Integer.class,
+		return this.jdbc.queryForObject("insert into category (depth, name, \"naverCategoryCode\") values (1, ?, 'T-' || gen_random_uuid()) returning id", Integer.class,
 				"지표카테고리-" + UUID.randomUUID());
 	}
 
