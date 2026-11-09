@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.KeyTargetGap;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 
 /**
@@ -121,8 +122,22 @@ final class JudgementLabels {
 		return "고른 기간의 고유 조회자가 " + smallSampleViewers + "명 미만이라 고객군 결론을 내리지 않습니다.";
 	}
 
-	static String targetCandidatesBasis(List<String> groups, KeyTargetRule rule, BigDecimal overallRate) {
-		return String.join(", ", groups) + ": " + targetConditions(rule, overallRate) + "보다 높습니다.";
+	/**
+	 * 후보 문장. 후보가 2개 이상이면 1·2위 차이의 판정 결과와 기준(설정 {@code rocket.dashboard.key-target-close-gap})을 덧붙인다(ROC-212). 기준 숫자는
+	 * 설정값에서 만들고, 문장의 다른 값은 응답에 있는 값이다(basis 규칙).
+	 * @param groups 전환율 높은 순 후보 이름
+	 * @param gap 1·2위 차이. 후보가 2개 미만이면 {@code null}
+	 * @param closeGap 근소 판정 기준 비율(0.01 = 1%p)
+	 */
+	static String targetCandidatesBasis(List<String> groups, KeyTargetRule rule, BigDecimal overallRate,
+			KeyTargetGap gap, BigDecimal closeGap) {
+		String basis = String.join(", ", groups) + ": " + targetConditions(rule, overallRate) + "보다 높습니다.";
+		if (gap == null) {
+			return basis;
+		}
+		String threshold = closeGap.movePointRight(2).stripTrailingZeros().toPlainString() + "%p";
+		return basis + " 1·2위 전환율 차이가 기준 " + threshold
+				+ (KeyTargetComparison.Code.CLOSE.code().equals(gap.code()) ? " 미만이라 근소합니다." : " 이상이라 차이가 있습니다.");
 	}
 
 	static String targetNoneBasis(KeyTargetRule rule, BigDecimal overallRate) {
