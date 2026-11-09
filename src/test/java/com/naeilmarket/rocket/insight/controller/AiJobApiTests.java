@@ -112,7 +112,7 @@ class AiJobApiTests extends InsightApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-186: FAILED 작업은 error { code, message, details }를 담고 result는 내지 않는다")
+	@DisplayName("ROC-186·213: FAILED 인사이트는 error { code, message, details }를 담되 사용자용 코드·고정 문구이고 result는 내지 않는다(자세한 매핑은 InsightFailureApiTests)")
 	void failedJobCarriesError() throws Exception {
 		Accepted job = accepted();
 		aiJobIs(job.jobId(), "FAILED", ",\"traceId\":\"run-9\",\"error\":{\"code\":\"INSIGHT_VALIDATION_FAILED\","
@@ -122,8 +122,8 @@ class AiJobApiTests extends InsightApiTestBase {
 
 		assertThat(result.getResponse().getStatus()).isEqualTo(200);
 		assertThat(text(result, "$.status")).isEqualTo("FAILED");
-		assertThat(text(result, "$.error.code")).isEqualTo("INSIGHT_VALIDATION_FAILED");
-		assertThat(text(result, "$.error.message")).isEqualTo("출력 검증에 3번 모두 실패했습니다.");
+		assertThat(text(result, "$.error.code")).isEqualTo("INSIGHT_FAILED");
+		assertThat(text(result, "$.error.message")).isEqualTo("인사이트를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.");
 		assertThat((Map<String, Object>) JsonPath.read(bodyOf(result), "$.error.details"))
 			.containsExactlyInAnyOrderEntriesOf(Map.of("traceId", "run-9", "attempts", 3));
 		assertThat((Map<String, Object>) JsonPath.read(bodyOf(result), "$")).doesNotContainKey("result");

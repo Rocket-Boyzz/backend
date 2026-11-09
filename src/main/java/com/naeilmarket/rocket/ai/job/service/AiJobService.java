@@ -45,6 +45,9 @@ import com.naeilmarket.rocket.common.security.Ownership;
  * <li>작업이 {@code FAILED}가 된 것을 처음 본 호출만 운영자 알림({@link AiJobFailureNotifier})을 보낸다. 알림이 실패해도 응답은 준다.</li>
  * <li>작업 종류별 후처리({@link AiJobProgressHandler})가 있으면 갱신 앞뒤에 부른다(1차 분석의 네이버 단계, ROC-195). 없는 종류는 동작이 그대로다.
  * 진행 중에는 {@code WAITING}(1차 분석이 네이버 조회를 기다림)도 포함한다.</li>
+ * <li>실패한 <b>인사이트</b>의 응답 {@code error}는 AI의 오류가 아니라 사용자용 코드·고정 문구다(표본 부족 {@code NO_DATA}, 그 외 {@code INSIGHT_FAILED},
+ * {@link InsightFailureMapper}). 보관소에는 AI의 원래 오류를 두고 응답할 때만 바꾸며, AI 코드·시도별 사유 종류는 {@code FAILED}를 처음 본 순간 내부 로그
+ * {@code AI_JOB_FAILURE_DETAIL}로 남긴다(ROC-213). 다른 종류는 AI의 오류를 그대로 준다.</li>
  * <li>갱신으로 상태나 traceId가 바뀌었을 때만 {@code AI_JOB_UPDATED}(INFO, {@link AiJobLog})를 남긴다. 2초 폴링마다 남기지 않는다(ROC-118).</li>
  * </ul>
  */
@@ -104,7 +107,18 @@ public class AiJobService {
 	 */
 	public AiJobResponse view(AuthenticatedAccount account, String jobId, String requestId) {
 		StoredAiJob job = get(account, jobId, requestId);
-		return AiJobResponse.from(job, archivedId(job, requestId));
+		return AiJobResponse.from(job, archivedId(job, requestId), errorFor(job));
+	}
+
+	/**
+	 * 응답에 싣는 오류. 실패한 인사이트는 AI의 오류를 사용자용 코드·문구로 바꾼다({@link InsightFailureMapper}, ROC-213). 다른 종류는 AI의 오류를
+	 * 그대로 준다(FE가 AI 코드로 읽는다).
+	 */
+	private static AiJobError errorFor(StoredAiJob job) {
+		if (job.status() == AiJobStatus.FAILED && InsightFailureMapper.applies(job.type())) {
+			return InsightFailureMapper.userError(job);
+		}
+		return job.error();
 	}
 
 	private UUID archivedId(StoredAiJob job, String requestId) {
@@ -163,7 +177,7 @@ public class AiJobService {
 		AiJob toStore = (handler != null) ? handler.beforeStore(job, ai) : ai;
 		Update update = this.store.apply(job.jobId(), toStore).orElseThrow(AiJobService::notFound);
 		AiJobLog.updatedIfChanged(update.previousStatus(), update.previousTraceId(), update.job(),
-				traceId(update.job(), update.job().error()), requestId);
+				AiJobErrorDetails.traceId(update.job(), update.job().error()), requestId);
 		if (update.newlyFailed()) {
 			notifyFailed(update.job(), requestId);
 		}
@@ -199,8 +213,9 @@ public class AiJobService {
 
 	private void notifyFailed(StoredAiJob job, String requestId) {
 		AiJobError error = job.error();
-		AiJobFailure failure = new AiJobFailure(job.jobId(), traceId(job, error), job.type(),
-				(error != null) ? error.code() : null, attempts(job, error), this.clock.instant(), requestId);
+		AiJobFailure failure = new AiJobFailure(job.jobId(), AiJobErrorDetails.traceId(job, error), job.type(),
+				(error != null) ? error.code() : null, AiJobErrorDetails.attempts(job, error), this.clock.instant(),
+				requestId);
 		try {
 			this.notifier.notifyFailed(failure);
 		}
@@ -209,29 +224,10 @@ public class AiJobService {
 			logger.error("failed to notify the failed AI job: jobId={} requestId={} reason={}", job.jobId(), requestId,
 					ex.getClass().getSimpleName());
 		}
-	}
-
-	/** 작업의 traceId, 없으면 오류 details의 traceId. */
-	private static String traceId(StoredAiJob job, AiJobError error) {
-		if (job.traceId() != null) {
-			return job.traceId();
+		if (InsightFailureMapper.applies(job.type())) {
+			// 알림 채널이 바뀌어도 원인 기록은 남도록 알림 구현 밖에서 한 번 남긴다(ROC-213).
+			AiJobLog.insightFailureDetail(job, InsightFailureMapper.userCode(error), requestId);
 		}
-		return (detail(error, "traceId") instanceof String traceId) ? traceId : null;
-	}
-
-	/** AI가 알려 준 시도 횟수, 없으면 오류 details의 attempts. */
-	private static Integer attempts(StoredAiJob job, AiJobError error) {
-		if (job.attempts() != null) {
-			return job.attempts();
-		}
-		return (detail(error, "attempts") instanceof Integer attempts) ? attempts : null;
-	}
-
-	private static Object detail(AiJobError error, String key) {
-		if (error == null || error.details() == null) {
-			return null;
-		}
-		return error.details().get(key);
 	}
 
 	private static BusinessException notFound() {
