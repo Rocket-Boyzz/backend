@@ -51,7 +51,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - 연령대·성별·연령대×성별 모든 칸 중 (a) 소표본 아님(30명 이상) (b) 칸 전환율 ÷ 전체 전환율 ≥ 새 설정 `rocket.dashboard.key-target-lift`(1.2) (c) 칸 윌슨 하한 > 전체 전환율을 모두 채운 칸의 `group`.
 - (b)는 고유 수를 그대로 곱해 비교한다(칸 구매자 × 전체 조회자 ≥ 배수 × 칸 조회자 × 전체 구매자). 정확히 1.2배인 경계에서 부동소수 오차가 나지 않는다. (c)는 반올림 전 하한과 전체 구매자 ÷ 전체 조회자를 비교한다.
 - 전체 전환율이 `null`(조회자 0명)이거나 0이면 후보가 없다. 상품 전체가 소표본이면 후보를 비운다(고른 기간 기준으로 고객군 결론을 내지 않는다, ADR-039).
-- 순서는 응답 `segments` 순서(연령대 → 성별 → 연령대×성별). 없으면 빈 배열.
+- ~~순서는 응답 `segments` 순서(연령대 → 성별 → 연령대×성별).~~ 2026-11-09(ROC-212)부터 **전환율(소수 셋째 자리로 보이는 값) 높은 순**이고 같으면 연령대 → 성별 → 연령대×성별 순서다. 후보 판정(a~c)은 그대로이고 순서만 바뀐다. 1·2위 차이 `keyTargetGap`·전체 대비 배수 `segmentRatios`와 설정 `key-target-close-gap`은 [`2026-11-09-key-target-comparison.md`](2026-11-09-key-target-comparison.md). 없으면 빈 배열.
 
 ### 직전 칸 (`previous`)
 - 응답 `trend`(요청 `unit`)의 끝에서 두 번째 칸: 주 단위는 직전 주, 일 단위는 전날. `{ conversionRate, uniqueBuyers, uniqueViewers, viewRate }`는 그 칸 값 그대로이고, `uniqueBuyers`는 추이 칸의 뜻(전환한 조회자)이다. 칸이 2개 미만이면 `null`.
@@ -110,6 +110,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 |---|---|---|
 | `rocket.dashboard.judgeable-viewers` | 100 | `small-sample-viewers` 이하면 기동 실패(예비 단계가 없어짐) |
 | `rocket.dashboard.key-target-lift` | 1.2 | 1 미만이거나 없으면 기동 실패(전체보다 낮은 반응이 "상대 반응 높음"이 됨) |
+| `rocket.dashboard.key-target-close-gap` | 0.01 | 0 이하이거나 1 초과이거나 없으면 기동 실패(2026-11-09 ROC-212, 1·2위 근소 판정 기준 1%p) |
 | `rocket.dashboard.collection-check-ratio` | 0.1 | 0~1 밖이거나 없으면 기동 실패 |
 | `rocket.dashboard.price-check-diff-rate` | 0.15 | 0 미만이거나 없으면 기동 실패(2026-11-04 ROC-199, 가격 먼저 점검 기준) |
 
