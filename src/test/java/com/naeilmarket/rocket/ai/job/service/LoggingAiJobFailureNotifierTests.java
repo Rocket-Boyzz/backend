@@ -44,4 +44,37 @@ class LoggingAiJobFailureNotifierTests {
 			.contains("AI_JOB_FAILED jobId=job-n3 traceId=null type=insight");
 	}
 
+	@Test
+	@DisplayName("ROC-213: AI가 준 code가 식별자 모양([A-Za-z0-9_]{1,64})이 아니면 (unrecognized)로 남기고 가짜 줄·원문이 생기지 않는다")
+	void unrecognizedCode(CapturedOutput output) {
+		LoggingAiJobFailureNotifier notifier = new LoggingAiJobFailureNotifier();
+		String[] bad = { "X\nAI_JOB_FAILED jobId=forged", "코드 없음", "A B", "CODE=forged", "A".repeat(65), "" };
+		for (int i = 0; i < bad.length; i++) {
+			notifier.notifyFailed(new AiJobFailure("job-c" + i, "run-1", "insight", bad[i], 3, AT, "req_00000000006a"));
+		}
+
+		String all = output.getAll();
+		for (int i = 0; i < bad.length; i++) {
+			assertThat(all).contains("AI_JOB_FAILED jobId=job-c" + i + " traceId=run-1 type=insight code=(unrecognized) attempts=3");
+		}
+		assertThat(all).doesNotContain("jobId=forged").doesNotContain("코드 없음").doesNotContain("CODE=forged");
+		assertThat(all.lines().filter((line) -> line.contains("AI_JOB_FAILED")).count()).isEqualTo(bad.length);
+	}
+
+	@Test
+	@DisplayName("ROC-213: 식별자 모양의 AI code(64자 포함)는 그대로 남고 null code는 지금처럼 null이다. 줄의 키 순서·이름은 그대로다")
+	void recognizedAndNullCodeKeepFormat(CapturedOutput output) {
+		LoggingAiJobFailureNotifier notifier = new LoggingAiJobFailureNotifier();
+		String longest = "A".repeat(64);
+		notifier.notifyFailed(new AiJobFailure("job-k1", "run-1", "idea_analysis", "INSIGHT_VALIDATION_FAILED", 3, AT,
+				"req_00000000006b"));
+		notifier.notifyFailed(new AiJobFailure("job-k2", "run-1", "intro_draft", longest, null, AT, "req_00000000006c"));
+		notifier.notifyFailed(new AiJobFailure("job-k3", "run-1", "insight", null, null, AT, "req_00000000006d"));
+
+		assertThat(output.getAll())
+			.contains("AI_JOB_FAILED jobId=job-k1 traceId=run-1 type=idea_analysis code=INSIGHT_VALIDATION_FAILED attempts=3 occurredAt=" + AT + " requestId=req_00000000006b")
+			.contains("AI_JOB_FAILED jobId=job-k2 traceId=run-1 type=intro_draft code=" + longest + " attempts=null")
+			.contains("AI_JOB_FAILED jobId=job-k3 traceId=run-1 type=insight code=null attempts=null");
+	}
+
 }

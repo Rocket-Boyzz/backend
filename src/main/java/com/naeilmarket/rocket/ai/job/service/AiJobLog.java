@@ -111,8 +111,11 @@ public final class AiJobLog {
 		return TRACE_ID.matcher(traceId).matches();
 	}
 
-	/** 로그에 남길 AI 오류 code. 모르면 {@code null}, 식별자 모양이 아니면 {@value #UNRECOGNIZED}. */
-	private static String errorCode(String code) {
+	/**
+	 * 로그에 남길 AI 오류 code. 모르면 {@code null}, 식별자 모양이 아니면 {@value #UNRECOGNIZED}. 운영자 알림 {@code AI_JOB_FAILED}와 원인 로그
+	 * {@code AI_JOB_FAILURE_DETAIL}이 같은 검사를 쓴다(ROC-213).
+	 */
+	static String errorCode(String code) {
 		if (code == null) {
 			return null;
 		}

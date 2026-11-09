@@ -37,6 +37,7 @@ FE(frontend `src/pages/insights/insightFormat.ts`·`insightView.ts`, 읽기만 �
    - 값이 없는 키는 뺀다(`details`는 비어도 `{}`로 둔다).
 3. **로그 범위는 사유 종류까지만**: 내부 로그에는 jobId, requestId, traceId, type, AI 코드, 사용자 코드, 시도별 사유 종류만 남긴다. 사유 종류는 사유 문장에서 첫 ':' 앞의 토큰이고, `llm`일 때만 뒤의 예외 종류 이름(영문자로 시작하는 `[A-Za-z][A-Za-z0-9_.]{0,63}`, 숫자뿐인 `429` 같은 값은 제외)을 덧붙인다. LLM 문장·한글 문장·숫자를 로그에 쓰지 않고 길이를 제한한다.
 4. **적용 범위**: 코드 매핑과 응답 변경은 **type=insight에만** 적용한다. 1차 아이디어 분석·설명 초안은 FE가 AI 코드로 읽으므로 지금 동작(AI 오류를 그대로 전달)을 유지한다. 운영자 알림 대상(`FAILED` 전부)과 접수 단계 오류(422 `NO_DATA`, 503 `AI_BUDGET_EXCEEDED` 등)도 바꾸지 않는다.
+5. **운영자 알림 `AI_JOB_FAILED`의 `code=`도 검사한다**(사용자 결정, 2026-11-09, 같은 작업 안에서 처리): AI가 준 code를 그대로 남기던 것을 `[A-Za-z0-9_]{1,64}`로 검사해, 어긋나면(줄바꿈·한글·공백·`=`·65자 이상·빈 문자열) `(unrecognized)`로 남긴다. 모르는 code(`null`)는 그대로 `null`이다. 줄의 키 순서·이름은 그대로이고 값만 바뀐다. 이 줄은 모든 종류(insight·idea_analysis·intro_draft)가 쓰는 공통 알림이라 모든 종류에 적용한다. `AI_JOB_FAILURE_DETAIL`의 `aiCode`와 같은 검사(`AiJobLog.errorCode`)다.
 
 ### 1. 구현 구조
 | 클래스 | 역할 |
@@ -86,7 +87,7 @@ FE(frontend `src/pages/insights/insightFormat.ts`·`insightView.ts`, 읽기만 �
 
 ## 영향
 - 바뀌는 것: type=insight의 `FAILED` 작업 조회 응답의 `error`. 이전에는 AI의 `code`·`message`·`details`였다. FE가 `INSIGHT_VALIDATION_FAILED`·`AI_UNAVAILABLE`로 분기했다면 `INSIGHT_FAILED`로 바꿔야 한다(FE ROC-220).
-- 안 바뀌는 것: 설명 초안·1차 분석의 `error`, `AI_JOB_FAILED` 한 줄(AI 코드·시도 횟수 그대로), 접수 단계 오류, 알림 대상.
+- 안 바뀌는 것: 설명 초안·1차 분석의 `error`, `AI_JOB_FAILED` 한 줄의 형식(키 순서·이름. 식별자 모양이 아닌 `code`만 `(unrecognized)`로 바뀜, 결정 5), 접수 단계 오류, 알림 대상.
 - 코드: 위 표의 클래스, `AiJobResponse.from(job, insightId, error)` 추가, 운영자 알림이 쓰던 traceId·attempts 추출을 `AiJobErrorDetails`로 이동(동작 같음).
 - 테스트: `InsightFailureMapperTests`·`FailureReasonKindsTests`·`AiJobFailureDetailLogTests`(단위, 한글·숫자·줄바꿈·긴 사유·':' 포함 입력), `InsightFailureApiTests`(4개 AI 코드·모르는 코드·코드 없음·`error` 없음, `failedAttempts`·AI 문장이 응답·로그에 없음, 로그 한 줄·한 번), `AiJobApiTests`(기존 FAILED 오류 검증 갱신), `IntroDraftApiTests`(다른 종류는 AI 오류 그대로·상세 로그 없음).
 - `.feature` 시나리오가 없다. `TC 시나리오 없음: ROC-213 — 실패한 인사이트 작업 조회가 AI 코드별로 사용자용 코드(NO_DATA / INSIGHT_FAILED)를 주고, 실패 원인이 jobId로 로그에 남는다.`
@@ -99,4 +100,3 @@ FE(frontend `src/pages/insights/insightFormat.ts`·`insightView.ts`, 읽기만 �
 - **ADR-014 "3번 모두 실패하면 알림" vs 구현 "`FAILED` 전부 알림"**: 구현은 `AI_JOB_FAILED`를 AI가 준 `FAILED` 전부에 남긴다(`NO_DATA`는 재시도 없이 바로 끝나 3번이 아니다). `NO_DATA`·설정 오류로 바로 끝난 `AI_UNAVAILABLE`도 알릴지 정해야 한다. 이 작업은 알림 대상을 바꾸지 않았다.
 - **알림이 조회에 의존**: 갱신이 작업 조회·같은 키 재접수 때만 일어나므로(2026-11-04-insight-jobs.md 사용자 결정 1) 아무도 조회하지 않은 실패는 `AI_JOB_FAILED`와 `AI_JOB_FAILURE_DETAIL`이 모두 남지 않는다. 지금 구조에서 해결되지 않는다.
 - **공통 ADR 기록 여부**: 사용자용 오류 코드(`NO_DATA`·`INSIGHT_FAILED`)와 응답 모양은 FE·AI 문서에도 걸리는 결정이라 공통 ADR로 올릴지 정해야 한다. 올리면 ADR-013·040·045를 함께 갱신한다.
-- **기존 로그의 AI 코드 검사 없음**: `AI_JOB_FAILED`의 `code=`는 AI가 준 문자열을 그대로 남긴다(`traceId`와 달리 모양 검사가 없다). `AI_JOB_FAILURE_DETAIL`의 `aiCode`는 검사한다. `AI_JOB_FAILED`도 같은 검사를 할지(이 작업은 바꾸지 않음).
