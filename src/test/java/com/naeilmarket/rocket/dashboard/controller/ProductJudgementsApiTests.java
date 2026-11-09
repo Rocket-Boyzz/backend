@@ -159,7 +159,7 @@ class ProductJudgementsApiTests {
 			.isEqualTo(Map.of("code", "candidates", "tone", "positive", "label", "후보 2개"));
 		assertThat((String) JsonPath.read(body, "$.proposed.judgements[3].basis"))
 			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.0%)보다 높습니다."
-					+ " 1·2위 전환율 차이가 기준 1%p 미만이라 근소합니다.");
+					+ " 상위 두 후보의 전환율 차이가 기준 1%p 미만이라 근소합니다.");
 		// 30대와 30대·여는 60명 중 48명(0.8)으로 같다(동률). 차이 0, 근소다
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.keyTargetGap"))
 			.containsOnlyKeys("first", "second", "diff", "code");

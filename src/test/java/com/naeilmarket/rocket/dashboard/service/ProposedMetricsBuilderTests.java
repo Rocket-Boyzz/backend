@@ -107,7 +107,7 @@ class ProposedMetricsBuilderTests {
 		assertThat(proposed.judgements().get(3).judgement()).isEqualTo(new Judgement("candidates", "positive", "후보 2개"));
 		assertThat(proposed.judgements().get(3).basis())
 			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.5%)보다 높습니다."
-					+ " 1·2위 전환율 차이가 기준 1%p 미만이라 근소합니다.");
+					+ " 상위 두 후보의 전환율 차이가 기준 1%p 미만이라 근소합니다.");
 		// 30대와 30대·여는 70/100으로 전환율이 같다(동률). 동률은 차이 0, 근소다
 		assertThat(proposed.keyTargetGap().first()).isEqualTo("30대");
 		assertThat(proposed.keyTargetGap().second()).isEqualTo("30대·여");
@@ -595,7 +595,7 @@ class ProposedMetricsBuilderTests {
 		assertThat(proposed.judgements().get(3).judgement()).isEqualTo(new Judgement("candidates", "positive", "후보 5개"));
 		assertThat(proposed.judgements().get(3).basis()).isEqualTo(
 				"30대·여, 30대, 20대·여, 20대, 여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(10.0%)보다 높습니다."
-						+ " 1·2위 전환율 차이가 기준 1%p 이상이라 차이가 있습니다.");
+						+ " 상위 두 후보의 전환율 차이가 기준 1%p 이상이라 차이가 있습니다.");
 	}
 
 	@Test
@@ -613,7 +613,7 @@ class ProposedMetricsBuilderTests {
 			.isEqualTo(new KeyTargetGap("20대", "30대", new BigDecimal("0.001"), "close"));
 		assertThat(proposed.judgements().get(3).basis()).isEqualTo(
 				"20대, 30대: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(10.0%)보다 높습니다."
-						+ " 1·2위 전환율 차이가 기준 1%p 미만이라 근소합니다.");
+						+ " 상위 두 후보의 전환율 차이가 기준 1%p 미만이라 근소합니다.");
 	}
 
 	@Test
@@ -663,7 +663,7 @@ class ProposedMetricsBuilderTests {
 
 		assertThat(proposed.keyTargetGap().diff().toString()).isEqualTo("0.014");
 		assertThat(proposed.keyTargetGap().code()).isEqualTo("close");
-		assertThat(proposed.judgements().get(3).basis()).endsWith(" 1·2위 전환율 차이가 기준 1.5%p 미만이라 근소합니다.");
+		assertThat(proposed.judgements().get(3).basis()).endsWith(" 상위 두 후보의 전환율 차이가 기준 1.5%p 미만이라 근소합니다.");
 	}
 
 	@Test

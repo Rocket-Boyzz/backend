@@ -40,6 +40,11 @@ public final class KeyTargetComparison {
 			return this.code;
 		}
 
+		/** 응답·AI 입력의 코드 글자가 근소({@link #CLOSE})인지. 문장을 고를 때 쓴다. */
+		public static boolean isClose(String code) {
+			return CLOSE.code.equals(code);
+		}
+
 	}
 
 	/** 보이는 전환율 높은 순. 후보 칸은 고유 조회자가 1명 이상이라 전환율이 늘 있다. */

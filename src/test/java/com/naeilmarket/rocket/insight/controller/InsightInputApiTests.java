@@ -180,7 +180,7 @@ class InsightInputApiTests extends InsightApiTestBase {
 		assertThat(sent).contains("\"핵심 타깃 1·2위 전환율 차이(%p)\":12").contains("\"keyTargetGap\":{\"code\":\"distinct\"}");
 		assertThat(sent).doesNotContainPattern(":-?[0-9.]+[eE][+-]?[0-9]");
 		assertThat((String) JsonPath.read(dashboard, "$.proposed.judgements[3].basis"))
-			.endsWith(" 1·2위 전환율 차이가 기준 1%p 이상이라 차이가 있습니다.");
+			.endsWith(" 상위 두 후보의 전환율 차이가 기준 1%p 이상이라 차이가 있습니다.");
 		assertThat((Object) JsonPath.read(sent, "$.input.judgements"))
 			.isEqualTo((Object) JsonPath.read(dashboard, "$.proposed.judgements"));
 	}

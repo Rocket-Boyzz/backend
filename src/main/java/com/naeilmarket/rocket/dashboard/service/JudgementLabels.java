@@ -124,7 +124,7 @@ final class JudgementLabels {
 
 	/**
 	 * 후보 문장. 후보가 2개 이상이면 1·2위 차이의 판정 결과와 기준(설정 {@code rocket.dashboard.key-target-close-gap})을 덧붙인다(ROC-212). 기준 숫자는
-	 * 설정값에서 만들고, 문장의 다른 값은 응답에 있는 값이다(basis 규칙).
+	 * 설정값에서 만들고, 문장의 다른 값은 응답에 있는 값이다(basis 규칙). 순위 숫자(1·2위)는 지표 값이 아니라 문장에 넣지 않는다(ai insight-input.md 6절).
 	 * @param groups 전환율 높은 순 후보 이름
 	 * @param gap 1·2위 차이. 후보가 2개 미만이면 {@code null}
 	 * @param closeGap 근소 판정 기준 비율(0.01 = 1%p)
@@ -136,8 +136,8 @@ final class JudgementLabels {
 			return basis;
 		}
 		String threshold = closeGap.movePointRight(2).stripTrailingZeros().toPlainString() + "%p";
-		return basis + " 1·2위 전환율 차이가 기준 " + threshold
-				+ (KeyTargetComparison.Code.CLOSE.code().equals(gap.code()) ? " 미만이라 근소합니다." : " 이상이라 차이가 있습니다.");
+		return basis + " 상위 두 후보의 전환율 차이가 기준 " + threshold
+				+ (KeyTargetComparison.Code.isClose(gap.code()) ? " 미만이라 근소합니다." : " 이상이라 차이가 있습니다.");
 	}
 
 	static String targetNoneBasis(KeyTargetRule rule, BigDecimal overallRate) {
