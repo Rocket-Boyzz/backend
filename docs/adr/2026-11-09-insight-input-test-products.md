@@ -4,7 +4,7 @@
 - 날짜: 2026-11-09
 - 범위: backend
 - 결정한 사람: 문주현
-- 관련: Jira ROC-235(이 작업), ROC-236(ai, 입력 명세 이름 반영과 프롬프트 해석 규칙), 공통 ADR-060(Confluence ADR 2026-11-09 페이지 아래, 제안, ADR-050 결정 9 일부 대체)·ADR-057 결정 5(95% 구간은 AI 입력에 넣지 않음)·ADR-053(인사이트 결과 같은 날 재사용), 이 저장소 ADR [2026-11-04-insight-input.md](2026-11-04-insight-input.md)·[2026-11-04-dashboard-category-baseline.md](2026-11-04-dashboard-category-baseline.md)·[2026-11-05-category-baseline-interval.md](2026-11-05-category-baseline-interval.md), ai `docs/api/insight-input.md` 4·5절
+- 관련: Jira ROC-235(이 작업), ROC-236(ai, 입력 명세 이름 반영과 프롬프트 해석 규칙), 공통 ADR-060([ADR 2026-11-09](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/13369345), 제안, ADR-050 결정 9 일부 대체)·ADR-057 결정 5(95% 구간은 AI 입력에 넣지 않음)·ADR-053(인사이트 결과 같은 날 재사용), 이 저장소 ADR [2026-11-04-insight-input.md](2026-11-04-insight-input.md)·[2026-11-04-dashboard-category-baseline.md](2026-11-04-dashboard-category-baseline.md)·[2026-11-05-category-baseline-interval.md](2026-11-05-category-baseline-interval.md), ai `docs/api/insight-input.md` 4·5절
 
 ## 배경
 ROC-199는 AI 입력에 카테고리 비교 지표 2개(`같은 카테고리 기존 상품 평균 가상 구매 전환율(%)`, `기존 상품 대비 상대 반응(배)`)만 넣고, 다른 기업 테스트 상품 평균은 "ai 명세에 없다"는 이유로 넣지 않았다. 대시보드는 같은 값을 `proposed.categoryBaseline.testProducts`로 이미 보여 주므로, 화면에는 있는 비교가 AI 리포트에는 없었다. 공통 ADR-060(2026-11-09, 제안)이 이 부분을 바꿔 AI 입력에도 넣기로 했다(ADR-050 결정 9의 해당 부분 대체).
