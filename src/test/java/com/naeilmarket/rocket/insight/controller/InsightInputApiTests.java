@@ -59,6 +59,11 @@ class InsightInputApiTests extends InsightApiTestBase {
 
 	private static final LocalDate NOV_4 = LocalDate.of(2026, 11, 4);
 
+	/** ROC-235 지표 이름(공통 ADR-060). ai 명세 반영 대기라 상수 대신 글자 그대로 적는다. */
+	private static final String TEST_PRODUCTS_RATE = "같은 카테고리 다른 테스트 상품 평균 가상 구매 전환율(%)";
+
+	private static final String TEST_PRODUCTS_VIEWERS = "같은 카테고리 다른 테스트 상품 평균 고유 조회자 수";
+
 	/** ai 문서 4절 파이/케익 표본 13개의 판매 가격·전체 중량(g). */
 	private static final int[][] PIE_CAKE = { { 5590, 300 }, { 9720, 1053 }, { 4320, 171 }, { 5590, 408 },
 			{ 3590, 192 }, { 4590, 468 }, { 5280, 240 }, { 3990, 324 }, { 5590, 408 }, { 4380, 232 }, { 5490, 336 },
@@ -98,8 +103,72 @@ class InsightInputApiTests extends InsightApiTestBase {
 		// 같은 세부 카테고리 기존 상품 40명 중 8명 구매(0.2 → 20%), 이 상품 33/135 ÷ 0.2 = 1.22배(배는 × 100 하지 않는다)
 		assertThat(decimal(actual.get("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)"))).isEqualByComparingTo("20");
 		assertThat(decimal(actual.get("기존 상품 대비 상대 반응(배)"))).isEqualByComparingTo("1.22");
-		// 테스트 상품 평균은 ai 명세에 없어 넣지 않는다
-		assertThat(actual.keySet()).noneMatch((name) -> name.contains("테스트 상품 평균"));
+		// ROC-235: 이 장면에는 다른 기업의 테스트 상품이 없어 대시보드 testProducts가 null이다 → 다른 테스트 상품 평균 키 두 개도 없다
+		assertThat((Object) JsonPath.read(dashboard, "$.proposed.categoryBaseline.testProducts")).isNull();
+		assertThat(actual.keySet()).noneMatch((name) -> name.contains("다른 테스트 상품"));
+	}
+
+	@Test
+	@DisplayName("ROC-235: 다른 기업 테스트 상품이 2곳 이상이면 input의 다른 테스트 상품 평균 두 키가 대시보드 testProducts의 전환율(×100)·고유 조회자 수와 같다")
+	void inputTestProductsAverageMatchesDashboardWhenTwoOrMoreCompanies() throws Exception {
+		Owned owned = ownedWithOtherCompanyTestProducts(new int[][] { { 30, 7 }, { 20, 4 }, { 17, 4 } });
+		aiAccepts(newJobId());
+
+		MvcResult submitted = submit(owned, PERIOD);
+		String dashboard = dashboard(owned, "2026-10-26", "2026-11-08");
+
+		assertThat(submitted.getResponse().getStatus()).as(bodyOf(submitted)).isEqualTo(202);
+		String sent = lastAiPost().body();
+		Map<String, Object> metrics = JsonPath.read(sent, "$.input.metrics");
+		// 손계산: 다른 기업 3곳의 상품별 고유 수의 합. 조회자 30 + 20 + 17 = 67, 구매자 7 + 4 + 4 = 15, 15 ÷ 67 = 0.2238 → 0.224
+		BigDecimal dashboardRate = decimal(JsonPath.read(dashboard, "$.proposed.categoryBaseline.testProducts.conversionRate"));
+		BigDecimal dashboardViewers = decimal(JsonPath.read(dashboard, "$.proposed.categoryBaseline.testProducts.uniqueViewers"));
+		assertThat(dashboardRate).isEqualByComparingTo("0.224");
+		assertThat(dashboardViewers).isEqualByComparingTo("67");
+		assertThat(metrics).containsKeys(TEST_PRODUCTS_RATE, TEST_PRODUCTS_VIEWERS);
+		assertThat(decimal(metrics.get(TEST_PRODUCTS_RATE))).isEqualByComparingTo(dashboardRate.movePointRight(2));
+		assertThat(decimal(metrics.get(TEST_PRODUCTS_RATE))).isEqualByComparingTo("22.4");
+		assertThat(decimal(metrics.get(TEST_PRODUCTS_VIEWERS))).isEqualByComparingTo(dashboardViewers);
+		assertThat(decimal(metrics.get(TEST_PRODUCTS_VIEWERS))).isEqualByComparingTo("67");
+		// 구간·소표본 여부·카테고리 이름은 input에 없다. 다른 지표는 대시보드 값 그대로다(기대값 전체와 키·값이 같다)
+		Map<String, BigDecimal> expected = expectedMetrics(dashboard);
+		assertThat(expected).containsKeys(TEST_PRODUCTS_RATE, TEST_PRODUCTS_VIEWERS);
+		assertThat(metrics.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());
+		expected.forEach((name, value) -> assertThat(decimal(metrics.get(name))).as(name).isEqualByComparingTo(value));
+		assertThat(metrics.keySet()).noneMatch((name) -> name.contains("다른 테스트 상품") && name.contains("구간"));
+		// 본문 원문: 지수 표기 없는 일반 숫자이고, 기존 카테고리 비교 키(상대 반응) 바로 뒤에 두 키가 이어진다
+		assertThat(sent).contains("\"" + TEST_PRODUCTS_RATE + "\":22.4,").contains("\"" + TEST_PRODUCTS_VIEWERS + "\":67");
+		assertThat(sent).doesNotContainPattern(":-?[0-9.]+[eE][+-]?[0-9]");
+		int relative = sent.indexOf("\"기존 상품 대비 상대 반응(배)\"");
+		int rate = sent.indexOf("\"" + TEST_PRODUCTS_RATE + "\"");
+		int viewers = sent.indexOf("\"" + TEST_PRODUCTS_VIEWERS + "\"");
+		assertThat(relative).isGreaterThanOrEqualTo(0);
+		assertThat(rate).isGreaterThan(relative);
+		assertThat(viewers).isGreaterThan(rate);
+		assertThat(sent).doesNotContain("testProducts").doesNotContain("categoryName");
+		// 판정 카드는 그대로다(대시보드 judgements와 같다)
+		assertThat((Object) JsonPath.read(sent, "$.input.judgements"))
+			.isEqualTo((Object) JsonPath.read(dashboard, "$.proposed.judgements"));
+	}
+
+	@Test
+	@DisplayName("ROC-235: 다른 기업 테스트 상품이 2곳 미만이면(대시보드 testProducts null) input에 다른 테스트 상품 평균 두 키가 없다. 기존 평균 키는 그대로 있다")
+	void inputOmitsTestProductsAverageWithFewerThanTwoCompanies() throws Exception {
+		// 기업 B의 상품 둘(조회자 있음)은 한 기업이라 2곳 미만이다
+		Owned owned = ownedWithOtherCompanyTestProducts(new int[][] { { 20, 2 }, { 20, 2 } }, true);
+		aiAccepts(newJobId());
+
+		MvcResult submitted = submit(owned, PERIOD);
+		String dashboard = dashboard(owned, "2026-10-26", "2026-11-08");
+
+		assertThat(submitted.getResponse().getStatus()).as(bodyOf(submitted)).isEqualTo(202);
+		String sent = lastAiPost().body();
+		assertThat((Object) JsonPath.read(dashboard, "$.proposed.categoryBaseline.testProducts")).isNull();
+		Map<String, Object> metrics = JsonPath.read(sent, "$.input.metrics");
+		assertThat(metrics.keySet()).doesNotContain(TEST_PRODUCTS_RATE, TEST_PRODUCTS_VIEWERS);
+		assertThat(metrics.keySet()).contains("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)", "기존 상품 대비 상대 반응(배)");
+		Map<String, BigDecimal> expected = expectedMetrics(dashboard);
+		assertThat(metrics.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());
 	}
 
 	@Test
@@ -404,6 +473,14 @@ class InsightInputApiTests extends InsightApiTestBase {
 			if (ratio != null) {
 				expected.put("기존 상품 대비 상대 반응(배)", decimal(ratio));
 			}
+			// ROC-235: 다른 테스트 상품 평균. testProducts가 null이면 두 키 모두 없다(구간은 싣지 않는다)
+			Object testProducts = JsonPath.read(dashboard, "$.proposed.categoryBaseline.testProducts");
+			if (testProducts != null) {
+				putPercent(expected, TEST_PRODUCTS_RATE,
+						JsonPath.read(dashboard, "$.proposed.categoryBaseline.testProducts.conversionRate"));
+				expected.put(TEST_PRODUCTS_VIEWERS,
+						decimal(JsonPath.read(dashboard, "$.proposed.categoryBaseline.testProducts.uniqueViewers")));
+			}
 		}
 
 		List<Map<String, Object>> trend = JsonPath.read(dashboard, "$.trend");
@@ -534,6 +611,31 @@ class InsightInputApiTests extends InsightApiTestBase {
 			consumers.addAll(group);
 		}
 		return new Scenario(owned, consumers);
+	}
+
+	/**
+	 * 다른 테스트 상품 평균 확인용 장면(ROC-235). 새 세부 카테고리에 자사 테스트 상품(40명 조회 10명 구매)과 기존 상품(60명 조회 6명 구매)을 두고,
+	 * {@code others}의 {조회자 수, 구매자 수}마다 새 기업의 테스트 상품을 진열한다. 다른 시나리오의 기대값이 흔들리지 않게 {@link #scenario()}와 따로 둔다.
+	 */
+	private Owned ownedWithOtherCompanyTestProducts(int[][] others) {
+		return ownedWithOtherCompanyTestProducts(others, false);
+	}
+
+	/** @param sameCompany {@code true}이면 {@code others}의 상품을 모두 한 기업의 상품으로 둔다 */
+	private Owned ownedWithOtherCompanyTestProducts(int[][] others, boolean sameCompany) {
+		int categoryId = this.data.insertLeafCategory("g");
+		UUID companyId = this.data.insertCompany();
+		TestProduct product = this.data.insertListedProduct(companyId, LISTED_AT, categoryId, 5000,
+				new BigDecimal("240"), "g");
+		viewAndBuy(product, 40, 10, OCT_28, AgeGroup.TWENTIES, Gender.FEMALE);
+		viewAndBuy(this.data.insertExistingTestProduct(categoryId), 60, 6, OCT_28, AgeGroup.TWENTIES, Gender.FEMALE);
+		UUID sharedCompany = sameCompany ? this.data.insertCompany() : null;
+		for (int[] other : others) {
+			UUID owner = sameCompany ? sharedCompany : this.data.insertCompany();
+			TestProduct otherProduct = this.data.insertListedProduct(owner, LISTED_AT, categoryId, 3000, null, null);
+			viewAndBuy(otherProduct, other[0], other[1], OCT_28, AgeGroup.THIRTIES, Gender.MALE);
+		}
+		return new Owned(companyId, token(companyId), product);
 	}
 
 	/** 그 날 12:00 KST에 그 고객군 소비자 viewers명이 조회하고, 그중 buyers명이 13:00에 구매한다. */

@@ -1,6 +1,6 @@
 # 상품 지표의 카테고리 비교 proposed.categoryBaseline과 판정 카드 category·price: 같은 세부 카테고리 기존·다른 기업 테스트 상품 평균, 가격 먼저 점검
 
-- 상태: 확정 (저장소 결정. 공통 ADR-049·029는 아직 제안이고, 두 ADR이 정하지 않은 항목(응답 필드 이름·판정 코드·문구(임시)·기준값 설정·미정 항목 처리)은 이 ADR에서 정했다). 응답 모양에 두 평균의 95% 구간 `conversionInterval`을 더함(→ [2026-11-05-category-baseline-interval.md](2026-11-05-category-baseline-interval.md), ROC-205)
+- 상태: 확정 (저장소 결정. 공통 ADR-049·029는 아직 제안이고, 두 ADR이 정하지 않은 항목(응답 필드 이름·판정 코드·문구(임시)·기준값 설정·미정 항목 처리)은 이 ADR에서 정했다). 응답 모양에 두 평균의 95% 구간 `conversionInterval`을 더함(→ [2026-11-05-category-baseline-interval.md](2026-11-05-category-baseline-interval.md), ROC-205). 일부 대체됨(→ [2026-11-09-insight-input-test-products.md](2026-11-09-insight-input-test-products.md)): 테스트 상품 평균 AI 입력
 - 날짜: 2026-11-04
 - 범위: backend
 - 결정한 사람: 문주현

@@ -1,6 +1,6 @@
 # AI 인사이트 입력(input): backend가 대시보드 계산을 접수마다 한 번 하고 AI 요청 본문에 담아 보낸다(push)
 
-- 상태: 확정(공통 ADR-030은 아직 제안, AI 서버 API 명세서 §6·§8과 백엔드 API 명세서 §11은 아직 pull로 적혀 있음, 아래 「확인 필요」)
+- 상태: 확정(공통 ADR-030은 아직 제안, AI 서버 API 명세서 §6·§8과 백엔드 API 명세서 §11은 아직 pull로 적혀 있음, 아래 「확인 필요」). 일부 대체됨(→ [2026-11-09-insight-input-test-products.md](2026-11-09-insight-input-test-products.md)): 테스트 상품 평균 AI 입력
 - 날짜: 2026-11-04
 - 범위: backend
 - 결정한 사람: 문주현
