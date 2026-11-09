@@ -15,6 +15,7 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Impression;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Interval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Judgement;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.KeyTargetGap;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
@@ -26,6 +27,7 @@ import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.SegmentC
 
 import static com.naeilmarket.rocket.dashboard.service.TrendJudgementTests.week;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * ROC-138 서버 판정 묶음 {@code proposed}(공통 ADR-029·040 제안, ADR 2026-11-03-dashboard-judgements). 값·순서·판정 카드 문장(임시
@@ -44,7 +46,7 @@ class ProposedMetricsBuilderTests {
 	private static final LocalDate NOV_9 = LocalDate.of(2026, 11, 9);
 
 	private final ProposedMetricsBuilder builder = new ProposedMetricsBuilder(SMALL_SAMPLE, 100,
-			new BigDecimal("1.2"), new BigDecimal("0.15"));
+			new BigDecimal("1.2"), new BigDecimal("0.01"), new BigDecimal("0.15"));
 
 	/** 4주, 첫 주 120명 중 30명·마지막 주 150명 중 70명 전환. */
 	private static final List<TrendPoint> FOUR_WEEKS = List.of(week(OCT_19, 4, 120, 30), week(OCT_26, 7, 80, 20),
@@ -104,7 +106,13 @@ class ProposedMetricsBuilderTests {
 				"첫 주(2026-10-19 주) 25.0%(18.1~33.4%)보다 마지막 주(2026-11-09 주) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.");
 		assertThat(proposed.judgements().get(3).judgement()).isEqualTo(new Judgement("candidates", "positive", "후보 2개"));
 		assertThat(proposed.judgements().get(3).basis())
-			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.5%)보다 높습니다.");
+			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.5%)보다 높습니다."
+					+ " 상위 두 후보의 전환율 차이가 기준 1%p 미만이라 근소합니다.");
+		// 30대와 30대·여는 70/100으로 전환율이 같다(동률). 동률은 차이 0, 근소다
+		assertThat(proposed.keyTargetGap().first()).isEqualTo("30대");
+		assertThat(proposed.keyTargetGap().second()).isEqualTo("30대·여");
+		assertThat(proposed.keyTargetGap().diff().toString()).isEqualTo("0");
+		assertThat(proposed.keyTargetGap().code()).isEqualTo("close");
 	}
 
 	@Test
@@ -136,6 +144,9 @@ class ProposedMetricsBuilderTests {
 		assertThat(proposed.trendIntervals()).isEmpty();
 		assertThat(proposed.segmentIntervals()).isEmpty();
 		assertThat(proposed.keyTargetGroups()).isEmpty();
+		// ROC-212: 고객군 칸이 없으면 배수도 없고(빈 배열), 1·2위 차이는 null이며 키는 남는다
+		assertThat(proposed.segmentRatios()).isEmpty();
+		assertThat(proposed.keyTargetGap()).isNull();
 		assertThat(proposed.sample().judgement()).isEqualTo(new Judgement("insufficient", "caution", "판정 보류"));
 		assertThat(proposed.sample().label()).isEqualTo("표본 판정 보류 (30명 미만)");
 		assertThat(proposed.judgements()).extracting((card) -> card.judgement().code())
@@ -172,6 +183,8 @@ class ProposedMetricsBuilderTests {
 		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, even, null);
 
 		assertThat(proposed.keyTargetGroups()).isEmpty();
+		// ROC-212: 후보가 0개면 1·2위 차이가 없다
+		assertThat(proposed.keyTargetGap()).isNull();
 		assertThat(proposed.judgements().get(3)).isEqualTo(card("target", "핵심 타깃",
 				new Judgement("none", "neutral", "후보 없음"),
 				"조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.5%)보다 높은 고객군이 없습니다."));
@@ -458,7 +471,7 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-199: 가격 점검 기준은 설정값에서 만든다(0.2면 문장이 20%)")
 	void priceCheckThresholdFromSettings() {
 		ProposedMetricsBuilder custom = new ProposedMetricsBuilder(SMALL_SAMPLE, 100, new BigDecimal("1.2"),
-				new BigDecimal("0.2"));
+				new BigDecimal("0.01"), new BigDecimal("0.2"));
 
 		// 가격 차이 16.3%는 기준 20% 미만이다
 		Proposed proposed = custom.build(CORE, CoreCounts.NONE, comparison(100, 60), FOUR_WEEKS, FOUR_WEEKS, SEGMENTS,
@@ -472,7 +485,7 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-138: 문장의 기준 숫자는 설정값에서 만든다(소표본 10명, 판정 가능 50명, 1.5배)")
 	void sentencesUseSettings() {
 		ProposedMetricsBuilder custom = new ProposedMetricsBuilder(new SmallSampleRule(10), 50,
-				new BigDecimal("1.5"), new BigDecimal("0.15"));
+				new BigDecimal("1.5"), new BigDecimal("0.01"), new BigDecimal("0.15"));
 
 		Proposed proposed = custom.build(new CoreCounts(45, 5, 45, 5, 0, 0), CoreCounts.NONE, null, List.of(), List.of(),
 				Segments.EMPTY, null);
@@ -501,6 +514,173 @@ class ProposedMetricsBuilderTests {
 		assertThat(this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS,
 				null).judgements().get(2).basis())
 			.contains("2026-10-19", "2026-11-09");
+	}
+
+	// ===== ROC-212 고객군 비교값(공통 ADR-058 제안) =====
+
+	@Test
+	@DisplayName("ROC-212: segmentRatios는 세 축 17칸(연령대 → 성별 → 교차)이고 값은 정확한 분수 한 번 반올림이다. 조회자 0명 칸은 null로 남긴다")
+	void segmentRatiosCoverAllSeventeenCells() {
+		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+
+		// 손계산(전체 400명 중 150명 구매). 배수 = 고객군 구매자 × 400 ÷ (고객군 조회자 × 150)
+		// 20대 80/300: 32000 ÷ 45000 = 0.7111 → 0.71 / 30대 70/100: 28000 ÷ 15000 = 1.8667 → 1.87
+		// 여 150/400: 60000 ÷ 60000 = 1 / 20대·여는 20대와 같고 30대·여는 30대와 같다. 나머지 칸은 조회자 0명이라 값이 없다
+		assertThat(ratios(proposed)).containsExactly("10대=null", "20대=0.71", "30대=1.87", "40대=null", "50대+=null",
+				"여=1", "남=null", "10대·여=null", "10대·남=null", "20대·여=0.71", "20대·남=null", "30대·여=1.87",
+				"30대·남=null", "40대·여=null", "40대·남=null", "50대+·여=null", "50대+·남=null");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 배수의 반올림 경계 - 1.005는 올려 1.01, 1.0045는 내려 1, 구매자 0명은 0(값 있음)이다")
+	void segmentRatioRoundingBoundaries() {
+		CoreCounts overall = new CoreCounts(30000, 6000, 30000, 6000, 0, 0);
+		Segments segments = SegmentCells.fill(List.of(new SegmentCounts(AgeGroup.TEENS, null, 200, 0),
+				new SegmentCounts(AgeGroup.FORTIES, null, 1000, 201),
+				new SegmentCounts(AgeGroup.FIFTIES_AND_OVER, null, 10000, 2009)), SMALL_SAMPLE);
+
+		Proposed proposed = this.builder.build(overall, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, segments, null);
+
+		// 손계산(전체 6000/30000, 전환율 0.2). 10대 0/200: 0 ÷ (200 × 6000) = 0
+		// 40대 201/1000: 201 × 30000 ÷ (1000 × 6000) = 6,030,000 ÷ 6,000,000 = 1.005 → 1.01
+		// 50대+ 2009/10000: 2009 × 30000 ÷ (10000 × 6000) = 60,270,000 ÷ 60,000,000 = 1.0045 → 1
+		assertThat(ratios(proposed).subList(0, 5)).containsExactly("10대=0", "20대=null", "30대=null", "40대=1.01",
+				"50대+=1");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 전체 구매자가 0명이면(전체 전환율 0) 배수는 모두 null이다. 키(17칸)는 남는다")
+	void segmentRatiosAreNullWhenOverallRateIsZero() {
+		CoreCounts noBuyers = new CoreCounts(50, 0, 50, 0, 0, 0);
+
+		Proposed proposed = this.builder.build(noBuyers, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+
+		assertThat(proposed.segmentRatios()).hasSize(17).allMatch((ratio) -> ratio.ratio() == null);
+	}
+
+	@Test
+	@DisplayName("ROC-212: 상품 전체가 소표본이어도 배수는 싣는다(핵심 타깃 후보·1·2위 차이만 비운다)")
+	void segmentRatiosStayWhenOverallIsSmallSample() {
+		CoreCounts small = new CoreCounts(20, 5, 20, 5, 0, 0);
+
+		Proposed proposed = this.builder.build(small, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+
+		// 손계산(전체 5/20). 30대 70/100: 70 × 20 ÷ (100 × 5) = 1400 ÷ 500 = 2.8 / 20대 80/300: 1600 ÷ 1500 = 1.0667 → 1.07
+		// 여 150/400: 3000 ÷ 2000 = 1.5
+		assertThat(ratios(proposed)).contains("20대=1.07", "30대=2.8", "여=1.5");
+		assertThat(proposed.keyTargetGroups()).isEmpty();
+		assertThat(proposed.keyTargetGap()).isNull();
+	}
+
+	@Test
+	@DisplayName("ROC-212: keyTargetGroups는 전환율 높은 순이고, 같으면 연령대 → 성별 → 교차 순서다(축을 가리지 않는다). 1·2위 차이도 이 순서의 1·2위다")
+	void keyTargetGroupsAreRankedByRateAcrossAxes() {
+		// 전체 400/4000(0.1). 연령대 → 성별 → 교차 순서로 나열하면 20대, 30대, 여, 20대·여, 30대·여다
+		Segments segments = SegmentCells.fill(List.of(new SegmentCounts(AgeGroup.TWENTIES, null, 1000, 300),
+				new SegmentCounts(AgeGroup.THIRTIES, null, 500, 200), new SegmentCounts(null, Gender.FEMALE, 2000, 600),
+				new SegmentCounts(AgeGroup.TWENTIES, Gender.FEMALE, 500, 200),
+				new SegmentCounts(AgeGroup.THIRTIES, Gender.FEMALE, 100, 50)), SMALL_SAMPLE);
+
+		Proposed proposed = this.builder.build(new CoreCounts(4000, 400, 4000, 400, 0, 0), CoreCounts.NONE, null,
+				FOUR_WEEKS, FOUR_WEEKS, segments, null);
+
+		// 손계산(보이는 전환율): 30대·여 50/100 = 0.5, 30대 200/500 = 0.4, 20대·여 200/500 = 0.4, 20대 300/1000 = 0.3,
+		// 여 600/2000 = 0.3. 같은 값은 연령대 → 성별 → 교차 순서(30대가 20대·여보다, 20대가 여보다 앞)
+		assertThat(proposed.keyTargetGroups()).containsExactly("30대·여", "30대", "20대·여", "20대", "여");
+		// 1위 0.5 − 2위 0.4 = 0.1 ≥ 0.01 → 차이 있음
+		assertThat(proposed.keyTargetGap().first()).isEqualTo("30대·여");
+		assertThat(proposed.keyTargetGap().second()).isEqualTo("30대");
+		assertThat(proposed.keyTargetGap().diff().toString()).isEqualTo("0.1");
+		assertThat(proposed.keyTargetGap().code()).isEqualTo("distinct");
+		assertThat(proposed.judgements().get(3).judgement()).isEqualTo(new Judgement("candidates", "positive", "후보 5개"));
+		assertThat(proposed.judgements().get(3).basis()).isEqualTo(
+				"30대·여, 30대, 20대·여, 20대, 여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(10.0%)보다 높습니다."
+						+ " 상위 두 후보의 전환율 차이가 기준 1%p 이상이라 차이가 있습니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 1위 0.542, 2위 0.541이면 차이 0.001로 근소(close)이고 문장에 결과와 기준 1%p가 들어간다")
+	void closeGapSentence() {
+		// 전체 1000/10000(0.1). 20대 542/1000 = 0.542, 30대 541/1000 = 0.541
+		Segments segments = SegmentCells.fill(List.of(new SegmentCounts(AgeGroup.TWENTIES, null, 1000, 542),
+				new SegmentCounts(AgeGroup.THIRTIES, null, 1000, 541)), SMALL_SAMPLE);
+
+		Proposed proposed = this.builder.build(new CoreCounts(10000, 1000, 10000, 1000, 0, 0), CoreCounts.NONE, null,
+				FOUR_WEEKS, FOUR_WEEKS, segments, null);
+
+		assertThat(proposed.keyTargetGroups()).containsExactly("20대", "30대");
+		assertThat(proposed.keyTargetGap())
+			.isEqualTo(new KeyTargetGap("20대", "30대", new BigDecimal("0.001"), "close"));
+		assertThat(proposed.judgements().get(3).basis()).isEqualTo(
+				"20대, 30대: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(10.0%)보다 높습니다."
+						+ " 상위 두 후보의 전환율 차이가 기준 1%p 미만이라 근소합니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 순위·차이·근소 판정은 반올림 전 값이 아니라 보이는 값(소수 셋째 자리)으로 한다")
+	void gapUsesDisplayedRates() {
+		// 전체 2000/20000(0.1). 20대 2748/5000 = 0.5496 → 보이는 값 0.550, 30대 2702/5000 = 0.5404 → 0.540
+		// 반올림 전 차이는 0.0092로 1%p 미만(근소)이지만, 보이는 값끼리 0.550 − 0.540 = 0.010이라 차이 있음(distinct)이다
+		Segments segments = SegmentCells.fill(List.of(new SegmentCounts(AgeGroup.TWENTIES, null, 5000, 2748),
+				new SegmentCounts(AgeGroup.THIRTIES, null, 5000, 2702)), SMALL_SAMPLE);
+
+		Proposed proposed = this.builder.build(new CoreCounts(20000, 2000, 20000, 2000, 0, 0), CoreCounts.NONE, null,
+				FOUR_WEEKS, FOUR_WEEKS, segments, null);
+
+		assertThat(proposed.keyTargetGap().first()).isEqualTo("20대");
+		assertThat(proposed.keyTargetGap().second()).isEqualTo("30대");
+		assertThat(proposed.keyTargetGap().diff().toString()).isEqualTo("0.01");
+		assertThat(proposed.keyTargetGap().code()).isEqualTo("distinct");
+		// 배수: 20대 2748 × 20000 ÷ (5000 × 2000) = 5.496 → 5.5, 30대 2702 × 20000 ÷ (5000 × 2000) = 5.404 → 5.4
+		assertThat(ratios(proposed)).contains("20대=5.5", "30대=5.4");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 후보가 1개면 1·2위 차이는 null이고 문장에 차이 줄이 없다")
+	void singleCandidateHasNoGap() {
+		Segments one = SegmentCells.fill(List.of(new SegmentCounts(AgeGroup.THIRTIES, null, 100, 70)), SMALL_SAMPLE);
+
+		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, one, null);
+
+		assertThat(proposed.keyTargetGroups()).containsExactly("30대");
+		assertThat(proposed.keyTargetGap()).isNull();
+		assertThat(proposed.judgements().get(3).judgement()).isEqualTo(new Judgement("candidates", "positive", "후보 1개"));
+		assertThat(proposed.judgements().get(3).basis())
+			.isEqualTo("30대: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.5%)보다 높습니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 근소 판정 기준은 설정값에서 만든다(0.015면 차이 0.014는 근소, 문장은 1.5%p)")
+	void closeGapThresholdFromSettings() {
+		ProposedMetricsBuilder custom = new ProposedMetricsBuilder(SMALL_SAMPLE, 100, new BigDecimal("1.2"),
+				new BigDecimal("0.015"), new BigDecimal("0.15"));
+		// 전체 1000/10000. 20대 550/1000 = 0.55, 30대 536/1000 = 0.536 → 차이 0.014 < 0.015
+		Segments segments = SegmentCells.fill(List.of(new SegmentCounts(AgeGroup.TWENTIES, null, 1000, 550),
+				new SegmentCounts(AgeGroup.THIRTIES, null, 1000, 536)), SMALL_SAMPLE);
+
+		Proposed proposed = custom.build(new CoreCounts(10000, 1000, 10000, 1000, 0, 0), CoreCounts.NONE, null,
+				FOUR_WEEKS, FOUR_WEEKS, segments, null);
+
+		assertThat(proposed.keyTargetGap().diff().toString()).isEqualTo("0.014");
+		assertThat(proposed.keyTargetGap().code()).isEqualTo("close");
+		assertThat(proposed.judgements().get(3).basis()).endsWith(" 상위 두 후보의 전환율 차이가 기준 1.5%p 미만이라 근소합니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 설정 근소 기준이 0 이하이면 기동하지 않는다")
+	void closeGapSettingIsValidated() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> new ProposedMetricsBuilder(SMALL_SAMPLE, 100, new BigDecimal("1.2"), BigDecimal.ZERO,
+					new BigDecimal("0.15")))
+			.withMessageContaining("rocket.dashboard.key-target-close-gap");
+	}
+
+	/** 응답 {@code segmentRatios}를 {@code 이름=배수}(없으면 null) 글자로 펼친다. 배수는 {@code toString}이라 지수 표기가 나오면 값이 달라진다. */
+	private static List<String> ratios(Proposed proposed) {
+		return proposed.segmentRatios()
+			.stream()
+			.map((ratio) -> ratio.group() + "=" + ((ratio.ratio() != null) ? ratio.ratio().toString() : "null"))
+			.toList();
 	}
 
 	private JudgementCard trendCard(List<TrendPoint> weeks) {

@@ -61,7 +61,8 @@ public final class ConversionRate {
 		return plain(numerator.divide(denominator, TIMES_SCALE, RoundingMode.HALF_UP));
 	}
 
-	private static BigDecimal plain(BigDecimal rounded) {
+	/** 끝의 0을 지우고 지수 표기가 나지 않게 한다. 고객군 비교의 차이({@link KeyTargetComparison})도 같은 모양으로 낸다. */
+	static BigDecimal plain(BigDecimal rounded) {
 		BigDecimal rate = rounded.stripTrailingZeros();
 		// 10.000을 지우면 1E+1이 되어 JSON에 지수 표기로 나간다. 정수 자리는 남긴다.
 		return (rate.scale() < 0) ? rate.setScale(0) : rate;

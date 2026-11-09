@@ -8,6 +8,7 @@ package com.naeilmarket.rocket.insight.service;
  * <p>
  * 이름 = {@code {앞말} {지표}}. 앞말이 없으면 지표만 쓴다. 단위는 이름 끝에 둔다: 비율 {@code (%)}, 금액 {@code (원)}, 배수 {@code (배)}.
  * 카테고리 비교 지표 2개({@link #CATEGORY_BASELINE_RATE}, {@link #CATEGORY_RELATIVE_RESPONSE})는 ROC-199에서 더했다(ai 명세 4절 이름 그대로).
+ * 고객군 비교 지표 2종({@link #SEGMENT_RELATIVE_TO_OVERALL}, {@link #KEY_TARGET_GAP})은 ROC-212에서 더했다(공통 ADR-058 제안, ai 명세 반영 대기).
  */
 final class InsightMetricNames {
 
@@ -50,6 +51,12 @@ final class InsightMetricNames {
 
 	/** 이 상품 전환율 ÷ 기존 상품 평균. 퍼센트가 아니라 배수라 × 100 하지 않는다. */
 	static final String CATEGORY_RELATIVE_RESPONSE = "기존 상품 대비 상대 반응(배)";
+
+	/** 고객군 전환율 ÷ 상품 전체 전환율(ROC-212, 앞말은 연령대·성별·연령대×성별). 퍼센트가 아니라 배수라 × 100 하지 않는다. */
+	static final String SEGMENT_RELATIVE_TO_OVERALL = "전체 대비 배수(배)";
+
+	/** 핵심 타깃 1위 − 2위 전환율(ROC-212, 앞말 없음). 단위는 퍼센트포인트라 대시보드 diff × 100이다. */
+	static final String KEY_TARGET_GAP = "핵심 타깃 1·2위 전환율 차이(%p)";
 
 	private InsightMetricNames() {
 	}

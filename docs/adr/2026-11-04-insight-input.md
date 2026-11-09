@@ -19,7 +19,7 @@
 ### 1. 위치와 구성
 | 클래스 | 역할 |
 |---|---|
-| `insight/dto/AiInsightInput` | AI 입력 모양(`range`, `collectionBasis`, `smallSampleRule`, `smallSample`, `metrics`, `smallSampleGroups`, `keyTargetGroups`, `judgements`) |
+| `insight/dto/AiInsightInput` | AI 입력 모양(`range`, `collectionBasis`, `smallSampleRule`, `smallSample`, `metrics`, `smallSampleGroups`, `keyTargetGroups`, `keyTargetGap`(2026-11-09 ROC-212, 후보가 2개 미만이면 키 없음), `judgements`) |
 | `insight/service/AiInsightInputMapper` | 대시보드 응답 → `AiInsightInput`. SQL 없음, 값을 새로 계산하지 않음 |
 | `insight/service/InsightMetricNames` | 지표 이름·앞말 상수와 이름 만들기. 이름이 코드 여러 곳에 흩어지지 않게 한 곳에 둔다 |
 | `insight/service/InsightService` | 계산 한 번(`ProductMetricsService`) → NO_DATA 판단 → `input` 생성 → 중복 확인 → AI 접수. `ProductMetricsQuery` 직접 사용은 없앴다 |
@@ -37,6 +37,7 @@
 - **`smallSampleGroups`**: `smallSample`이 `true`인 고객군 칸의 이름에 앞말을 붙인다(조회자 0명 칸·교차 칸 포함, 연령대 → 성별 → 교차 순서). 추이 칸의 소표본은 넣지 않는다(명세는 `segments`만).
 - **`keyTargetGroups`**: `proposed.keyTargetGroups`(앞말 없음)에 그 이름이 속한 축의 앞말을 붙인다. 축은 `segments` 세 목록에서 이름이 같은 칸을 찾아 정한다(`30대`·`여`·`30대·여`는 겹치지 않는다). **어느 한 목록에서도 찾지 못하거나 둘 이상에서 찾으면 짐작하지 않고 `IllegalStateException`으로 멈춘다**(500, 응답에 내부 값 없음). 서버 계산과 변환이 어긋난 버그이므로 숨기지 않는다.
 - **카테고리 비교 지표 2개(2026-11-04 ROC-199)**: `같은 카테고리 기존 상품 평균 가상 구매 전환율(%)` = `categoryBaseline.conversionRate` × 100(다시 반올림 없음), `기존 상품 대비 상대 반응(배)` = `categoryBaseline.ratio` 그대로(소수 둘째 자리 HALF_UP이라 ai 값 규칙을 만족, × 100 하지 않음). 값이 없으면 그 키를 뺀다. 테스트 상품 평균은 ai 명세에 없어 넣지 않는다. 상세는 [`2026-11-04-dashboard-category-baseline.md`](2026-11-04-dashboard-category-baseline.md).
+- **고객군 비교값(2026-11-09 ROC-212, 공통 ADR-058 제안, [`2026-11-09-key-target-comparison.md`](2026-11-09-key-target-comparison.md))**: `{앞말} 전체 대비 배수(배)`(앞말 `연령대`·`성별`·`연령대·성별`, `proposed.segmentRatios[].ratio` 그대로, × 100 하지 않음, 그 칸의 전환율·구간 바로 뒤, 값이 없으면 키 생략), `핵심 타깃 1·2위 전환율 차이(%p)`(`proposed.keyTargetGap.diff` × 100, 마지막 고객군 지표 뒤), 최상위 `input.keyTargetGap { code }`(`close`·`distinct`). 후보가 2개 미만이면 차이 지표와 `keyTargetGap`은 둘 다 키를 넣지 않는다. `keyTargetGroups`는 대시보드의 전환율 순서를 그대로 따른다(다시 정렬하지 않는다). 이름은 `InsightMetricNames`에 있다. ai 명세 4절·3절 반영은 ai 쪽 확인 필요(위 ADR).
 - **`judgements`**: `proposed.judgements`를 바꾸지 않고 그대로 넣는다(`{ key, label, judgement: { code, tone, label }, basis }`).
 - **`smallSampleRule`**: `"고유 조회자 {설정값}명 미만"`(설정 `rocket.dashboard.small-sample-viewers`, 기본 30). `smallSample`은 `core.smallSample`이다.
 - **`input.range.unitLabel`** 은 `"주"`다. 주 단위가 아닌 대시보드 응답으로는 변환하지 않는다(`IllegalStateException`).

@@ -22,10 +22,10 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 ## 결정
 
 ### 범위와 위치 (사용자 결정 1·2)
-- 넣는 것: 윌슨 95% 구간(상품 전체·추이 칸·고객군), 표본 충분도, 핵심 타깃 후보, 기간 추이 판정, 직전 칸 값, 노출과 노출 대비 조회율, 가격 위치(아래 절, ROC-123 병합 뒤 사용자 승인으로 더함), 판정 카드(처음 3장 sample·trend·target, 2026-11-04부터 5장), 수집 점검(로그만), 카테고리 비교 `categoryBaseline`(2026-11-04 ROC-199).
+- 넣는 것: 윌슨 95% 구간(상품 전체·추이 칸·고객군), 표본 충분도, 핵심 타깃 후보, 기간 추이 판정, 직전 칸 값, 노출과 노출 대비 조회율, 가격 위치(아래 절, ROC-123 병합 뒤 사용자 승인으로 더함), 판정 카드(처음 3장 sample·trend·target, 2026-11-04부터 5장), 수집 점검(로그만), 카테고리 비교 `categoryBaseline`(2026-11-04 ROC-199), 고객군 전체 대비 배수 `segmentRatios`·핵심 타깃 1·2위 차이 `keyTargetGap`(2026-11-09 ROC-212).
 - 넣지 않는 것: 가격 평가("비싸다" 응답 비율), 한 줄 요약 `summary[]`. ~~카테고리 대비 `categoryBaseline`(ROC-161)과 판정 카드 key `category`·`price`~~는 2026-11-04(ROC-199)에 더했다(대체: [`2026-11-04-dashboard-category-baseline.md`](2026-11-04-dashboard-category-baseline.md)). 처음에는 price 카드 "가격 검토 방향"이 "반응 낮음" = 카테고리 대비를 필요로 하는데 ROC-161이 정해지지 않아 빼 두었다.
 - 응답 `ProductMetricsResponse`의 마지막 필드 `proposed`(record `Proposed`)에 둔다. **늘 객체**이고, 계산할 수 없는 값은 `null`, 배열은 빈 배열이다. 기존 필드·순서·데이터 없음 모양은 바꾸지 않았다.
-- 필드 이름은 frontend `ProposedDashboardMetrics`를 따른다: `conversionInterval`, `previous`, `impression`, `pricePosition`, `categoryBaseline`(2026-11-04), `sample`, `trendIntervals`, `segmentIntervals`, `keyTargetGroups`, `judgements`(마지막은 frontend 타입에 없고 ADR-040의 판정 카드다).
+- 필드 이름은 frontend `ProposedDashboardMetrics`를 따른다: `conversionInterval`, `previous`, `impression`, `pricePosition`, `categoryBaseline`(2026-11-04), `sample`, `trendIntervals`, `segmentIntervals`, `segmentRatios`(2026-11-09 ROC-212), `keyTargetGroups`, `keyTargetGap`(2026-11-09 ROC-212), `judgements`(마지막은 frontend 타입에 없고 ADR-040의 판정 카드다).
 
 ### 공통 규칙
 - 비율·구간 값은 모두 0~1이고(`pricePosition.diffRate`는 음수·1 초과 가능) `conversionRate`와 같은 반올림이다: 소수 셋째 자리 HALF_UP 한 번, 끝의 0 제거, 지수 표기 없음(`ConversionRate.rounded`).
@@ -51,7 +51,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - 연령대·성별·연령대×성별 모든 칸 중 (a) 소표본 아님(30명 이상) (b) 칸 전환율 ÷ 전체 전환율 ≥ 새 설정 `rocket.dashboard.key-target-lift`(1.2) (c) 칸 윌슨 하한 > 전체 전환율을 모두 채운 칸의 `group`.
 - (b)는 고유 수를 그대로 곱해 비교한다(칸 구매자 × 전체 조회자 ≥ 배수 × 칸 조회자 × 전체 구매자). 정확히 1.2배인 경계에서 부동소수 오차가 나지 않는다. (c)는 반올림 전 하한과 전체 구매자 ÷ 전체 조회자를 비교한다.
 - 전체 전환율이 `null`(조회자 0명)이거나 0이면 후보가 없다. 상품 전체가 소표본이면 후보를 비운다(고른 기간 기준으로 고객군 결론을 내지 않는다, ADR-039).
-- 순서는 응답 `segments` 순서(연령대 → 성별 → 연령대×성별). 없으면 빈 배열.
+- ~~순서는 응답 `segments` 순서(연령대 → 성별 → 연령대×성별).~~ 2026-11-09(ROC-212)부터 **전환율(소수 셋째 자리로 보이는 값) 높은 순**이고 같으면 연령대 → 성별 → 연령대×성별 순서다. 후보 판정(a~c)은 그대로이고 순서만 바뀐다. 1·2위 차이 `keyTargetGap`·전체 대비 배수 `segmentRatios`와 설정 `key-target-close-gap`은 [`2026-11-09-key-target-comparison.md`](2026-11-09-key-target-comparison.md). 없으면 빈 배열.
 
 ### 직전 칸 (`previous`)
 - 응답 `trend`(요청 `unit`)의 끝에서 두 번째 칸: 주 단위는 직전 주, 일 단위는 전날. `{ conversionRate, uniqueBuyers, uniqueViewers, viewRate }`는 그 칸 값 그대로이고, `uniqueBuyers`는 추이 칸의 뜻(전환한 조회자)이다. 칸이 2개 미만이면 `null`.
@@ -98,7 +98,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 - ~~늘 3장, 순서 `sample` → `trend` → `target`.~~ **2026-11-04(ROC-199)부터 늘 5장, 순서 `sample`("표본 충분도") → `category`("카테고리 대비 반응") → `trend`("기간 추이") → `target`("핵심 타깃") → `price`("가격 검토 방향")**. `category`·`price`의 판정과 문장은 [`2026-11-04-dashboard-category-baseline.md`](2026-11-04-dashboard-category-baseline.md)에 있다. `basis`는 서버 문장(임시). 아래 sample·trend·target 설명은 그대로다.
 - sample: "고른 기간의 고유 조회자 {n}명입니다. 30명 미만은 판정 보류, 30명 이상 100명 미만은 예비, 100명 이상은 판정 가능입니다." 판정은 `sample.judgement`와 같다.
 - trend: rising "첫 주(2026-10-19 주) 25.0%(18.1~33.4%)보다 마지막 주(2026-11-09 주) 46.7%(38.9~54.6%)의 전환율 95% 구간이 높습니다.", falling은 "…낮습니다.", flat은 "첫 주(…) …와 마지막 주(…) …의 전환율 95% 구간이 겹쳐 변화를 판정하지 않습니다.", insufficient "첫 주 또는 마지막 주의 고유 조회자가 30명 미만이라 판정하지 않습니다.", not_comparable "고른 기간이 한 주 안이라 비교할 주가 없습니다.", 데이터 없음 "고른 기간에 수집된 조회·구매가 없어 판정하지 않습니다.". 주 이름은 월요일 `YYYY-MM-DD`(ISO) + " 주"다. 날 수(`days`)는 문장에 쓰지 않는다.
-- target: 상품 전체가 소표본이면 `insufficient`/neutral/"판정 보류" + "고른 기간의 고유 조회자가 30명 미만이라 고객군 결론을 내리지 않습니다."(ADR-039). 후보가 있으면 `candidates`/positive/"후보 {k}개" + "{그룹 목록}: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율({x}%)보다 높습니다.", 없으면 `none`/neutral/"후보 없음" + "조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율({x}%)보다 높은 고객군이 없습니다."
+- target: 상품 전체가 소표본이면 `insufficient`/neutral/"판정 보류" + "고른 기간의 고유 조회자가 30명 미만이라 고객군 결론을 내리지 않습니다."(ADR-039). 후보가 있으면 `candidates`/positive/"후보 {k}개" + "{그룹 목록}: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율({x}%)보다 높습니다."(후보가 2개 이상이면 2026-11-09 ROC-212부터 끝에 " 상위 두 후보의 전환율 차이가 기준 1%p 미만이라 근소합니다." 또는 " … 기준 1%p 이상이라 차이가 있습니다."를 덧붙인다. 기준 숫자는 설정 `key-target-close-gap`에서 만든다. [`2026-11-09-key-target-comparison.md`](2026-11-09-key-target-comparison.md)), 없으면 `none`/neutral/"후보 없음" + "조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율({x}%)보다 높은 고객군이 없습니다."
 
 ### 수집 점검 (사용자 결정 5)
 - 데이터가 있고 `uniqueBuyers > 0`일 때, 기간 안 구매했지만 같은 기간 안 `product_view`가 없는 고유 소비자 수를 SQL 하나로 센다(`ProductMetricsQuery.countBuyersWithoutView`, 같은 REPEATABLE READ 트랜잭션, 구매·조회 모두 V1 인덱스).
@@ -110,6 +110,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 |---|---|---|
 | `rocket.dashboard.judgeable-viewers` | 100 | `small-sample-viewers` 이하면 기동 실패(예비 단계가 없어짐) |
 | `rocket.dashboard.key-target-lift` | 1.2 | 1 미만이거나 없으면 기동 실패(전체보다 낮은 반응이 "상대 반응 높음"이 됨) |
+| `rocket.dashboard.key-target-close-gap` | 0.01 | 0 이하이거나 1 초과이거나 없으면 기동 실패(2026-11-09 ROC-212, 1·2위 근소 판정 기준 1%p) |
 | `rocket.dashboard.collection-check-ratio` | 0.1 | 0~1 밖이거나 없으면 기동 실패 |
 | `rocket.dashboard.price-check-diff-rate` | 0.15 | 0 미만이거나 없으면 기동 실패(2026-11-04 ROC-199, 가격 먼저 점검 기준) |
 

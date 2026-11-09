@@ -16,10 +16,12 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.CategoryBasel
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.GroupInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Impression;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Interval;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.KeyTargetGap;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.SegmentPoint;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.SegmentRatio;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
@@ -41,8 +43,11 @@ import static com.naeilmarket.rocket.insight.service.InsightMetricNames.named;
  * <li><b>값이 없는 지표는 키를 넣지 않는다</b>({@code null}도 {@code 0}도 아니다): 조회자 0명 칸·고객군의 전환율과 구간, 노출 없음의 노출 지표 2개, 가격 위치
  * 없음의 가격 지표 5개, 카테고리 비교 없음(기존 평균이 없거나 ratio가 없음)의 비교 지표 2개(ROC-199). 조회자·구매자·조회 수·구매 수 0은 그대로 넣는다.</li>
  * <li>지표 순서는 정해져 있다(상품 전체 → 추이 칸 → 연령대 → 성별 → 연령대×성별). 같은 입력은 같은 순서다.</li>
+ * <li>고객군 비교값(ROC-212, 공통 ADR-058 제안): 칸마다 {@code {앞말} 전체 대비 배수(배)}를 그 칸의 전환율·구간 바로 뒤에 넣고(대시보드
+ * {@code proposed.segmentRatios} 값 그대로, × 100 하지 않는다), 1·2위 전환율 차이는 {@code 핵심 타깃 1·2위 전환율 차이(%p)}(대시보드 {@code diff} × 100)를
+ * 마지막 고객군 지표 뒤에 넣는다. 판정 코드는 {@code input.keyTargetGap.code}다. 값이 없는 칸의 배수, 후보 2개 미만의 차이·코드는 키를 넣지 않는다.</li>
  * <li>{@code smallSampleGroups}는 {@code smallSample}인 고객군 칸의 이름(앞말 포함, 0명·교차 칸 포함)이고, {@code keyTargetGroups}는
- * {@code proposed.keyTargetGroups}에 칸이 속한 축의 앞말을 붙인 것이다. 어느 축과도 맞지 않는 이름은 짐작하지 않고
+ * {@code proposed.keyTargetGroups}(전환율 높은 순)에 칸이 속한 축의 앞말을 붙인 것이다. 순서를 다시 정하지 않는다. 어느 축과도 맞지 않는 이름은 짐작하지 않고
  * {@link IllegalStateException}으로 멈춘다(서버 계산과 이 변환이 어긋난 것이다).</li>
  * <li>{@code judgements}는 {@code proposed.judgements}를 그대로 넣는다(ROC-199부터 sample·category·trend·target·price 5장).</li>
  * <li>넣지 않는 것: 개인 단위 값, 기업 ID, 상품명, 기업 입력 문장, {@code previous}, {@code trend[].days}, 카테고리 이름·테스트 상품 평균(ai 명세에
@@ -78,14 +83,15 @@ public class AiInsightInputMapper {
 		Map<String, BigDecimal> metrics = new LinkedHashMap<>();
 		addOverall(metrics, dashboard, proposed);
 		addTrend(metrics, dashboard.trend(), proposed.trendIntervals());
-		addSegments(metrics, segments, proposed.segmentIntervals());
+		addSegments(metrics, segments, proposed.segmentIntervals(), proposed.segmentRatios());
+		AiInsightInput.KeyTargetGap keyTargetGap = addKeyTargetGap(metrics, proposed.keyTargetGap());
 
 		return new AiInsightInput(
 				new AiInsightInput.Range(range.from().toString(), range.to().toString(), InsightMetricNames.WEEK_LABEL,
 						range.timezone()),
 				dashboard.collection().basis(), "고유 조회자 " + this.smallSample.minViewers() + "명 미만",
 				dashboard.core().smallSample(), metrics, smallSampleGroups(segments),
-				keyTargetGroups(segments, proposed.keyTargetGroups()), proposed.judgements());
+				keyTargetGroups(segments, proposed.keyTargetGroups()), keyTargetGap, proposed.judgements());
 	}
 
 	private static void addOverall(Map<String, BigDecimal> metrics, ProductMetricsResponse dashboard,
@@ -146,20 +152,28 @@ public class AiInsightInputMapper {
 		}
 	}
 
-	private static void addSegments(Map<String, BigDecimal> metrics, Segments segments,
-			List<GroupInterval> intervals) {
+	private static void addSegments(Map<String, BigDecimal> metrics, Segments segments, List<GroupInterval> intervals,
+			List<SegmentRatio> ratios) {
 		Map<String, GroupInterval> byGroup = new HashMap<>();
 		for (GroupInterval interval : intervals) {
 			byGroup.put(interval.group(), interval);
 		}
-		addAxis(metrics, InsightMetricNames.AGE_GROUP_PREFIX, segments.ageGroup(), byGroup);
-		addAxis(metrics, InsightMetricNames.GENDER_PREFIX, segments.gender(), byGroup);
-		// 연령대×성별 칸은 구간을 싣지 않는다(명세 4절, 대시보드 segmentIntervals에도 없다).
-		addAxis(metrics, InsightMetricNames.AGE_GROUP_GENDER_PREFIX, segments.ageGroupGender(), Map.of());
+		// 칸 이름은 세 축에서 겹치지 않아 이름으로 짝짓는다(keyTargetGroups와 같다)
+		Map<String, BigDecimal> ratioByGroup = new HashMap<>();
+		for (SegmentRatio ratio : ratios) {
+			if (ratio.ratio() != null) {
+				ratioByGroup.put(ratio.group(), ratio.ratio());
+			}
+		}
+		addAxis(metrics, InsightMetricNames.AGE_GROUP_PREFIX, segments.ageGroup(), byGroup, ratioByGroup);
+		addAxis(metrics, InsightMetricNames.GENDER_PREFIX, segments.gender(), byGroup, ratioByGroup);
+		// 연령대×성별 칸은 구간을 싣지 않는다(명세 4절, 대시보드 segmentIntervals에도 없다). 배수는 싣는다.
+		addAxis(metrics, InsightMetricNames.AGE_GROUP_GENDER_PREFIX, segments.ageGroupGender(), Map.of(),
+				ratioByGroup);
 	}
 
 	private static void addAxis(Map<String, BigDecimal> metrics, String axisPrefix, List<SegmentPoint> cells,
-			Map<String, GroupInterval> intervals) {
+			Map<String, GroupInterval> intervals, Map<String, BigDecimal> ratios) {
 		for (SegmentPoint cell : cells) {
 			String prefix = axisPrefix + " " + cell.group();
 			metrics.put(named(prefix, InsightMetricNames.UNIQUE_VIEWERS), count(cell.uniqueViewers()));
@@ -170,7 +184,24 @@ public class AiInsightInputMapper {
 				putPercent(metrics, named(prefix, InsightMetricNames.CONVERSION_LOWER), interval.lower());
 				putPercent(metrics, named(prefix, InsightMetricNames.CONVERSION_UPPER), interval.upper());
 			}
+			// 배수는 대시보드 값(소수 둘째 자리) 그대로다. 퍼센트가 아니라 × 100 하지 않는다. 값이 없으면 키를 넣지 않는다
+			BigDecimal ratio = ratios.get(cell.group());
+			if (ratio != null) {
+				metrics.put(named(prefix, InsightMetricNames.SEGMENT_RELATIVE_TO_OVERALL), ratio);
+			}
 		}
+	}
+
+	/**
+	 * 핵심 타깃 1·2위 전환율 차이를 퍼센트포인트(대시보드 {@code diff} × 100, 다시 반올림하지 않는다)로 {@code metrics}에 넣고, 판정 코드를 돌려준다.
+	 * @return 후보가 2개 미만이면(대시보드 {@code keyTargetGap}이 null) 아무것도 넣지 않고 {@code null}
+	 */
+	private static AiInsightInput.KeyTargetGap addKeyTargetGap(Map<String, BigDecimal> metrics, KeyTargetGap gap) {
+		if (gap == null) {
+			return null;
+		}
+		putPercent(metrics, InsightMetricNames.KEY_TARGET_GAP, gap.diff());
+		return new AiInsightInput.KeyTargetGap(gap.code());
 	}
 
 	/** 소표본 칸의 이름(앞말 포함). 연령대 → 성별 → 연령대×성별 순서다. 조회자 0명 칸도 소표본이라 들어간다. */

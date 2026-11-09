@@ -120,6 +120,11 @@ class InsightInputApiTests extends InsightApiTestBase {
 			.containsExactly("연령대 30대", "연령대·성별 30대·여");
 		assertThat((List<String>) JsonPath.read(dashboard, "$.proposed.keyTargetGroups")).containsExactly("30대",
 				"30대·여");
+		// ROC-212: 30대와 30대·여는 40명 중 24명(0.6)으로 같다(동률). 차이 0, 근소(close). 코드는 대시보드 응답과 같다
+		assertThat((String) JsonPath.read(dashboard, "$.proposed.keyTargetGap.code")).isEqualTo("close");
+		assertThat((String) JsonPath.read(sent, "$.input.keyTargetGap.code")).isEqualTo("close");
+		assertThat((Map<String, Object>) JsonPath.read(sent, "$.input.keyTargetGap")).containsOnlyKeys("code");
+		assertThat((Object) JsonPath.read(sent, "$.input.metrics['핵심 타깃 1·2위 전환율 차이(%p)']")).isEqualTo(0);
 		List<String> small = JsonPath.read(sent, "$.input.smallSampleGroups");
 		assertThat(small).containsExactlyElementsOf(expectedSmallSampleGroups(dashboard));
 		assertThat(small).contains("연령대 10대", "연령대 40대", "연령대 50대+", "연령대·성별 10대·남", "연령대·성별 10대·여")
@@ -131,6 +136,78 @@ class InsightInputApiTests extends InsightApiTestBase {
 		assertThat((Boolean) JsonPath.read(sent, "$.input.smallSample"))
 			.isEqualTo(JsonPath.read(dashboard, "$.core.smallSample"));
 		assertThat((String) JsonPath.read(sent, "$.input.smallSampleRule")).isEqualTo("고유 조회자 30명 미만");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 핵심 타깃이 전환율 순으로 정렬되고 1·2위 차이가 있으면(distinct), AI 입력의 순서·배수·차이·코드가 대시보드 응답과 같다")
+	void inputRankingRatiosAndGapMatchDashboardWhenDistinct() throws Exception {
+		Scenario scenario = scenario();
+		// 30대 남자 10명(구매 없음)이 더해져 30대는 50명 중 24명(0.48)이 되고, 30대·여(40명 중 24명, 0.6)보다 낮아진다
+		viewAndBuy(scenario.owned().product(), 10, 0, NOV_3, AgeGroup.THIRTIES, Gender.MALE);
+		aiAccepts(newJobId());
+
+		submit(scenario.owned(), PERIOD);
+		String dashboard = dashboard(scenario.owned(), "2026-10-26", "2026-11-08");
+
+		String sent = lastAiPost().body();
+		// 손계산. 순위: 30대·여 24/40 = 0.6 > 30대 24/50 = 0.48(연령대 → 성별 → 교차 순서로는 30대가 앞이라 순서가 바뀐다)
+		List<String> dashboardGroups = JsonPath.read(dashboard, "$.proposed.keyTargetGroups");
+		assertThat(dashboardGroups).containsExactly("30대·여", "30대");
+		assertThat((List<String>) JsonPath.read(sent, "$.input.keyTargetGroups")).containsExactly("연령대·성별 30대·여",
+				"연령대 30대");
+		// 차이: 0.6 − 0.48 = 0.12(12%p) ≥ 1%p → distinct
+		assertThat((String) JsonPath.read(dashboard, "$.proposed.keyTargetGap.first")).isEqualTo("30대·여");
+		assertThat((String) JsonPath.read(dashboard, "$.proposed.keyTargetGap.second")).isEqualTo("30대");
+		assertThat(decimal(JsonPath.read(dashboard, "$.proposed.keyTargetGap.diff"))).isEqualByComparingTo("0.12");
+		assertThat((String) JsonPath.read(dashboard, "$.proposed.keyTargetGap.code")).isEqualTo("distinct");
+		assertThat((String) JsonPath.read(sent, "$.input.keyTargetGap.code")).isEqualTo("distinct");
+		Map<String, Object> metrics = JsonPath.read(sent, "$.input.metrics");
+		assertThat(decimal(metrics.get("핵심 타깃 1·2위 전환율 차이(%p)"))).isEqualByComparingTo("12");
+		// 배수(전체 33/145): 30대·여 24 × 145 ÷ (40 × 33) = 3480 ÷ 1320 = 2.636 → 2.64, 30대 3480 ÷ (50 × 33) = 2.109 → 2.11, 30대·남 0명 구매 → 0
+		assertThat(decimal(metrics.get("연령대·성별 30대·여 전체 대비 배수(배)"))).isEqualByComparingTo("2.64");
+		assertThat(decimal(metrics.get("연령대 30대 전체 대비 배수(배)"))).isEqualByComparingTo("2.11");
+		assertThat(decimal(metrics.get("연령대·성별 30대·남 전체 대비 배수(배)"))).isEqualByComparingTo("0");
+		// 대시보드 순서는 보이는 전환율 내림차순이다(대시보드 segments의 rate로 따로 확인)
+		Map<String, BigDecimal> rates = ratesByGroup(dashboard);
+		for (int i = 1; i < dashboardGroups.size(); i++) {
+			assertThat(rates.get(dashboardGroups.get(i - 1))).isGreaterThanOrEqualTo(rates.get(dashboardGroups.get(i)));
+		}
+		// 모든 지표(새 지표 포함)가 대시보드 응답에서 이름 규칙대로 펼친 기대값과 같다
+		Map<String, BigDecimal> expected = expectedMetrics(dashboard);
+		assertThat(metrics.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());
+		expected.forEach((name, value) -> assertThat(decimal(metrics.get(name))).as(name).isEqualByComparingTo(value));
+		// 본문 원문: 지수 표기 없이 12, 배수는 일반 숫자
+		assertThat(sent).contains("\"핵심 타깃 1·2위 전환율 차이(%p)\":12").contains("\"keyTargetGap\":{\"code\":\"distinct\"}");
+		assertThat(sent).doesNotContainPattern(":-?[0-9.]+[eE][+-]?[0-9]");
+		assertThat((String) JsonPath.read(dashboard, "$.proposed.judgements[3].basis"))
+			.endsWith(" 상위 두 후보의 전환율 차이가 기준 1%p 이상이라 차이가 있습니다.");
+		assertThat((Object) JsonPath.read(sent, "$.input.judgements"))
+			.isEqualTo((Object) JsonPath.read(dashboard, "$.proposed.judgements"));
+	}
+
+	@Test
+	@DisplayName("ROC-212: 핵심 타깃 후보가 2개 미만이면 지표 키와 input.keyTargetGap 키가 없고, 대시보드 keyTargetGap은 null이다")
+	void inputOmitsGapWithoutTwoCandidates() throws Exception {
+		Owned owned = ownedProduct();
+		// 모두 20대·여 한 곳(전체와 전환율이 같다): 후보 0개. 조회 60명 중 6명 구매
+		viewAndBuy(owned.product(), 60, 6, OCT_28, AgeGroup.TWENTIES, Gender.FEMALE);
+		aiAccepts(newJobId());
+
+		MvcResult submitted = submit(owned, PERIOD);
+		String dashboard = dashboard(owned, "2026-10-26", "2026-11-08");
+
+		assertThat(submitted.getResponse().getStatus()).as(bodyOf(submitted)).isEqualTo(202);
+		String sent = lastAiPost().body();
+		assertThat((Object) JsonPath.read(dashboard, "$.proposed.keyTargetGap")).isNull();
+		assertThat((List<String>) JsonPath.read(sent, "$.input.keyTargetGroups")).isEmpty();
+		assertThat((Map<String, Object>) JsonPath.read(sent, "$.input")).doesNotContainKey("keyTargetGap");
+		Map<String, Object> metrics = JsonPath.read(sent, "$.input.metrics");
+		assertThat(metrics.keySet()).doesNotContain("핵심 타깃 1·2위 전환율 차이(%p)");
+		// 손계산(전체 6/60). 20대·여 6/60은 전체와 같아 6 × 60 ÷ (60 × 6) = 1배. 조회자 없는 칸은 키가 없다
+		assertThat(decimal(metrics.get("연령대·성별 20대·여 전체 대비 배수(배)"))).isEqualByComparingTo("1");
+		assertThat(metrics).doesNotContainKey("연령대 10대 전체 대비 배수(배)");
+		Map<String, BigDecimal> expected = expectedMetrics(dashboard);
+		assertThat(metrics.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());
 	}
 
 	@Test
@@ -155,7 +232,8 @@ class InsightInputApiTests extends InsightApiTestBase {
 		assertThat((String) JsonPath.read(sent, "$.input.range.from")).isEqualTo("2026-10-26");
 		assertThat((String) JsonPath.read(sent, "$.input.range.to")).isEqualTo("2026-11-08");
 		assertThat((Map<String, Object>) JsonPath.read(sent, "$.input")).containsOnlyKeys("range", "collectionBasis",
-				"smallSampleRule", "smallSample", "metrics", "smallSampleGroups", "keyTargetGroups", "judgements");
+				"smallSampleRule", "smallSample", "metrics", "smallSampleGroups", "keyTargetGroups", "keyTargetGap",
+				"judgements");
 	}
 
 	@Test
@@ -345,6 +423,10 @@ class InsightInputApiTests extends InsightApiTestBase {
 		Map<String, Map<String, Object>> segmentIntervals = new LinkedHashMap<>();
 		List<Map<String, Object>> intervalList = JsonPath.read(dashboard, "$.proposed.segmentIntervals");
 		intervalList.forEach((interval) -> segmentIntervals.put((String) interval.get("group"), interval));
+		// ROC-212: 대시보드 proposed.segmentRatios(17칸, 이름은 세 축에서 겹치지 않는다)
+		Map<String, Object> segmentRatios = new LinkedHashMap<>();
+		List<Map<String, Object>> ratioList = JsonPath.read(dashboard, "$.proposed.segmentRatios");
+		ratioList.forEach((ratio) -> segmentRatios.put((String) ratio.get("group"), ratio.get("ratio")));
 		String[][] axes = { { "ageGroup", "연령대 " }, { "gender", "성별 " }, { "ageGroupGender", "연령대·성별 " } };
 		for (String[] axis : axes) {
 			List<Map<String, Object>> cells = JsonPath.read(dashboard, "$.segments." + axis[0]);
@@ -358,9 +440,35 @@ class InsightInputApiTests extends InsightApiTestBase {
 					putPercent(expected, prefix + "가상 구매 전환율 95% 구간 하한(%)", interval.get("lower"));
 					putPercent(expected, prefix + "가상 구매 전환율 95% 구간 상한(%)", interval.get("upper"));
 				}
+				// 배수는 대시보드 값 그대로다(× 100 하지 않는다). 값이 없으면(null) 키를 두지 않는다
+				assertThat(segmentRatios).as("segmentRatios에 칸이 있어야 한다: " + cell.get("group")).containsKey((String) cell.get("group"));
+				Object ratio = segmentRatios.get((String) cell.get("group"));
+				if (ratio != null) {
+					expected.put(prefix + "전체 대비 배수(배)", decimal(ratio));
+				}
 			}
 		}
+		// 1·2위 차이는 대시보드 diff(0~1 비율) × 100(%p)이고, 후보가 2개 미만(null)이면 키가 없다
+		Object gap = JsonPath.read(dashboard, "$.proposed.keyTargetGap");
+		if (gap != null) {
+			expected.put("핵심 타깃 1·2위 전환율 차이(%p)",
+					decimal(JsonPath.read(dashboard, "$.proposed.keyTargetGap.diff")).movePointRight(2));
+		}
 		return expected;
+	}
+
+	/** 대시보드 응답 {@code segments} 세 축의 칸 이름 → 보이는 전환율(없으면 제외). */
+	private static Map<String, BigDecimal> ratesByGroup(String dashboard) {
+		Map<String, BigDecimal> rates = new LinkedHashMap<>();
+		for (String axis : List.of("ageGroup", "gender", "ageGroupGender")) {
+			List<Map<String, Object>> cells = JsonPath.read(dashboard, "$.segments." + axis);
+			for (Map<String, Object> cell : cells) {
+				if (cell.get("rate") != null) {
+					rates.put((String) cell.get("group"), decimal(cell.get("rate")));
+				}
+			}
+		}
+		return rates;
 	}
 
 	private static List<String> expectedSmallSampleGroups(String dashboard) {

@@ -13,11 +13,13 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Impression;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Interval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Judgement;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.KeyTargetGap;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Previous;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Sample;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.SegmentPoint;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.SegmentRatio;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TestProductsBaseline;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
@@ -29,7 +31,10 @@ import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCoun
  *
  * <ul>
  * <li>기준값: 소표본(판정 보류) = {@link SmallSampleRule}(30명), 판정 가능 = 설정 {@code rocket.dashboard.judgeable-viewers}(100명), 핵심
- * 타깃 배수 = 설정 {@code rocket.dashboard.key-target-lift}(1.2). 모두 제안값이다.</li>
+ * 타깃 배수 = 설정 {@code rocket.dashboard.key-target-lift}(1.2), 핵심 타깃 1·2위 근소 기준 = 설정
+ * {@code rocket.dashboard.key-target-close-gap}(0.01 = 1%p). 모두 제안값이다.</li>
+ * <li>고객군 비교값(ROC-212, 공통 ADR-058 제안): 세 축 17칸의 전체 대비 배수 {@code segmentRatios}, 핵심 타깃 후보의 전환율 순 정렬, 1·2위 차이
+ * {@code keyTargetGap}은 {@link KeyTargetComparison}이 정한다. 대시보드 응답과 AI 입력이 같은 값을 쓴다.</li>
  * <li>표본 단계·핵심 타깃은 고른 기간(운영 기간과 겹친 부분)의 값으로 판정한다(ADR-039).</li>
  * <li>기간 추이 판정은 요청 {@code unit}과 관계없이 주 칸으로 한다. 주 칸은 부르는 쪽이 준다({@link ProductMetricsService}).</li>
  * <li>문구는 모두 {@link JudgementLabels}(임시)에서 만든다.</li>
@@ -63,20 +68,25 @@ public class ProposedMetricsBuilder {
 
 	private final CategoryBaselineRule categoryBaselineRule;
 
+	private final KeyTargetComparison keyTargetComparison;
+
 	private final PriceCheckRule priceCheck;
 
 	/**
 	 * @param judgeableViewers 판정 가능 최소 고유 조회자. 소표본 기준보다 커야 한다({@link SampleStageRule})
 	 * @param keyTargetLift 핵심 타깃 상대 반응 최소 배수. 1 이상이어야 한다({@link KeyTargetRule})
+	 * @param keyTargetCloseGap 핵심 타깃 1·2위 근소 판정 기준 비율(0.01 = 1%p). 0 초과 1 이하여야 한다({@link KeyTargetComparison})
 	 * @param priceCheckDiffRate 가격 먼저 점검의 가격 차이 기준 비율. 0 이상이어야 한다({@link PriceCheckRule})
 	 */
 	public ProposedMetricsBuilder(SmallSampleRule smallSample,
 			@Value("${rocket.dashboard.judgeable-viewers}") int judgeableViewers,
 			@Value("${rocket.dashboard.key-target-lift}") BigDecimal keyTargetLift,
+			@Value("${rocket.dashboard.key-target-close-gap}") BigDecimal keyTargetCloseGap,
 			@Value("${rocket.dashboard.price-check-diff-rate}") BigDecimal priceCheckDiffRate) {
 		this.smallSample = smallSample;
 		this.sampleStage = new SampleStageRule(smallSample, judgeableViewers);
 		this.keyTarget = new KeyTargetRule(smallSample, keyTargetLift);
+		this.keyTargetComparison = new KeyTargetComparison(keyTargetCloseGap);
 		this.categoryBaselineRule = new CategoryBaselineRule(smallSample);
 		this.priceCheck = new PriceCheckRule(priceCheckDiffRate);
 	}
@@ -99,7 +109,9 @@ public class ProposedMetricsBuilder {
 		Judgement sampleJudgement = judgement(stage.code(), stage.tone(), JudgementLabels.sampleLabel(stage));
 		Sample sample = new Sample(sampleJudgement, JudgementLabels.sampleLongLabel(stage, this.sampleStage),
 				sampleJudgement.label());
-		List<String> keyTargetGroups = keyTargetGroups(counts, segments);
+		List<SegmentPoint> keyTargets = keyTargets(counts, segments);
+		List<String> keyTargetGroups = keyTargets.stream().map(SegmentPoint::group).toList();
+		KeyTargetGap keyTargetGap = this.keyTargetComparison.gap(keyTargets);
 		CategoryBaselineRule.Code categoryCode = categoryCode(counts, comparison);
 		CategoryBaseline categoryBaseline = categoryBaseline(counts, comparison, categoryCode);
 
@@ -107,11 +119,11 @@ public class ProposedMetricsBuilder {
 				new JudgementCard(SAMPLE_KEY, JudgementLabels.SAMPLE_CARD, sampleJudgement,
 						JudgementLabels.sampleBasis(counts.uniqueViewers(), this.sampleStage)),
 				categoryCard(counts, comparison, categoryCode), trendCard(counts, weekTrend),
-				targetCard(counts, keyTargetGroups), priceCard(categoryCode, price));
+				targetCard(counts, keyTargetGroups, keyTargetGap), priceCard(categoryCode, price));
 
 		return new Proposed(conversionInterval, previous(trend, previousCounts), impression(counts),
 				(price != null) ? price.position() : null, categoryBaseline, sample, trendIntervals(trend),
-				segmentIntervals(segments), keyTargetGroups, judgements);
+				segmentIntervals(segments), segmentRatios(counts, segments), keyTargetGroups, keyTargetGap, judgements);
 	}
 
 	/** 카테고리 대비 판정 코드. 카테고리 비교가 없으면 판정 보류다. */
@@ -191,7 +203,7 @@ public class ProposedMetricsBuilder {
 				JudgementLabels.trendBasis(result, this.smallSample.minViewers()));
 	}
 
-	private JudgementCard targetCard(CoreCounts counts, List<String> keyTargetGroups) {
+	private JudgementCard targetCard(CoreCounts counts, List<String> keyTargetGroups, KeyTargetGap keyTargetGap) {
 		if (this.smallSample.isSmallSample(counts.uniqueViewers())) {
 			return new JudgementCard(TARGET_KEY, JudgementLabels.TARGET_CARD,
 					judgement(TARGET_INSUFFICIENT, JudgementTone.NEUTRAL, JudgementLabels.targetInsufficientLabel()),
@@ -207,27 +219,44 @@ public class ProposedMetricsBuilder {
 		return new JudgementCard(TARGET_KEY, JudgementLabels.TARGET_CARD,
 				judgement(TARGET_CANDIDATES, JudgementTone.POSITIVE,
 						JudgementLabels.targetCandidatesLabel(keyTargetGroups.size())),
-				JudgementLabels.targetCandidatesBasis(keyTargetGroups, this.keyTarget, overallRate));
+				JudgementLabels.targetCandidatesBasis(keyTargetGroups, this.keyTarget, overallRate, keyTargetGap,
+						this.keyTargetComparison.closeGap()));
 	}
 
 	/**
-	 * 연령대 → 성별 → 연령대×성별 순서로 후보 칸 이름을 모은다(응답 segments 순서). 상품 전체가 소표본이면 고객군 결론을 내지 않으므로 비운다
-	 * (ADR-039, 핵심 타깃 카드의 판정 보류와 맞춘다).
+	 * 핵심 타깃 후보 칸을 보이는 전환율 높은 순으로 모은다. 같은 전환율은 연령대 → 성별 → 연령대×성별 순서(응답 segments 순서)를 지킨다
+	 * ({@link KeyTargetComparison#rank}, ROC-212). 후보 판정은 반올림 전 값으로 한다({@link KeyTargetRule}). 상품 전체가 소표본이면 고객군 결론을 내리지
+	 * 않으므로 비운다(ADR-039, 핵심 타깃 카드의 판정 보류와 맞춘다).
 	 */
-	private List<String> keyTargetGroups(CoreCounts counts, Segments segments) {
+	private List<SegmentPoint> keyTargets(CoreCounts counts, Segments segments) {
 		if (this.smallSample.isSmallSample(counts.uniqueViewers())) {
 			return List.of();
 		}
-		List<String> groups = new ArrayList<>();
+		List<SegmentPoint> candidates = new ArrayList<>();
 		for (List<SegmentPoint> axis : List.of(segments.ageGroup(), segments.gender(), segments.ageGroupGender())) {
 			for (SegmentPoint cell : axis) {
 				if (this.keyTarget.isCandidate(cell.uniqueViewers(), cell.uniqueBuyers(), counts.uniqueViewers(),
 						counts.uniqueBuyers())) {
-					groups.add(cell.group());
+					candidates.add(cell);
 				}
 			}
 		}
-		return List.copyOf(groups);
+		return KeyTargetComparison.rank(candidates);
+	}
+
+	/**
+	 * 세 축 17칸(연령대 → 성별 → 연령대×성별, {@code segments} 칸 순서)의 전체 대비 배수(ROC-212). 값이 없는 칸도 {@code ratio null}로 남긴다. 고객군 칸이
+	 * 없으면(데이터 없음) 빈 배열이다. 소표본 칸·소표본 상품도 값은 싣는다(판정만 보류한다).
+	 */
+	private static List<SegmentRatio> segmentRatios(CoreCounts counts, Segments segments) {
+		List<SegmentRatio> ratios = new ArrayList<>();
+		for (List<SegmentPoint> axis : List.of(segments.ageGroup(), segments.gender(), segments.ageGroupGender())) {
+			for (SegmentPoint cell : axis) {
+				ratios.add(new SegmentRatio(cell.group(), KeyTargetComparison.ratio(cell.uniqueBuyers(),
+						cell.uniqueViewers(), counts.uniqueBuyers(), counts.uniqueViewers())));
+			}
+		}
+		return List.copyOf(ratios);
 	}
 
 	/** 값은 {@code trend} 칸 그대로이고, {@code viewRate}만 그 칸 범위로 센 노출 집계({@code previousCounts})로 만든다. */

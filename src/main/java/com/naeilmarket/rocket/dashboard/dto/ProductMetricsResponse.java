@@ -115,12 +115,17 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * @param sample 표본 충분도(상품 전체 고유 조회자, 고른 기간 기준 ADR-039)
 	 * @param trendIntervals 응답 {@code trend}의 칸마다 전환율(전환한 조회자 ÷ 고유 조회자) 윌슨 95% 구간. {@code trend}와 같은 순서·개수
 	 * @param segmentIntervals 연령대 5칸 다음 성별 2칸의 전환율 윌슨 95% 구간(연령대×성별 제외, frontend 주석). {@code segments}가 비면 빈 배열
-	 * @param keyTargetGroups 핵심 타깃 후보 고객군 이름. 연령대 → 성별 → 연령대×성별 순서. 없으면 빈 배열
+	 * @param segmentRatios 고객군 전환율 ÷ 상품 전체 전환율(ROC-212, 공통 ADR-058 제안). 세 축 17칸(연령대 5 → 성별 2 → 연령대×성별 10, {@code segments}
+	 * 칸 순서)이고 값이 없는 칸도 {@code ratio null}로 남긴다. {@code segments}가 비면 빈 배열
+	 * @param keyTargetGroups 핵심 타깃 후보 고객군 이름. 전환율(소수 셋째 자리로 보이는 값) 높은 순이고, 같으면 연령대 → 성별 → 연령대×성별 순서를 지킨다(ROC-212).
+	 * 없으면 빈 배열
+	 * @param keyTargetGap 핵심 타깃 1·2위 전환율 차이와 근소 판정(ROC-212). 후보가 2개 미만이면 {@code null}이고 키는 남는다
 	 * @param judgements 판정 카드. 늘 5장이고 순서는 sample → category → trend → target → price
 	 */
 	public record Proposed(Interval conversionInterval, Previous previous, Impression impression,
 			PricePosition pricePosition, CategoryBaseline categoryBaseline, Sample sample,
-			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals, List<String> keyTargetGroups,
+			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals,
+			List<SegmentRatio> segmentRatios, List<String> keyTargetGroups, KeyTargetGap keyTargetGap,
 			List<JudgementCard> judgements) {
 	}
 
@@ -142,6 +147,25 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * @param upper 칸의 고유 조회자가 0명이면 {@code null}
 	 */
 	public record GroupInterval(String group, BigDecimal lower, BigDecimal upper) {
+	}
+
+	/**
+	 * 고객군 한 칸의 전체 대비 배수(ROC-212, 공통 ADR-058 제안). {@code group}으로 {@code segments} 칸과 짝짓는다. 이름은 세 축에서 겹치지 않는다(연령대
+	 * {@code 30대}, 성별 {@code 여}, 교차 {@code 30대·여}).
+	 * @param ratio 고객군 전환율 ÷ 상품 전체 전환율(배). 정확한 분수 (고객군 구매자 × 전체 조회자) ÷ (고객군 조회자 × 전체 구매자)를 소수 둘째 자리 HALF_UP 한
+	 * 번만 반올림한다(끝 0 제거). 고객군 조회자가 0명이거나 전체 전환율이 없거나 0이면 {@code null}
+	 */
+	public record SegmentRatio(String group, BigDecimal ratio) {
+	}
+
+	/**
+	 * 핵심 타깃 1·2위 전환율 차이(ROC-212, 공통 ADR-058 제안). 화면에 보이는 값(소수 셋째 자리 전환율)끼리 비교한다.
+	 * @param first 1위 후보 이름(앞말 없음, {@code keyTargetGroups}와 같은 이름)
+	 * @param second 2위 후보 이름
+	 * @param diff 1위 전환율 − 2위 전환율(0~1 비율). 보이는 두 값의 정확한 뺄셈이라 다시 반올림하지 않는다. 동률이면 0
+	 * @param code {@code close}(차이가 설정 {@code rocket.dashboard.key-target-close-gap} 미만, 동률 포함) 또는 {@code distinct}(이상)
+	 */
+	public record KeyTargetGap(String first, String second, BigDecimal diff, String code) {
 	}
 
 	/**

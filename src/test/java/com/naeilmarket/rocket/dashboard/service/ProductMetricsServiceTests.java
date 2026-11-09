@@ -323,7 +323,8 @@ class ProductMetricsServiceTests {
 		when(products.findById(this.productId)).thenReturn(Optional.of(product));
 		SmallSampleRule smallSample = new SmallSampleRule(30);
 		return new ProductMetricsService(products, this.query, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofDays(7),
-				smallSample, new ProposedMetricsBuilder(smallSample, 100, new BigDecimal("1.2"), new BigDecimal("0.15")),
+				smallSample, new ProposedMetricsBuilder(smallSample, 100, new BigDecimal("1.2"), new BigDecimal("0.01"),
+						new BigDecimal("0.15")),
 				new CollectionCheckRule(new BigDecimal("0.1")), this.categories, this.priceStats);
 	}
 

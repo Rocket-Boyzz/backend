@@ -71,6 +71,8 @@ class ProductJudgementsApiTests {
 
 	private static final String CONVERSION_UPPER = CONVERSION_LOWER + "[^,]*,\"upper\":";
 
+	private static final String KEY_TARGET_GAP_DIFF = "\"keyTargetGap\":\\{\"first\":\"[^\"]*\",\"second\":\"[^\"]*\",\"diff\":";
+
 	private static final String PREVIOUS_RATE = "\"previous\":\\{\"conversionRate\":";
 
 	private static final String PREVIOUS_VIEW_RATE = PREVIOUS_RATE + "[^,]*,\"uniqueBuyers\":[0-9]+,\"uniqueViewers\":[0-9]+,\"viewRate\":";
@@ -112,7 +114,7 @@ class ProductJudgementsApiTests {
 
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed")).containsOnlyKeys("conversionInterval",
 				"previous", "impression", "pricePosition", "categoryBaseline", "sample", "trendIntervals", "segmentIntervals",
-				"keyTargetGroups", "judgements");
+				"segmentRatios", "keyTargetGroups", "keyTargetGap", "judgements");
 		// 이 시나리오의 상품은 대분류 카테고리·중량 없음이라 가격 위치를 낼 수 없다(ProductPricePositionApiTests)
 		assertThat((Object) JsonPath.read(body, "$.proposed.pricePosition")).isNull();
 		// 전체 100/270
@@ -156,9 +158,77 @@ class ProductJudgementsApiTests {
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.judgements[3].judgement"))
 			.isEqualTo(Map.of("code", "candidates", "tone", "positive", "label", "후보 2개"));
 		assertThat((String) JsonPath.read(body, "$.proposed.judgements[3].basis"))
-			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.0%)보다 높습니다.");
+			.isEqualTo("30대, 30대·여: 조회자 30명 이상, 전체 전환율 대비 1.2배 이상, 95% 구간 하한이 전체 전환율(37.0%)보다 높습니다."
+					+ " 상위 두 후보의 전환율 차이가 기준 1%p 미만이라 근소합니다.");
+		// 30대와 30대·여는 60명 중 48명(0.8)으로 같다(동률). 차이 0, 근소다
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.keyTargetGap"))
+			.containsOnlyKeys("first", "second", "diff", "code");
+		assertThat((String) JsonPath.read(body, "$.proposed.keyTargetGap.first")).isEqualTo("30대");
+		assertThat((String) JsonPath.read(body, "$.proposed.keyTargetGap.second")).isEqualTo("30대·여");
+		assertThat(rawNumberAfter(body, KEY_TARGET_GAP_DIFF)).isEqualTo("0");
+		assertThat((String) JsonPath.read(body, "$.proposed.keyTargetGap.code")).isEqualTo("close");
 		assertThat((String) JsonPath.read(body, "$.proposed.judgements[0].basis"))
 			.isEqualTo("고른 기간의 고유 조회자 270명입니다. 30명 미만은 판정 보류, 30명 이상 100명 미만은 예비, 100명 이상은 판정 가능입니다.");
+	}
+
+	@Test
+	@DisplayName("ROC-212: segmentRatios는 세 축 17칸을 연령대 → 성별 → 교차 순서로 싣고, 배수는 지수 표기 없는 숫자이며 값이 없는 칸은 null이다")
+	void segmentRatiosCoverSeventeenCells() throws Exception {
+		Owned owned = ownedProduct();
+		insertRisingScenario(owned.product());
+
+		String body = okBody(metrics(owned, "unit", "week"));
+
+		assertThat((List<String>) JsonPath.read(body, "$.proposed.segmentRatios[*].group")).containsExactly("10대", "20대",
+				"30대", "40대", "50대+", "여", "남", "10대·여", "10대·남", "20대·여", "20대·남", "30대·여", "30대·남", "40대·여",
+				"40대·남", "50대+·여", "50대+·남");
+		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed.segmentRatios[0]")).containsOnlyKeys("group",
+				"ratio");
+		// 손계산(전체 270명 중 100명 구매). 배수 = 고객군 구매자 × 270 ÷ (고객군 조회자 × 100)
+		// 20대 52/210: 14040 ÷ 21000 = 0.668 → 0.67 / 30대 48/60: 12960 ÷ 6000 = 2.16
+		// 여 78/180: 21060 ÷ 18000 = 1.17 / 남 22/90: 5940 ÷ 9000 = 0.66
+		// 20대·여 30/120: 8100 ÷ 12000 = 0.675 → 올림 0.68 / 20대·남 22/90 = 0.66 / 30대·여 48/60 = 2.16
+		assertThat(rawNumberAfter(body, ratioOf("20대"))).isEqualTo("0.67");
+		assertThat(rawNumberAfter(body, ratioOf("30대"))).isEqualTo("2.16");
+		assertThat(rawNumberAfter(body, ratioOf("여"))).isEqualTo("1.17");
+		assertThat(rawNumberAfter(body, ratioOf("남"))).isEqualTo("0.66");
+		assertThat(rawNumberAfter(body, ratioOf("20대·여"))).isEqualTo("0.68");
+		assertThat(rawNumberAfter(body, ratioOf("20대·남"))).isEqualTo("0.66");
+		assertThat(rawNumberAfter(body, ratioOf("30대·여"))).isEqualTo("2.16");
+		// 조회자 0명 칸은 키를 남기고 null이다
+		assertThat(rawNumberAfter(body, ratioOf("10대"))).isEqualTo("null");
+		assertThat(rawNumberAfter(body, ratioOf("50대+·남"))).isEqualTo("null");
+		assertThat(body).doesNotContainPattern(":-?[0-9.]+[eE][+-]?[0-9]");
+	}
+
+	@Test
+	@DisplayName("ROC-212: 핵심 타깃 후보가 0개·1개이거나 데이터가 없으면 keyTargetGap은 null이다(키는 남는다). 데이터 없음이면 segmentRatios는 빈 배열이다")
+	void keyTargetGapIsNullWithoutTwoCandidates() throws Exception {
+		// 후보 0개: 모두 20대·여 한 곳이라 전체와 전환율이 같다(1배)
+		Owned none = ownedProduct();
+		viewAndBuy(none.product(), 120, 30, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		Owned noData = ownedProduct();
+		// 후보 1개: 전체 100명 중 30명(0.3). 여자 50명 중 30명(0.6)만 후보이고, 여자는 20대·30대 25명씩이라 연령대·교차 칸은 소표본이다.
+		// 20대 남자 50명은 구매가 없고, 20대는 75명 중 15명(0.2)이라 후보가 아니다
+		Owned single = ownedProduct();
+		viewAndBuy(single.product(), 25, 15, OCT_23, AgeGroup.TWENTIES, Gender.FEMALE);
+		viewAndBuy(single.product(), 25, 15, OCT_23, AgeGroup.THIRTIES, Gender.FEMALE);
+		viewAndBuy(single.product(), 50, 0, OCT_23, AgeGroup.TWENTIES, Gender.MALE);
+
+		String noneBody = okBody(metrics(none, "unit", "week"));
+		String noDataBody = okBody(metrics(noData, "unit", "week"));
+		String singleBody = okBody(metrics(single, "unit", "week"));
+
+		assertThat((List<String>) JsonPath.read(noneBody, "$.proposed.keyTargetGroups")).isEmpty();
+		assertThat((Object) JsonPath.read(noneBody, "$.proposed.keyTargetGap")).isNull();
+		assertThat((Map<String, Object>) JsonPath.read(noneBody, "$.proposed")).containsKey("keyTargetGap");
+		assertThat((List<Object>) JsonPath.read(noDataBody, "$.proposed.segmentRatios")).isEmpty();
+		assertThat((Object) JsonPath.read(noDataBody, "$.proposed.keyTargetGap")).isNull();
+		assertThat((List<String>) JsonPath.read(singleBody, "$.proposed.keyTargetGroups")).containsExactly("여");
+		assertThat((Object) JsonPath.read(singleBody, "$.proposed.keyTargetGap")).isNull();
+		assertThat((String) JsonPath.read(singleBody, "$.proposed.judgements[3].basis")).doesNotContain("1·2위");
+		// 손계산(전체 30/100). 여 30/50: 30 × 100 ÷ (50 × 30) = 2
+		assertThat(rawNumberAfter(singleBody, ratioOf("여"))).isEqualTo("2");
 	}
 
 	@Test
@@ -549,6 +619,11 @@ class ProductJudgementsApiTests {
 		String value = matcher.group(1);
 		assertThat(matcher.find()).as("한 번만 나와야 한다: " + prefixRegex).isFalse();
 		return value;
+	}
+
+	/** {@code segmentRatios}에서 그 고객군의 {@code ratio} 값 앞부분(응답 원문 정규식). */
+	private static String ratioOf(String group) {
+		return "\"group\":\"" + Pattern.quote(group) + "\",\"ratio\":";
 	}
 
 	private static Instant kst(LocalDate date, int hour) {
