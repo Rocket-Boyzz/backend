@@ -441,6 +441,31 @@ class IntroDraftApiTests extends FakeAiServerApiTestSupport {
 	}
 
 	@Test
+	@DisplayName("ROC-213: 인사이트가 아닌 작업(설명 초안)의 FAILED 오류는 AI의 code·message·details를 그대로 주고 AI_JOB_FAILURE_DETAIL도 남기지 않는다")
+	void failedJobOfOtherTypeKeepsAiError(CapturedOutput output) throws Exception {
+		UUID companyId = insertCompany();
+		int leaf = insertCategoryTree("과자-" + UUID.randomUUID(), "g")[2];
+		String aiJobId = aiAccepts("CREATED");
+		this.mvc
+			.perform(as(post(INTRO_DRAFTS), companyId, AccountRole.COMPANY).contentType(MediaType.APPLICATION_JSON)
+				.content(JSON.writeValueAsString(validBody(leaf))))
+			.andExpect(status().isAccepted());
+		this.ai.respond("GET", "/ai/v1/jobs/" + aiJobId, 200, "{\"jobId\":\"" + aiJobId
+				+ "\",\"type\":\"intro_draft\",\"status\":\"FAILED\",\"traceId\":\"run-i1\",\"error\":{\"code\":\"NO_DATA\","
+				+ "\"message\":\"AI가 쓴 문장\",\"details\":{\"attempts\":3,\"failedAttempts\":[{\"attempt\":1,\"reasons\":[\"schema: x\"]}]}}}");
+
+		this.mvc.perform(as(get(AI_JOBS + aiJobId), companyId, AccountRole.COMPANY))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("FAILED"))
+			.andExpect(jsonPath("$.error.code").value("NO_DATA"))
+			.andExpect(jsonPath("$.error.message").value("AI가 쓴 문장"))
+			.andExpect(jsonPath("$.error.details.attempts").value(3))
+			.andExpect(jsonPath("$.error.details.failedAttempts[0].attempt").value(1));
+
+		assertThat(output.getAll()).contains("AI_JOB_FAILED jobId=" + aiJobId + " ").doesNotContain("AI_JOB_FAILURE_DETAIL");
+	}
+
+	@Test
 	@DisplayName("ROC-196: AI jobId가 경로에 쓸 수 없는 모양이거나 이미 보관 중인 ID면 보관하지 않고 503 AI_UNAVAILABLE이다")
 	void unusableOrDuplicateAiJobId() throws Exception {
 		UUID companyId = insertCompany();

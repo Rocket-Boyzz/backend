@@ -33,7 +33,8 @@ import com.naeilmarket.rocket.dashboard.service.KstDateRange;
  * @param traceId 실행 추적 ID. 생성 중에도 보인다(FR-041)
  * @param createdAt 접수한 시각(ISO 8601 UTC)
  * @param result 완료한 작업의 결과. AI가 준 JSON 그대로
- * @param error 실패한 작업의 오류. AI가 준 {@code code}·{@code message}·{@code details}
+ * @param error 실패한 작업의 오류 {@code code}·{@code message}·{@code details}. 인사이트는 사용자용 코드·고정 문구·{@code details}
+ * ({@code traceId}·{@code attempts})이고(ROC-213, {@code InsightFailureMapper}), 다른 작업은 AI가 준 값 그대로다
  * @param generatedAt 완료한 인사이트만: 생성 시각(backend가 완료를 처음 본 시각, ISO 8601 UTC)
  * @param regenerableAt 완료한 인사이트만: 같은 기간을 새로 만들 수 있는 시각(접수일 다음 KST 자정, ISO 8601 UTC). 이미 지났으면 지금 새로
  * 만들 수 있다
@@ -47,16 +48,16 @@ public record AiJobResponse(String jobId, String type, AiJobStatus status, Strin
 	/** 하루 한 번 만드는 작업 종류(인사이트). {@code InsightService.TYPE}과 같다. */
 	private static final String INSIGHT = "insight";
 
-	public static AiJobResponse from(StoredAiJob job) {
-		return from(job, null);
-	}
-
-	/** @param insightId 완료 작업이 저장된 기록 ID. 없으면 {@code null}(인사이트 완료가 아닌 작업에는 넣지 않는다) */
-	public static AiJobResponse from(StoredAiJob job, UUID insightId) {
+	/**
+	 * 오류를 호출하는 쪽이 정하게 해 AI의 원래 오류가 실수로 응답에 나가지 않게 한다(인사이트는 {@code AiJobService#view}가 사용자용 오류를 넘긴다).
+	 * @param insightId 완료 작업이 저장된 기록 ID. 없으면 {@code null}(인사이트 완료가 아닌 작업에는 넣지 않는다)
+	 * @param error 응답에 싣는 오류. 실패한 인사이트는 사용자용 오류({@code InsightFailureMapper})를 넘기고, 다른 작업은 보관된 AI 오류다
+	 */
+	public static AiJobResponse from(StoredAiJob job, UUID insightId, AiJobError error) {
 		boolean waiting = job.status() == AiJobStatus.WAITING;
 		boolean completedInsight = INSIGHT.equals(job.type()) && job.status() == AiJobStatus.COMPLETED;
 		return new AiJobResponse(job.jobId(), job.type(), waiting ? AiJobStatus.RUNNING : job.status(), job.traceId(),
-				job.createdAt(), waiting ? null : job.result(), job.error(),
+				job.createdAt(), waiting ? null : job.result(), error,
 				completedInsight ? job.completedAt() : null,
 				completedInsight ? KstDateRange.nextKstMidnight(job.createdAt()) : null,
 				completedInsight ? insightId : null);

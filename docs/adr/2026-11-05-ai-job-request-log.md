@@ -45,7 +45,7 @@ Jira ROC-118의 완료 기준은 "하나의 requestId로 BE 로그와 해당 AI 
 ### 3. 남기지 않는 것
 - 한 줄 소개, 상품 입력(이름·핵심 특징·설명), AI `result`, 오류 `message`·`details` 원문, 기업 ID·상품 ID. 식별자만 남긴다(README 「로그」의 남기지 않는 것과 같다).
 - jobId는 보관 전에 `[A-Za-z0-9_-]{1,64}`로 검사한 값, type은 상수, requestId는 `RequestIdFilter`가 만든 값이라 그대로 남긴다.
-- **traceId만 AI가 준 문자열 그대로다.** `[A-Za-z0-9_.:-]{1,128}`이 아니면 `(unrecognized)`로 바꾼다(`AiJobLog.traceId`, `AiServerClient`가 인증 실패 code를 남길 때와 같은 방식). 줄바꿈이 든 값으로 로그 줄을 꾸밀 수 없게 하기 위해서다. 모르면 `null`이다. 운영자 알림 `AI_JOB_FAILED`(`LoggingAiJobFailureNotifier`)도 같은 검사를 쓴다.
+- **traceId만 AI가 준 문자열 그대로다.** `[A-Za-z0-9_.:-]{1,128}`이 아니면 `(unrecognized)`로 바꾼다(`AiJobLog.traceId`, `AiServerClient`가 인증 실패 code를 남길 때와 같은 방식). 줄바꿈이 든 값으로 로그 줄을 꾸밀 수 없게 하기 위해서다. 모르면 `null`이다. 운영자 알림 `AI_JOB_FAILED`(`LoggingAiJobFailureNotifier`)도 같은 검사를 쓴다. (ROC-213부터 `AI_JOB_FAILED`의 `code=`도 AI가 준 문자열이라 `[A-Za-z0-9_]{1,64}`가 아니면 `(unrecognized)`로 남긴다. `null`은 그대로 `null`. `AiJobLog.errorCode`, 모든 작업 종류. → [2026-11-09-insight-failure-codes.md](2026-11-09-insight-failure-codes.md))
 
 ### 4. requestId → jobId → traceId로 찾는 법
 1. 프론트가 받은 접수 응답 헤더 `X-Request-Id`(또는 오류 본문 `error.requestId`)를 받는다.
@@ -66,7 +66,7 @@ grep "jobId=job-7f… " app.log                                  # → AI_JOB_UP
 
 ## 영향
 - 새 클래스 `ai/job/service/AiJobLog`. `AiJobStore.Update`에 `previousStatus`·`previousTraceId`를 더했다(레코드 생성자가 바뀜, 쓰는 곳은 보관소 안뿐).
-- `LoggingAiJobFailureNotifier`가 traceId를 `AiJobLog.traceId`로 검사한다(식별자 모양이 아니면 `(unrecognized)`).
+- `LoggingAiJobFailureNotifier`가 traceId를 `AiJobLog.traceId`로 검사한다(식별자 모양이 아니면 `(unrecognized)`). ROC-213부터 `code`도 `AiJobLog.errorCode`로 검사한다.
 - `InsightService`·`IntroDraftService`·`IdeaAnalysisService`가 보관 직후 `AiJobLog.accepted`를, `InsightService`가 재사용 때 `AiJobLog.reused`를, `AiJobService.refresh`가 `AI_JOB_UPDATED`를 남긴다. API 응답은 바뀌지 않는다.
 - README 「로그」 표와 「requestId로 찾는 법」에 반영했다.
 - 테스트: `AiJobRequestLogApiTests`(인사이트 접수·조회·재사용), `IntroDraftApiTests.requestAndJobLogs`, `IdeaAnalysisSubmitApiTests.acceptedLogLinksRequestIdToJobId`, `AiJobServiceProgressHandlerTests.updatedLogOnlyOnChange`(WAITING·`(unrecognized)`), `AiJobStoreTests.updateCarriesPreviousValues`, `AiJobUpdatedLogTests`(같은 전이 두 번·traceId만 바뀜·details traceId·UPDATED→FAILED 순서), `LoggingAiJobFailureNotifierTests`(줄바꿈 traceId), `AiJobRequestLogApiTests`의 갱신 실패 시 REUSED·보관 거절 시 ACCEPTED 없음.

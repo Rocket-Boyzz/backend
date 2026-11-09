@@ -1,6 +1,6 @@
 # AI 인사이트 접수·작업 조회 API와 서버 메모리 작업 보관: 조회할 때만 갱신, TTL 24시간·최대 2,000건, 실패는 구조화 로그 알림
 
-- 상태: 일부 대체됨(→ [2026-11-04-insight-input.md](2026-11-04-insight-input.md): AI에 보내는 본문에 `input`을 더함, NO_DATA 판단을 대시보드 계산 결과로 바꿈. → [2026-11-05-insight-result-reuse.md](2026-11-05-insight-result-reuse.md): 인사이트 완료 결과를 DB에 저장하고 같은 날 재사용, 메모리에 없는 작업은 DB에서 조회(공통 ADR-053). 나머지는 그대로 확정). 보관 기간·상한 값, 알림 채널, 결과 필드(ADR-037)는 미정, 아래 「확인 필요」
+- 상태: 일부 대체됨(→ [2026-11-04-insight-input.md](2026-11-04-insight-input.md): AI에 보내는 본문에 `input`을 더함, NO_DATA 판단을 대시보드 계산 결과로 바꿈. → [2026-11-05-insight-result-reuse.md](2026-11-05-insight-result-reuse.md): 인사이트 완료 결과를 DB에 저장하고 같은 날 재사용, 메모리에 없는 작업은 DB에서 조회(공통 ADR-053). → [2026-11-09-insight-failure-codes.md](2026-11-09-insight-failure-codes.md): 실패한 인사이트의 작업 조회 응답 `error`를 AI 오류 그대로가 아니라 사용자용 코드·고정 문구로 바꾸고, 실패 원인 로그 `AI_JOB_FAILURE_DETAIL`을 더함(ROC-213). 나머지는 그대로 확정). 보관 기간·상한 값, 알림 채널, 결과 필드(ADR-037)는 미정, 아래 「확인 필요」
 - 날짜: 2026-11-04
 - 범위: backend
 - 결정한 사람: 문주현
@@ -58,7 +58,7 @@
 - **갱신**: 저장된 작업이 `CREATED`·`RUNNING`이면 `AiServerClient.getJob(jobId, requestId)`로 AI에 물어 상태·`traceId`·`attempts`(AI가 주면)를 갱신한다. `COMPLETED`면 `result`(AI가 준 JSON 그대로), `FAILED`면 `error`(`code`·`message`·`details`, `AiErrorLimits` 제한 적용)를 보관한다. 끝난 작업은 다시 바뀌지 않고 AI를 부르지 않는다. AI가 나중에 `traceId`·`attempts`를 빼도 알던 값을 지우지 않는다.
 - **AI 조회 실패**: 연결·시간 초과·오류 응답이면 그 오류를 그대로 전달하고(503 `AI_UNAVAILABLE` 등) 작업은 바꾸지 않는다. 다음 폴링(2초)이 다시 시도한다.
 - **AI가 작업을 모른다(404 `JOB_NOT_FOUND`)**: 메모리 작업을 `FAILED`로 만들지 않고, 메모리에서도 지운 뒤 같은 404 `JOB_NOT_FOUND`를 준다(backend 코드와 같은 code). 지우지 않으면 AI에서 사라진 작업이 진행 중으로 남아, 같은 기업·상품·기간의 다시 접수가 계속 이 죽은 작업으로 돌아간다(서버 재시작으로 AI가 작업을 잃은 경우 등).
-- **응답**: `{ jobId, type, status, traceId, createdAt, result, error }`. 값이 없는 필드(`traceId`가 아직 없음, 끝나지 않은 작업의 `result`, 실패하지 않은 작업의 `error`)는 `null`이 아니라 키를 뺀다(프론트 `InsightJob`의 선택 필드 `traceId?`·`result?`·`error?`와 맞춤). `createdAt`은 접수 시각(ISO 8601 UTC)이다. 기업 ID·상품 ID는 싣지 않는다.
+- **응답**: `{ jobId, type, status, traceId, createdAt, result, error }`. (ROC-213: 실패한 인사이트의 `error`는 AI가 준 값 그대로가 아니라 사용자용 `{ code: NO_DATA | INSIGHT_FAILED, message, details }`다 → [2026-11-09-insight-failure-codes.md](2026-11-09-insight-failure-codes.md). 아래 보관소에는 AI의 원래 오류를 그대로 둔다.) 값이 없는 필드(`traceId`가 아직 없음, 끝나지 않은 작업의 `result`, 실패하지 않은 작업의 `error`)는 `null`이 아니라 키를 뺀다(프론트 `InsightJob`의 선택 필드 `traceId?`·`result?`·`error?`와 맞춤). `createdAt`은 접수 시각(ISO 8601 UTC)이다. 기업 ID·상품 ID는 싣지 않는다.
 
 ### 4. 서버 메모리 보관 (`AiJobStore`)
 - 설정(`application.properties`): `rocket.ai.jobs.ttl=24h`, `rocket.ai.jobs.max-entries=2000`. 0 이하·1 미만이면 기동하지 않는다. **둘 다 팀 합의 전 임시값**이다(ADR-043 미정).
@@ -69,7 +69,7 @@
 
 ### 5. 운영자 알림 (`AiJobFailureNotifier`)
 - 보관소가 진행 중 작업을 `FAILED`로 바꾼 호출만 알린다. 진행 중 → `FAILED`는 작업당 한 번뿐이라 같은 작업의 동시 조회·반복 조회에도 한 번이다(동시 4조회 테스트).
-- 로그: ERROR `LoggingAiJobFailureNotifier`, `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`. `traceId`는 작업 값, 없으면 `error.details.traceId`, `attempts`는 AI가 준 값, 없으면 `error.details.attempts`, `code`는 `error.code`다. 모르는 값은 `null`로 남긴다. `occurredAt`은 backend가 처음 확인한 시각, `requestId`는 그 조회 요청의 값이다. 기업·상품·소비자 ID, 지표 값, AI가 쓴 `message`·`result`는 넣지 않는다(테스트가 기업 ID·상품 ID·상품명·메시지가 없음을 확인).
+- 로그: ERROR `LoggingAiJobFailureNotifier`, `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`. `traceId`는 작업 값, 없으면 `error.details.traceId`, `attempts`는 AI가 준 값, 없으면 `error.details.attempts`, `code`는 `error.code`다. 모르는 값은 `null`로 남긴다. `occurredAt`은 backend가 처음 확인한 시각, `requestId`는 그 조회 요청의 값이다. 기업·상품·소비자 ID, 지표 값, AI가 쓴 `message`·`result`는 넣지 않는다(실패 원인의 사유 종류는 별도 줄 `AI_JOB_FAILURE_DETAIL`, ROC-213)(테스트가 기업 ID·상품 ID·상품명·메시지가 없음을 확인).
 - 알림 구현이 예외를 던져도 작업 조회 응답은 준다(이미 `FAILED`로 바뀌어 다시 알리지 않으므로 ERROR 로그 한 줄을 남김).
 - ADR-014의 "최초 포함 3번 모두 실패" 조건은 이 구현이 따로 확인하지 않는다. AI가 `FAILED`로 돌려주면 모두 알린다(사용자 결정 3).
 - 알림 대상 밖: 접수 응답에서 이미 `FAILED`인 상태가 오는 경우(AI가 접수 응답으로 주지 않는 값이라 처리하지 않음).
