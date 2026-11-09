@@ -9,6 +9,8 @@ package com.naeilmarket.rocket.insight.service;
  * 이름 = {@code {앞말} {지표}}. 앞말이 없으면 지표만 쓴다. 단위는 이름 끝에 둔다: 비율 {@code (%)}, 금액 {@code (원)}, 배수 {@code (배)}.
  * 카테고리 비교 지표 2개({@link #CATEGORY_BASELINE_RATE}, {@link #CATEGORY_RELATIVE_RESPONSE})는 ROC-199에서 더했다(ai 명세 4절 이름 그대로).
  * 고객군 비교 지표 2종({@link #SEGMENT_RELATIVE_TO_OVERALL}, {@link #KEY_TARGET_GAP})은 ROC-212에서 더했다(공통 ADR-058 제안, ai 명세 반영 대기).
+ * 다른 기업 테스트 상품 평균 2개({@link #TEST_PRODUCTS_RATE}, {@link #TEST_PRODUCTS_VIEWERS})는 ROC-235에서 더했다(공통 ADR-060 제안, ai 명세 반영 대기:
+ * 이름은 ai 명세(ROC-236)에서 확정되면 이 상수만 맞춘다).
  */
 final class InsightMetricNames {
 
@@ -46,11 +48,17 @@ final class InsightMetricNames {
 
 	static final String PRICE_DIFF_RATE = "카테고리 중앙값 대비 가격 차이(%)";
 
-	/** 같은 세부 카테고리 기존 상품 평균 전환율. 테스트 상품 평균은 ai 명세에 없어 넣지 않는다. */
+	/** 같은 세부 카테고리 기존 상품 평균 전환율. */
 	static final String CATEGORY_BASELINE_RATE = "같은 카테고리 기존 상품 평균 가상 구매 전환율(%)";
 
 	/** 이 상품 전환율 ÷ 기존 상품 평균. 퍼센트가 아니라 배수라 × 100 하지 않는다. */
 	static final String CATEGORY_RELATIVE_RESPONSE = "기존 상품 대비 상대 반응(배)";
+
+	/** 같은 세부 카테고리 다른 기업 테스트 상품 평균 전환율(ROC-235, 공통 ADR-060). 대시보드 {@code testProducts.conversionRate} × 100이다. */
+	static final String TEST_PRODUCTS_RATE = "같은 카테고리 다른 테스트 상품 평균 가상 구매 전환율(%)";
+
+	/** 같은 세부 카테고리 다른 기업 테스트 상품 평균 고유 조회자 수(ROC-235). 대시보드 {@code testProducts.uniqueViewers} 그대로다. */
+	static final String TEST_PRODUCTS_VIEWERS = "같은 카테고리 다른 테스트 상품 평균 고유 조회자 수";
 
 	/** 고객군 전환율 ÷ 상품 전체 전환율(ROC-212, 앞말은 연령대·성별·연령대×성별). 퍼센트가 아니라 배수라 × 100 하지 않는다. */
 	static final String SEGMENT_RELATIVE_TO_OVERALL = "전체 대비 배수(배)";
