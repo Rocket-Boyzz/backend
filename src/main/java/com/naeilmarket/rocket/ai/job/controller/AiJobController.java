@@ -31,7 +31,7 @@ public class AiJobController {
 	@GetMapping("/{jobId}")
 	public AiJobResponse get(@PathVariable String jobId, @AuthenticationPrincipal AuthenticatedAccount account,
 			HttpServletRequest request) {
-		return AiJobResponse.from(this.service.get(account, jobId, RequestIdFilter.currentRequestId(request)));
+		return this.service.view(account, jobId, RequestIdFilter.currentRequestId(request));
 	}
 
 }

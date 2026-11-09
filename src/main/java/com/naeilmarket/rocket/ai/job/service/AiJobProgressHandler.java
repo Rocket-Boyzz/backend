@@ -1,6 +1,7 @@
 package com.naeilmarket.rocket.ai.job.service;
 
 import java.util.Optional;
+import java.util.UUID;
 
 import com.naeilmarket.rocket.ai.client.AiJob;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
@@ -49,6 +50,15 @@ public interface AiJobProgressHandler {
 	 * 기본은 저장하지 않는 종류라 비어 있다. 찾은 작업은 끝난 작업이어야 한다(AI에 다시 묻지 않는다).
 	 */
 	default Optional<StoredAiJob> findArchived(String jobId) {
+		return Optional.empty();
+	}
+
+	/**
+	 * 완료 작업이 저장된 기록의 ID(인사이트는 {@code "aiInsight".id}, ROC-230). 작업 조회 응답의 {@code insightId}다. 기본은 저장하지 않는
+	 * 종류라 비어 있다. 예외를 던지면 {@link AiJobService}가 경고 로그를 남기고 키를 뺀다.
+	 * @param job {@code COMPLETED}인 작업
+	 */
+	default Optional<UUID> archivedId(StoredAiJob job) {
 		return Optional.empty();
 	}
 

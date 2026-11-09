@@ -104,6 +104,12 @@ class InsightResultHandler implements AiJobProgressHandler {
 		return this.results.findByJobId(jobId).map(InsightResultHandler::toJob);
 	}
 
+	/** 저장된 결과 행의 ID(ROC-230). 작업 조회 응답의 {@code insightId}다. */
+	@Override
+	public Optional<UUID> archivedId(StoredAiJob job) {
+		return this.results.findIdByJobId(job.jobId());
+	}
+
 	/** 저장된 결과를 작업 조회 응답에 쓰는 완료 작업으로 바꾼다. 접수 시각이 {@code createdAt}이다. */
 	static StoredAiJob toJob(AiInsight insight) {
 		return new StoredAiJob(insight.jobId(), InsightService.TYPE, insight.companyId(), AiJobStatus.COMPLETED,
