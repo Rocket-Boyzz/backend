@@ -327,7 +327,7 @@ class InsightResultReuseApiTests extends InsightApiTestBase {
 				"run-1", 1, NOW, null, null, NOW);
 
 		com.naeilmarket.rocket.ai.job.dto.AiJobResponse response = com.naeilmarket.rocket.ai.job.dto.AiJobResponse
-			.from(idea);
+			.from(idea, null, idea.error());
 
 		assertThat(response.generatedAt()).isNull();
 		assertThat(response.regenerableAt()).isNull();

@@ -48,17 +48,9 @@ public record AiJobResponse(String jobId, String type, AiJobStatus status, Strin
 	/** 하루 한 번 만드는 작업 종류(인사이트). {@code InsightService.TYPE}과 같다. */
 	private static final String INSIGHT = "insight";
 
-	public static AiJobResponse from(StoredAiJob job) {
-		return from(job, null);
-	}
-
-	/** @param insightId 완료 작업이 저장된 기록 ID. 없으면 {@code null}(인사이트 완료가 아닌 작업에는 넣지 않는다) */
-	public static AiJobResponse from(StoredAiJob job, UUID insightId) {
-		return from(job, insightId, job.error());
-	}
-
 	/**
-	 * @param insightId 완료 작업이 저장된 기록 ID. 없으면 {@code null}
+	 * 오류를 호출하는 쪽이 정하게 해 AI의 원래 오류가 실수로 응답에 나가지 않게 한다(인사이트는 {@code AiJobService#view}가 사용자용 오류를 넘긴다).
+	 * @param insightId 완료 작업이 저장된 기록 ID. 없으면 {@code null}(인사이트 완료가 아닌 작업에는 넣지 않는다)
 	 * @param error 응답에 싣는 오류. 실패한 인사이트는 사용자용 오류({@code InsightFailureMapper})를 넘기고, 다른 작업은 보관된 AI 오류다
 	 */
 	public static AiJobResponse from(StoredAiJob job, UUID insightId, AiJobError error) {

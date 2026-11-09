@@ -12,7 +12,7 @@ import com.naeilmarket.rocket.ai.client.AiJobError;
  *
  * <p>
  * AI가 주는 사유는 {@code 검사이름: 설명} 또는 {@code llm: 예외 종류} 모양이고, 설명 부분에 LLM 응답 속 항목 이름·값이 들어갈 수 있다(AI 입력 명세
- * 8절). 그래서 첫 ':' 앞의 종류 토큰만 남기고, {@code llm}일 때만 뒤의 예외 종류 이름을 덧붙인다. 한글 문장·숫자·줄바꿈 등 토큰이 아닌 값은
+ * 8절). 그래서 첫 ':' 앞의 종류 토큰만 남기고, {@code llm}일 때만 뒤의 예외 종류 이름(영문자로 시작하는 식별자)을 덧붙인다. 한글 문장·숫자·줄바꿈 등 토큰이 아닌 값은
  * {@value #OTHER}로 바꿔, 줄바꿈으로 로그 줄을 꾸밀 수도 없다.
  *
  * <p>
@@ -38,8 +38,8 @@ final class FailureReasonKinds {
 	/** 검사 이름·종류 토큰. 영문자로 시작하는 짧은 식별자다. */
 	private static final Pattern KIND = Pattern.compile("[A-Za-z][A-Za-z0-9_-]{0,31}");
 
-	/** llm 사유 뒤에 남길 예외 종류 이름(패키지를 포함한 클래스 이름 포함). */
-	private static final Pattern EXCEPTION_NAME = Pattern.compile("[A-Za-z0-9_.]{1,64}");
+	/** llm 사유 뒤에 남길 예외 종류 이름(패키지를 포함한 클래스 이름 포함). 영문자로 시작해야 해서 상태 코드 같은 숫자(429)는 남지 않는다. */
+	private static final Pattern EXCEPTION_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_.]{0,63}");
 
 	private FailureReasonKinds() {
 	}

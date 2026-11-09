@@ -35,7 +35,7 @@ FE(frontend `src/pages/insights/insightFormat.ts`·`insightView.ts`, 읽기만 �
    - `details.attempts`는 AI가 `error.details.attempts`를 정수로 줬을 때만 싣는다. `NO_DATA`는 AI가 주지 않으므로 없고, FE의 "운영자에게 실패 알림을 보냈어요" 문구도 나오지 않는다.
    - `details.traceId`는 작업의 `traceId`(없으면 `error.details.traceId`)가 식별자 모양(`[A-Za-z0-9_.:-]{1,128}`, 기존 로그와 같은 검사)일 때만 싣는다. 모양이 이상하면 `(unrecognized)`로 바꾸지 않고 키를 뺀다.
    - 값이 없는 키는 뺀다(`details`는 비어도 `{}`로 둔다).
-3. **로그 범위는 사유 종류까지만**: 내부 로그에는 jobId, requestId, traceId, type, AI 코드, 사용자 코드, 시도별 사유 종류만 남긴다. 사유 종류는 사유 문장에서 첫 ':' 앞의 토큰이고, `llm`일 때만 뒤의 예외 종류 이름(`[A-Za-z0-9_.]+`)을 덧붙인다. LLM 문장·한글 문장·숫자를 로그에 쓰지 않고 길이를 제한한다.
+3. **로그 범위는 사유 종류까지만**: 내부 로그에는 jobId, requestId, traceId, type, AI 코드, 사용자 코드, 시도별 사유 종류만 남긴다. 사유 종류는 사유 문장에서 첫 ':' 앞의 토큰이고, `llm`일 때만 뒤의 예외 종류 이름(영문자로 시작하는 `[A-Za-z][A-Za-z0-9_.]{0,63}`, 숫자뿐인 `429` 같은 값은 제외)을 덧붙인다. LLM 문장·한글 문장·숫자를 로그에 쓰지 않고 길이를 제한한다.
 4. **적용 범위**: 코드 매핑과 응답 변경은 **type=insight에만** 적용한다. 1차 아이디어 분석·설명 초안은 FE가 AI 코드로 읽으므로 지금 동작(AI 오류를 그대로 전달)을 유지한다. 운영자 알림 대상(`FAILED` 전부)과 접수 단계 오류(422 `NO_DATA`, 503 `AI_BUDGET_EXCEEDED` 등)도 바꾸지 않는다.
 
 ### 1. 구현 구조

@@ -188,6 +188,29 @@ class InsightFailureApiTests extends InsightApiTestBase {
 	}
 
 	@Test
+	@DisplayName("ROC-213: 조회 없이 재접수의 갱신이 FAILED를 처음 보면 그 요청의 requestId로 원인 로그를 한 번 남기고, 이후 조회에서는 다시 남기지 않는다")
+	void failureFirstSeenOnResubmitIsLoggedOnce(CapturedOutput output) throws Exception {
+		Accepted first = accepted();
+		aiFails(first.jobId(), "AI_UNAVAILABLE", "{\"attempts\":3,\"failedAttempts\":" + failedAttempts() + "}");
+		String second = newJobId();
+		aiAccepts(second);
+
+		MvcResult resubmit = submit(first.owned(), PERIOD);
+		getJob(first.owned().token(), first.jobId());
+		getJob(first.owned().token(), first.jobId());
+
+		assertThat(acceptedJobId(resubmit)).isEqualTo(second);
+		List<String> lines = output.getAll()
+			.lines()
+			.filter((line) -> line.contains("AI_JOB_FAILURE_DETAIL jobId=" + first.jobId()))
+			.toList();
+		assertThat(lines).singleElement().satisfies((line) -> assertThat(line).contains("userCode=INSIGHT_FAILED")
+			.contains("reasons=1:schema,2:llm:Timeout")
+			.contains("requestId=" + resubmit.getResponse().getHeader("X-Request-Id")));
+		assertThat(output.getAll()).doesNotContain(LEAK);
+	}
+
+	@Test
 	@DisplayName("ROC-213: NO_DATA 실패의 로그 줄은 사용자 코드 NO_DATA와 reasons=none이다")
 	void noDataFailureDetailLine(CapturedOutput output) throws Exception {
 		Accepted job = accepted();

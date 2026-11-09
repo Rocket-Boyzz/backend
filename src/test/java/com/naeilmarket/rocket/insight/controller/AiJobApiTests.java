@@ -211,6 +211,8 @@ class AiJobApiTests extends InsightApiTestBase {
 		}
 
 		assertThat(count(output.getAll(), "AI_JOB_FAILED")).isEqualTo(1);
+		// ROC-213: 원인 로그도 작업당 한 번이다.
+		assertThat(count(output.getAll(), "AI_JOB_FAILURE_DETAIL jobId=" + job.jobId())).isEqualTo(1);
 	}
 
 	// ===== 소유 확인·없는 작업 =====

@@ -226,7 +226,14 @@ public class AiJobService {
 		}
 		if (InsightFailureMapper.applies(job.type())) {
 			// 알림 채널이 바뀌어도 원인 기록은 남도록 알림 구현 밖에서 한 번 남긴다(ROC-213).
-			AiJobLog.insightFailureDetail(job, InsightFailureMapper.userCode(error), requestId);
+			try {
+				AiJobLog.insightFailureDetail(job, InsightFailureMapper.userCode(error), requestId);
+			}
+			catch (RuntimeException ex) {
+				// 작업은 이미 FAILED로 바뀌어 이 로그를 다시 남길 기회가 없고, 로그 오류가 작업 조회 응답을 막아서도 안 된다. 원인 내용은 쓰지 않는다.
+				logger.error("failed to log the failure detail of the AI job: jobId={} requestId={} reason={}",
+						job.jobId(), requestId, ex.getClass().getSimpleName());
+			}
 		}
 	}
 

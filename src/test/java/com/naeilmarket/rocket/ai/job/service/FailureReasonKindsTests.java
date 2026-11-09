@@ -58,6 +58,15 @@ class FailureReasonKindsTests {
 	}
 
 	@Test
+	@DisplayName("ROC-213: llm 뒤가 숫자뿐이거나 숫자·기호로 시작하면(429·5xx 상태 같은 값) 예외 이름이 아니므로 남기지 않는다. 영문자로 시작하면 숫자가 섞여도 남긴다")
+	void llmNameMustStartWithLetter() {
+		String kinds = FailureReasonKinds.of(errorWith(List.of(attempt(1, "llm: 429"), attempt(2, "llm: 5xx"),
+				attempt(3, "llm: _Timeout"), attempt(4, "llm: .Timeout"), attempt(5, "llm: Http429Exception"))));
+
+		assertThat(kinds).isEqualTo("1:llm,2:llm,3:llm,4:llm,5:llm:Http429Exception");
+	}
+
+	@Test
 	@DisplayName("ROC-213: 한글 문장·숫자·줄바꿈·':' 없는 문장은 종류가 될 수 없어 other로 남고 원문은 나가지 않는다")
 	void adversarialReasonsNeverLeak() {
 		List<Object> reasons = List.of("금지어가 있습니다: 사과", "12345: abc", "schema\nAI_JOB_FORGED jobId=x: y", "문장만 있고 콜론이 없다",
