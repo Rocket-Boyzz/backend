@@ -629,7 +629,7 @@ class InsightInputApiTests extends InsightApiTestBase {
 				new BigDecimal("240"), "g");
 		viewAndBuy(product, 40, 10, OCT_28, AgeGroup.TWENTIES, Gender.FEMALE);
 		viewAndBuy(this.data.insertExistingTestProduct(categoryId), 60, 6, OCT_28, AgeGroup.TWENTIES, Gender.FEMALE);
-		UUID sharedCompany = this.data.insertCompany();
+		UUID sharedCompany = sameCompany ? this.data.insertCompany() : null;
 		for (int[] other : others) {
 			UUID owner = sameCompany ? sharedCompany : this.data.insertCompany();
 			TestProduct otherProduct = this.data.insertListedProduct(owner, LISTED_AT, categoryId, 3000, null, null);
