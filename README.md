@@ -100,7 +100,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/company/products/{productId}/insights` | AI 인사이트 접수(기업, ROC-186, 본문 `{ from?, to? }`, `YYYY-MM-DD`·Asia/Seoul·양 끝 포함, 대시보드와 같은 규칙으로 생략하면 운영 기간·본문 없어도 됨). 202 `{ jobId, type: "insight", status, statusUrl: "/api/v1/ai-jobs/{jobId}" }`(새로 접수하면 `CREATED`). AI에는 `{ productId, from, to, unit: "week", input }`을 보내고(`input`은 같은 상품·기간의 대시보드 계산 결과로 만든 AI 입력, ROC-187) `jobId`는 AI가 준 값 그대로. 같은 기업·상품·기간의 `CREATED`·`RUNNING` 작업이 있으면 AI를 부르지 않고 그 작업의 `jobId`를 202로 줌(끝난 작업은 새 작업). 확인 순서 기업 아님 403 `FORBIDDEN` → 없는 상품 404 `PRODUCT_NOT_FOUND` → 다른 기업·기존 상품 403 `FORBIDDEN_COMPANY` → 날짜 형식 오류·`from > to` 400 `INVALID_RANGE` → 고른 기간(운영 기간과 겹치는 부분)의 고유 조회자 0명 422 `NO_DATA`(대시보드 계산 결과로 판단, 소표본은 접수) → 중복 → AI. AI 오류는 그대로 전달(503 `AI_BUDGET_EXCEEDED` 등), 400 `INVALID_INPUT`만 500 `INTERNAL_ERROR`(AI 원문은 서버 ERROR 로그에만), 진행 중 작업만으로 보관소가 꽉 차면 503 `AI_UNAVAILABLE`. 접수가 실패하면 작업을 남기지 않음 같은 날 결과를 다시 쓴 202 `COMPLETED`에는 새로 만들 수 있는 시각 `regenerableAt`(다음 KST 자정, ISO UTC)을 더 줌(ROC-221). 이 응답에는 `result`가 없으므로 화면은 2초를 기다리지 않고 바로 작업 조회를 한 번 함. |
 | `GET http://localhost:8080/api/v1/company/products/{productId}/insights?from=&to=` | 저장된 인사이트 생성 기록 목록(기업, ROC-230). 기간은 접수와 같은 규칙으로 정규화(생략하면 운영 기간)하고 정규화한 `from`·`to`와 같은 기간의 완료 리포트만 최신순으로 줌. 200 `{ from, to, items: [{ id, generatedAt, traceId? }], canCreateToday, regenerableAt? }`. `id`는 상세 조회에 쓰는 기록 ID, `generatedAt`은 작업 조회의 `generatedAt`과 같음. 오늘(KST, 접수일) 이 기간으로 만든 리포트가 있으면 `canCreateToday: false`와 다음 KST 자정 `regenerableAt`, 없으면 `true`이고 `regenerableAt` 키 없음. 기록이 없으면 빈 배열, 실패한 생성은 없음, 페이지네이션 없음. 권한·확인 순서는 접수와 같음(403 `FORBIDDEN` → 404 `PRODUCT_NOT_FOUND` → 403 `FORBIDDEN_COMPANY` → 400 `INVALID_RANGE`), 조회자 0명이어도 `NO_DATA` 아님. AI를 부르지 않음 (`docs/adr/2026-11-09-insight-history.md`) |
 | `GET http://localhost:8080/api/v1/company/products/{productId}/insights/{insightId}` | 저장된 리포트 하나(기업, ROC-230). 200 본문은 저장된 결과 JSON 그대로(작업 조회 `result`와 같은 모양). 그 상품·기업의 기록이 아니거나 없으면 404 `NOT_FOUND`, `insightId` 형식 오류 400 `INVALID_INPUT`, 그 밖의 권한은 목록과 같음 |
-| `GET http://localhost:8080/api/v1/ai-jobs/{jobId}` | AI 작업 조회(기업, ROC-186, 인사이트·설명 초안(ROC-196)·1차 분석(ROC-195) 공통). AI의 `WAITING`(1차 분석이 네이버 결과를 기다림)은 진행 중으로 보고 `RUNNING`으로 보이며 `result`를 싣지 않음. 200 `{ jobId, type, status, traceId?, createdAt, result?, error? }`(값이 없는 필드는 키를 뺌). 저장된 작업이 `CREATED`·`RUNNING`일 때만 AI에 물어 갱신하고(조회할 때만 갱신, 스케줄러 없음), `COMPLETED`·`FAILED`는 서버 메모리 값을 줌. `result`는 AI가 준 JSON 그대로, `error`는 `{ code, message, details }`. 작업을 만든 기업만(다른 기업 403 `FORBIDDEN_COMPANY`, 결과 없음), 없거나 보관 기간(접수 24시간)이 지났거나 서버 재시작으로 사라졌으면 404 `JOB_NOT_FOUND`. AI 조회가 실패하면 그 오류를 전달하고 작업은 그대로 둠(AI의 404 `JOB_NOT_FOUND`만 메모리 작업도 지우고 404). `FAILED`를 처음 본 순간 작업당 한 번 ERROR 로그로 운영자 알림 완료한 인사이트는 생성 시각 `generatedAt`(backend가 완료를 처음 본 시각)과 새로 만들 수 있는 시각 `regenerableAt`(접수일 다음 KST 자정)을 최상위에 더 줌. 다른 종류·진행 중·실패 작업은 두 키가 없음(ROC-221, `docs/adr/2026-11-06-insight-generation-times.md`). 완료한 인사이트가 DB에 저장됐으면 기록 ID `insightId`도 최상위에 더 줌(생성 기록 상세·목록 `id`와 같음, 저장 전·실패면 키 없음, ROC-230). |
+| `GET http://localhost:8080/api/v1/ai-jobs/{jobId}` | AI 작업 조회(기업, ROC-186, 인사이트·설명 초안(ROC-196)·1차 분석(ROC-195) 공통). AI의 `WAITING`(1차 분석이 네이버 결과를 기다림)은 진행 중으로 보고 `RUNNING`으로 보이며 `result`를 싣지 않음. 200 `{ jobId, type, status, traceId?, createdAt, result?, error? }`(값이 없는 필드는 키를 뺌). 저장된 작업이 `CREATED`·`RUNNING`일 때만 AI에 물어 갱신하고(조회할 때만 갱신, 스케줄러 없음), `COMPLETED`·`FAILED`는 서버 메모리 값을 줌. `result`는 AI가 준 JSON 그대로, `error`는 `{ code, message, details }`(실패한 인사이트만 사용자용 코드·고정 문구, 아래 「AI 인사이트 실패 오류 코드」, ROC-213. 설명 초안·1차 분석은 AI가 준 값 그대로). 작업을 만든 기업만(다른 기업 403 `FORBIDDEN_COMPANY`, 결과 없음), 없거나 보관 기간(접수 24시간)이 지났거나 서버 재시작으로 사라졌으면 404 `JOB_NOT_FOUND`. AI 조회가 실패하면 그 오류를 전달하고 작업은 그대로 둠(AI의 404 `JOB_NOT_FOUND`만 메모리 작업도 지우고 404). `FAILED`를 처음 본 순간 작업당 한 번 ERROR 로그로 운영자 알림 완료한 인사이트는 생성 시각 `generatedAt`(backend가 완료를 처음 본 시각)과 새로 만들 수 있는 시각 `regenerableAt`(접수일 다음 KST 자정)을 최상위에 더 줌. 다른 종류·진행 중·실패 작업은 두 키가 없음(ROC-221, `docs/adr/2026-11-06-insight-generation-times.md`). 완료한 인사이트가 DB에 저장됐으면 기록 ID `insightId`도 최상위에 더 줌(생성 기록 상세·목록 `id`와 같음, 저장 전·실패면 키 없음, ROC-230). |
 | `POST http://localhost:8080/api/v1/virtual-orders` | 가상 주문(소비자, 헤더 `Idempotency-Key` 필수, `{ purchasePath: cart\|direct, items: [{ productId, quantity }], payLabel }`, ROC-112·117·126). 201 `{ id, orderNo, purchasePath, totalAmount, payLabel, items: [{ productId, productName, presentedPrice, quantity }], createdAt }`. 실제 결제 없음, 가격·합계는 서버가 진열 중인 상품 가격으로 계산하고 같은 트랜잭션에서 항목마다 `virtual_purchase` 이벤트 1건 기록. `items` 1~50개, 수량 1~99, `payLabel` 선택(50자 이하). 같은 키·같은 본문은 주문·이벤트를 새로 만들지 않고 처음 201 재생, 같은 키·다른 본문 409 `CONFLICT`. 확인 순서 기업·운영자 403 `CONSUMER_ONLY` → 토큰의 소비자 없음 401·탈퇴 403 `ACCOUNT_WITHDRAWN` → 헤더 없음·형식 오류 400 `INVALID_INPUT`(fields `Idempotency-Key`) → 같은 키 재생·409 → 본문 형식 오류 400 `INVALID_INPUT`(`details.fields`) → 수량 1~99 밖 400 `INVALID_QUANTITY` → 없거나 진열 중이 아닌 상품 400 `PRODUCT_NOT_LISTED`(`details.productIds`, 요청 순서). 오류면 아무것도 저장하지 않음 |
 | `GET http://localhost:8080/api/v1/virtual-orders?cursor=&size=` | 내 가상 주문 목록(소비자, ROC-128). 200 `{ items: [POST 주문 응답과 같은 모양 { id, orderNo, purchasePath, totalAmount, payLabel, items: [{ productId, productName, presentedPrice, quantity }], createdAt }], nextCursor }`. 본인 주문만, `createdAt`·`id` 내림차순, `size` 기본 20(1~100). 틀린 `cursor`·`size`는 400 `INVALID_INPUT`(`details.fields`에 모두). 항목은 주문 당시 스냅샷이고 요청 순서(`position`) |
 | `GET http://localhost:8080/api/v1/virtual-orders/{virtualOrderId}` | 내 가상 주문 상세(소비자, ROC-128). 200 POST 주문 응답과 같은 모양. 확인 순서 기업·운영자 403 `CONSUMER_ONLY` → 토큰의 소비자 없음 401·탈퇴 403 `ACCOUNT_WITHDRAWN` → 형식 틀린 ID 400 `INVALID_INPUT` → 없는 주문 404 `ORDER_NOT_FOUND` → 다른 소비자의 주문 403 `FORBIDDEN_ORDER`(주문 내용 없음). 상품을 내리거나 이름·가격이 바뀌어도 주문 당시 값 |
@@ -334,6 +334,24 @@ API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GE
 - **운영자 알림**: 작업이 `FAILED`가 된 것을 처음 본 순간 작업당 한 번 ERROR 로그 `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`를 남깁니다(기업·상품·소비자 ID·지표 값 없음). 알림 채널이 정해지면 `AiJobFailureNotifier` 구현만 바꿉니다.
 - 테스트는 가짜 AI 서버(`support/FakeAiServer`, `FakeAiServerConfiguration`)로 AI 서버 요청·응답을 확인합니다. TC-AUTH-009(다른 기업의 인사이트 접수·작업 조회 거부)는 `auth.feature`에 연결돼 있습니다.
 
+## AI 인사이트 실패 오류 코드 (ROC-213)
+
+결정 기록: `docs/adr/2026-11-09-insight-failure-codes.md`. 근거는 ROC-211(AI 최종 실패 코드), ai ADR `2026-11-09-insight-no-data-threshold`, 공통 ADR-013·014·040·045.
+
+`GET /ai-jobs/{jobId}`는 type=insight 작업이 `FAILED`이면 AI의 오류를 **사용자용**으로 바꿔 `error`에 담습니다(HTTP는 항상 200). 보관소에는 AI의 원래 오류를 그대로 두고 응답할 때만 바꿉니다. 설명 초안·1차 분석은 AI 오류를 그대로 줍니다.
+
+| AI 코드(ROC-211) | 상황 | 응답 `error.code` | 응답 `error.message`(서버 고정) |
+|---|---|---|---|
+| `NO_DATA` | 표본 부족: 고유 조회자 0명이거나 없음(`details: {}`) | `NO_DATA` | 아직 수집된 반응이 없습니다. (접수 때 422 `NO_DATA`와 같은 문구) |
+| `INSIGHT_VALIDATION_FAILED` | 3번 시도, 마지막 시도가 검증 실패 | `INSIGHT_FAILED` | 인사이트를 만들지 못했습니다. 잠시 후 다시 시도해 주세요. |
+| `AI_UNAVAILABLE` | LLM 일시 오류 3번 실패 또는 설정 오류 | `INSIGHT_FAILED` | 〃 |
+| `INTERNAL_ERROR` | 그 밖의 예외 | `INSIGHT_FAILED` | 〃 |
+| 그 밖의 코드·코드 없음·`error` 없음 | | `INSIGHT_FAILED` | 〃 |
+
+- `error.details`는 `traceId`(식별자 모양일 때만)와 `attempts`(AI가 `details`에 정수로 줬을 때만)뿐이고 값이 없는 키는 뺍니다. 그래서 `NO_DATA`에는 `attempts`가 없습니다. AI가 쓴 `message`와 `failedAttempts`는 브라우저에 보내지 않습니다.
+- 예: `{ "jobId": "job-1", "type": "insight", "status": "FAILED", "traceId": "run-9", "createdAt": "…", "error": { "code": "INSIGHT_FAILED", "message": "인사이트를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.", "details": { "traceId": "run-9", "attempts": 3 } } }`
+- **실패 원인 찾기**: 작업이 `FAILED`가 된 것을 처음 본 순간 작업당 한 번 WARN 로그 `AI_JOB_FAILURE_DETAIL jobId=… type=insight traceId=… aiCode=… userCode=… reasons=… requestId=…`를 `AI_JOB_FAILED` 바로 뒤에 남깁니다. `jobId=<jobId> `로 찾으면 AI의 오류 코드(`aiCode`), 사용자에게 간 코드(`userCode`), 시도별 사유 종류(`reasons`, 예 `1:schema,2:llm:Timeout`)가 나옵니다. 사유는 첫 `:` 앞 종류만 남기고(`llm`은 예외 종류 이름도) LLM 응답 조각·한글 문장·숫자는 남기지 않습니다. 사유를 모르면 `reasons=none`입니다.
+
 ## AI 인사이트 결과 저장과 같은 날 재사용 (ROC-203)
 
 결정 기록: `docs/adr/2026-11-05-insight-result-reuse.md`. 근거는 공통 ADR-053(ADR-007의 예외).
@@ -392,6 +410,7 @@ API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GE
 | AI 작업이 `FAILED`가 된 것을 처음 확인했을 때(운영자 알림, ROC-186) | ERROR `LoggingAiJobFailureNotifier`(스택 없음, 작업당 한 번) | `AI_JOB_FAILED jobId=… traceId=… type=insight code=… attempts=… occurredAt=… requestId=…`. 기업·상품·소비자 ID·지표 값·AI 메시지는 남기지 않음. 식별자 모양이 아닌 traceId는 `(unrecognized)`(ROC-118) |
 | AI 작업을 접수해 보관한 직후·인사이트가 진행 중 작업을 돌려줄 때(ROC-118) | INFO `AiJobLog` | `AI_JOB_ACCEPTED jobId=… type=… status=… requestId=…`, 재사용은 `AI_JOB_REUSED`(같은 필드) |
 | 작업 조회 갱신으로 상태나 traceId가 바뀌었을 때만(ROC-118, 2초 폴링마다 남기지 않음) | INFO `AiJobLog` | `AI_JOB_UPDATED jobId=… type=… from=RUNNING to=COMPLETED traceId=… requestId=…`(그 조회의 requestId, 내부 상태 `WAITING`도 그대로, FAILED면 traceId가 없을 때 오류 details의 값). 식별자 모양이 아닌 traceId는 `(unrecognized)` |
+| 인사이트 작업이 `FAILED`가 된 것을 처음 확인했을 때, `AI_JOB_FAILED` 바로 뒤(ROC-213) | WARN `AiJobLog`(작업당 한 번, type=insight만) | `AI_JOB_FAILURE_DETAIL jobId=… type=insight traceId=… aiCode=… userCode=NO_DATA\|INSIGHT_FAILED reasons=1:schema,2:llm:Timeout requestId=…`. 사유 종류 토큰만 남기고 AI 메시지·LLM 응답 조각·한글 문장·숫자는 남기지 않음. 식별자 모양이 아닌 `aiCode`·`traceId`는 `(unrecognized)`, 사유를 모르면 `reasons=none` |
 | AI가 인사이트 접수를 400 `INVALID_INPUT`으로 거절(backend 요청 버그, ROC-186) | ERROR `InsightService` + 이어서 `GlobalExceptionHandler` 500 | AI의 `message`·`details`는 이 로그에만 남고 응답에는 없음 |
 
 ```
@@ -425,7 +444,7 @@ grep "\[req_25772636bf21\]" app.log
 
 **AI 작업 찾기 (requestId → jobId → traceId, ROC-118)** 결정 기록: `docs/adr/2026-11-05-ai-job-request-log.md`.
 1. 접수 응답의 requestId로 `AI_JOB_ACCEPTED`(인사이트 재접수면 `AI_JOB_REUSED`)를 찾아 `jobId`를 얻습니다.
-2. `jobId=<jobId> `로 `AI_JOB_UPDATED`(상태 전이·traceId·각 조회의 requestId)와 `AI_JOB_FAILED`, 1차 분석 네이버 단계 로그를 찾습니다. 조회 requestId는 접수 때와 다른 값입니다.
+2. `jobId=<jobId> `로 `AI_JOB_UPDATED`(상태 전이·traceId·각 조회의 requestId)와 `AI_JOB_FAILED`, 실패한 인사이트의 `AI_JOB_FAILURE_DETAIL`(AI 코드·사유 종류, ROC-213), 1차 분석 네이버 단계 로그를 찾습니다. 조회 requestId는 접수 때와 다른 값입니다.
 3. `traceId`로 LangSmith·AI 서버 로그를 찾습니다. AI 서버에는 같은 requestId가 `X-Request-Id`로 갑니다.
 
 ```bash
