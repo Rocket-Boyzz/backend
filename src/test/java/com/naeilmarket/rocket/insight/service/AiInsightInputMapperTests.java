@@ -453,19 +453,85 @@ class AiInsightInputMapperTests {
 	}
 
 	@Test
-	@DisplayName("ROC-199: 테스트 상품 평균·카테고리 이름·기존 조회자 수는 input에 넣지 않는다(ai 명세에 없다)")
-	void testProductsAreNotSent() throws Exception {
-		CategoryBaseline withTests = new CategoryBaseline("파이/케익", new BigDecimal("0.2"),
-				new Interval(new BigDecimal("0.133"), new BigDecimal("0.289")), 100, false, new BigDecimal("1.25"),
-				new Judgement("higher", "positive", "높음"), new TestProductsBaseline(new BigDecimal("0.3"),
-						new Interval(new BigDecimal("0.184"), new BigDecimal("0.449")), 50, false));
-
-		AiInsightInput input = map(response().categoryBaseline(withTests));
+	@DisplayName("ROC-235: 카테고리 이름·구간·testProducts 객체는 input에 넣지 않는다. 같은 카테고리 키는 기존 평균 1개와 다른 테스트 상품 평균 2개뿐이다")
+	void testProductsAreSentOnlyAsTwoMetrics() throws Exception {
+		AiInsightInput input = map(response().categoryBaseline(withTestProducts("0.3", 50)));
 		String json = JSON.writeValueAsString(input);
 
 		assertThat(input.metrics().keySet().stream().filter((name) -> name.contains("카테고리"))).containsExactly(
-				"같은 카테고리 기존 상품 평균 가상 구매 전환율(%)");
+				"같은 카테고리 기존 상품 평균 가상 구매 전환율(%)", "같은 카테고리 다른 테스트 상품 평균 가상 구매 전환율(%)",
+				"같은 카테고리 다른 테스트 상품 평균 고유 조회자 수");
 		assertThat(json).doesNotContain("파이/케익").doesNotContain("testProducts").doesNotContain("categoryName");
+	}
+
+	@Test
+	@DisplayName("ROC-235: 다른 테스트 상품 평균 2개는 전환율 × 100(0.239 → 23.9, 0.15 → 15), 조회자 수는 그대로이고 기존 카테고리 비교 키 바로 뒤에 놓인다")
+	void testProductsKeysFollowExistingCategoryKeys() {
+		Map<String, BigDecimal> metrics = map(response().categoryBaseline(withTestProducts("0.239", 52))).metrics();
+
+		assertThat(metrics.get("같은 카테고리 다른 테스트 상품 평균 가상 구매 전환율(%)")).isEqualByComparingTo("23.9");
+		assertThat(metrics.get("같은 카테고리 다른 테스트 상품 평균 고유 조회자 수")).isEqualByComparingTo("52");
+		assertThat(map(response().categoryBaseline(withTestProducts("0.15", 7))).metrics()
+			.get("같은 카테고리 다른 테스트 상품 평균 가상 구매 전환율(%)")).isEqualByComparingTo("15");
+
+		List<String> names = new ArrayList<>(metrics.keySet());
+		int relative = names.indexOf("기존 상품 대비 상대 반응(배)");
+		assertThat(relative).isGreaterThanOrEqualTo(0);
+		assertThat(names.indexOf("같은 카테고리 다른 테스트 상품 평균 가상 구매 전환율(%)")).isEqualTo(relative + 1);
+		assertThat(names.indexOf("같은 카테고리 다른 테스트 상품 평균 고유 조회자 수")).isEqualTo(relative + 2);
+		// 정수로 나가므로 지수 표기가 없다
+		assertThat(metrics.get("같은 카테고리 다른 테스트 상품 평균 고유 조회자 수").toPlainString()).isEqualTo("52");
+	}
+
+	@Test
+	@DisplayName("ROC-235: testProducts가 null(다른 기업 2곳 미만)이면 두 키 모두 넣지 않는다. 기존 카테고리 비교 키는 그대로다")
+	void nullTestProductsOmitsBothKeys() {
+		Map<String, BigDecimal> metrics = map(response().categoryBaseline(baseline("0.2", "1.25"))).metrics();
+
+		assertThat(metrics.keySet()).doesNotContain("같은 카테고리 다른 테스트 상품 평균 가상 구매 전환율(%)",
+				"같은 카테고리 다른 테스트 상품 평균 고유 조회자 수");
+		assertThat(metrics.keySet()).contains("같은 카테고리 기존 상품 평균 가상 구매 전환율(%)", "기존 상품 대비 상대 반응(배)");
+	}
+
+	@Test
+	@DisplayName("ROC-235: categoryBaseline 자체가 null이면 다른 테스트 상품 평균 키도 넣지 않는다")
+	void nullCategoryBaselineOmitsTestProductsKeys() {
+		assertThat(map(response()).metrics().keySet()).noneMatch((name) -> name.contains("다른 테스트 상품"));
+	}
+
+	@Test
+	@DisplayName("ROC-235: testProducts가 있고 전환율만 null(조회자 합 0)이면 전환율 키만 빼고 조회자 수 키는 0으로 넣는다")
+	void testProductsWithoutRateKeepsViewerCount() {
+		Map<String, BigDecimal> metrics = map(response().categoryBaseline(withTestProducts(null, 0))).metrics();
+
+		assertThat(metrics.keySet()).doesNotContain("같은 카테고리 다른 테스트 상품 평균 가상 구매 전환율(%)");
+		assertThat(metrics).containsKey("같은 카테고리 다른 테스트 상품 평균 고유 조회자 수");
+		assertThat(metrics.get("같은 카테고리 다른 테스트 상품 평균 고유 조회자 수")).isEqualByComparingTo("0");
+	}
+
+	@Test
+	@DisplayName("ROC-235: 다른 테스트 상품 평균의 95% 구간과 소표본 여부는 input에 싣지 않는다(smallSampleGroups에도 넣지 않는다)")
+	void testProductsIntervalAndSmallSampleAreNotSent() {
+		// 구간 0.111~0.999, 소표본 true. 입력 어디에도 이 값이 나오면 안 된다
+		TestProductsBaseline tests = new TestProductsBaseline(new BigDecimal("0.3"),
+				new Interval(new BigDecimal("0.111"), new BigDecimal("0.999")), 5, true);
+		CategoryBaseline withTests = new CategoryBaseline("파이/케익", new BigDecimal("0.2"), null, 100, false,
+				new BigDecimal("1.25"), new Judgement("higher", "positive", "높음"), tests);
+
+		AiInsightInput input = map(response().categoryBaseline(withTests));
+
+		assertThat(input.metrics().keySet()).noneMatch((name) -> name.contains("다른 테스트 상품") && name.contains("구간"));
+		assertThat(input.metrics().values()).noneMatch((value) -> value.compareTo(new BigDecimal("11.1")) == 0
+				|| value.compareTo(new BigDecimal("99.9")) == 0);
+		assertThat(input.smallSampleGroups()).noneMatch((name) -> name.contains("테스트 상품"));
+	}
+
+	private static CategoryBaseline withTestProducts(String rate, long uniqueViewers) {
+		TestProductsBaseline tests = new TestProductsBaseline((rate != null) ? new BigDecimal(rate) : null,
+				new Interval(new BigDecimal("0.184"), new BigDecimal("0.449")), uniqueViewers, false);
+		return new CategoryBaseline("파이/케익", new BigDecimal("0.2"),
+				new Interval(new BigDecimal("0.133"), new BigDecimal("0.289")), 100, false, new BigDecimal("1.25"),
+				new Judgement("higher", "positive", "높음"), tests);
 	}
 
 	private static CategoryBaseline baseline(String rate, String ratio) {
