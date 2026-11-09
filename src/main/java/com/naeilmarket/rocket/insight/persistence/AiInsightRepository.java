@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -65,6 +66,33 @@ public class AiInsightRepository {
 		return first(this.jdbc.query("select " + COLUMNS + " from \"aiInsight\" where \"companyId\" = ? and "
 				+ "\"productId\" = ? and \"fromDate\" = ? and \"toDate\" = ? and \"requestedDate\" = ?", this::map,
 				companyId, productId, fromDate, toDate, requestedDate));
+	}
+
+	/** 그 작업의 결과 ID({@code "aiInsight".id}). 아직 저장되지 않았으면 빈 값. */
+	public Optional<UUID> findIdByJobId(String jobId) {
+		return first(this.jdbc.queryForList("select id from \"aiInsight\" where \"jobId\" = ?", UUID.class, jobId));
+	}
+
+	/**
+	 * 같은 기업·상품·기간(정규화한 from·to와 같은 행만)의 저장된 결과 요약. 최신순(완료 시각, 같으면 id 내림차순)이다. 같은 키는 하루에 한 행이라
+	 * 행 수는 기간의 날 수를 넘지 않는다(ROC-230).
+	 */
+	public List<AiInsightSummary> findHistory(UUID companyId, UUID productId, LocalDate fromDate, LocalDate toDate) {
+		return this.jdbc.query(
+				"select id, \"completedAt\", \"traceId\", \"requestedDate\" from \"aiInsight\" where \"companyId\" = ? "
+						+ "and \"productId\" = ? and \"fromDate\" = ? and \"toDate\" = ? "
+						+ "order by \"completedAt\" desc, id desc",
+				(rs, rowNum) -> new AiInsightSummary(rs.getObject("id", UUID.class),
+						rs.getObject("completedAt", OffsetDateTime.class).toInstant(), rs.getString("traceId"),
+						rs.getObject("requestedDate", LocalDate.class)),
+				companyId, productId, fromDate, toDate);
+	}
+
+	/** 그 기업·상품의 결과 JSON(AI가 준 그대로). 다른 기업·상품의 ID면 빈 값이다(ROC-230). */
+	public Optional<JsonNode> findResult(UUID companyId, UUID productId, UUID id) {
+		return first(this.jdbc.query(
+				"select result::text as result from \"aiInsight\" where id = ? and \"companyId\" = ? and \"productId\" = ?",
+				(rs, rowNum) -> this.jsonMapper.readTree(rs.getString("result")), id, companyId, productId));
 	}
 
 	private AiInsight map(ResultSet rs, int rowNum) throws SQLException {

@@ -1,6 +1,7 @@
 package com.naeilmarket.rocket.ai.job.dto;
 
 import java.time.Instant;
+import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.JsonNode;
@@ -36,21 +37,29 @@ import com.naeilmarket.rocket.dashboard.service.KstDateRange;
  * @param generatedAt 완료한 인사이트만: 생성 시각(backend가 완료를 처음 본 시각, ISO 8601 UTC)
  * @param regenerableAt 완료한 인사이트만: 같은 기간을 새로 만들 수 있는 시각(접수일 다음 KST 자정, ISO 8601 UTC). 이미 지났으면 지금 새로
  * 만들 수 있다
+ * @param insightId 완료한 인사이트가 DB에 저장됐을 때만: 저장된 기록 ID({@code "aiInsight".id}). 생성 기록 상세 조회
+ * {@code GET /company/products/{productId}/insights/{insightId}}와 목록의 {@code id}에 쓴다(ROC-230). 저장 전·저장 실패면 키를 뺀다
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AiJobResponse(String jobId, String type, AiJobStatus status, String traceId, Instant createdAt,
-		JsonNode result, AiJobError error, Instant generatedAt, Instant regenerableAt) {
+		JsonNode result, AiJobError error, Instant generatedAt, Instant regenerableAt, UUID insightId) {
 
 	/** 하루 한 번 만드는 작업 종류(인사이트). {@code InsightService.TYPE}과 같다. */
 	private static final String INSIGHT = "insight";
 
 	public static AiJobResponse from(StoredAiJob job) {
+		return from(job, null);
+	}
+
+	/** @param insightId 완료 작업이 저장된 기록 ID. 없으면 {@code null}(인사이트 완료가 아닌 작업에는 넣지 않는다) */
+	public static AiJobResponse from(StoredAiJob job, UUID insightId) {
 		boolean waiting = job.status() == AiJobStatus.WAITING;
 		boolean completedInsight = INSIGHT.equals(job.type()) && job.status() == AiJobStatus.COMPLETED;
 		return new AiJobResponse(job.jobId(), job.type(), waiting ? AiJobStatus.RUNNING : job.status(), job.traceId(),
 				job.createdAt(), waiting ? null : job.result(), job.error(),
 				completedInsight ? job.completedAt() : null,
-				completedInsight ? KstDateRange.nextKstMidnight(job.createdAt()) : null);
+				completedInsight ? KstDateRange.nextKstMidnight(job.createdAt()) : null,
+				completedInsight ? insightId : null);
 	}
 
 	// 결과(분석 내용)가 로그에 통째로 찍히지 않게 한다.

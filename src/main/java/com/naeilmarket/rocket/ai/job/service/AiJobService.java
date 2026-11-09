@@ -3,6 +3,7 @@ package com.naeilmarket.rocket.ai.job.service;
 import java.time.Clock;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -14,6 +15,8 @@ import org.springframework.stereotype.Service;
 
 import com.naeilmarket.rocket.ai.client.AiJob;
 import com.naeilmarket.rocket.ai.client.AiJobError;
+import com.naeilmarket.rocket.ai.client.AiJobStatus;
+import com.naeilmarket.rocket.ai.job.dto.AiJobResponse;
 import com.naeilmarket.rocket.ai.client.AiServerClient;
 import com.naeilmarket.rocket.ai.job.store.AiJobStore;
 import com.naeilmarket.rocket.ai.job.store.AiJobStore.Update;
@@ -91,6 +94,32 @@ public class AiJobService {
 		StoredAiJob job = stored.get();
 		Ownership.requireOwnedBy(account, job.companyId());
 		return job.isActive() ? refresh(job, requestId) : job;
+	}
+
+	/**
+	 * 작업 조회 응답({@link #get}과 같은 확인·갱신). 완료 작업이 저장된 기록이면 그 ID({@code insightId}, ROC-230)를 싣는다. 기록 ID를 찾지
+	 * 못하면(저장 전·저장 실패·DB 오류) 키를 빼고 응답은 그대로 준다.
+	 * @throws BusinessException {@link #get}과 같다
+	 * @throws ForwardedErrorException {@link #get}과 같다
+	 */
+	public AiJobResponse view(AuthenticatedAccount account, String jobId, String requestId) {
+		StoredAiJob job = get(account, jobId, requestId);
+		return AiJobResponse.from(job, archivedId(job, requestId));
+	}
+
+	private UUID archivedId(StoredAiJob job, String requestId) {
+		AiJobProgressHandler handler = this.handlers.get(job.type());
+		if (handler == null || job.status() != AiJobStatus.COMPLETED) {
+			return null;
+		}
+		try {
+			return handler.archivedId(job).orElse(null);
+		}
+		catch (RuntimeException ex) {
+			logger.warn("could not look up the stored record id of the job; omitted it: jobId={} requestId={} reason={}",
+					job.jobId(), requestId, ex.getClass().getSimpleName());
+			return null;
+		}
 	}
 
 	/** 메모리에 없는 작업을 종류별 저장소에서 찾는다(지금은 인사이트 완료 결과만 저장한다, ROC-203). */

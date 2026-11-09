@@ -224,7 +224,7 @@ class InsightResultReuseApiTests extends InsightApiTestBase {
 		assertThat(aiPostCount()).isEqualTo(1);
 		assertThat(lookup.getResponse().getStatus()).as(bodyOf(lookup)).isEqualTo(200);
 		assertThat((Map<String, Object>) JsonPath.read(bodyOf(lookup), "$")).containsOnlyKeys("jobId", "type", "status",
-				"traceId", "createdAt", "result", "generatedAt", "regenerableAt");
+				"traceId", "createdAt", "result", "generatedAt", "regenerableAt", "insightId");
 		assertThat(text(lookup, "$.type")).isEqualTo("insight");
 		assertThat(text(lookup, "$.status")).isEqualTo("COMPLETED");
 		assertThat(text(lookup, "$.traceId")).isEqualTo("run-1");
