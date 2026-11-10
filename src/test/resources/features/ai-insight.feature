@@ -186,7 +186,8 @@ Feature: AI 인사이트 검증
     And AI 서버 호출은 1번이다
 
   # 설계 기법: 예외 흐름 (AI 실패 후 대시보드)
-  # 메모: qa Test env는 LLM 키가 없어 인사이트 작업이 FAILED로 끝나므로 이 흐름을 그대로 확인할 수 있다(AI 서버 코드는 AI_UNAVAILABLE, 브라우저가 받는 코드는 INSIGHT_FAILED. backend InsightFailureMapper)
+  # 메모: AI 서버가 실패하면 AI 서버 코드는 AI_UNAVAILABLE, 브라우저가 받는 코드는 INSIGHT_FAILED다(backend InsightFailureMapper).
+  #   qa Test env는 ai LLM mock(LLM_MODE=mock, ai ROC-243)으로 작업이 늘 COMPLETED라 지금은 FAILED 작업을 만들 수 없다. ai에 실패용 mock 스위치가 생기면 실행한다
   @TC-AI-016 @P1 @QA-05 @BE @API @todo
   Scenario: AI 인사이트 작업이 실패해도 대시보드 지표는 그대로 조회된다
     Given 기업 K가 상품 A의 AI 인사이트를 요청한 작업이 FAILED로 끝났고
