@@ -194,3 +194,13 @@ Feature: AI 인사이트 검증
     When 기업 K가 상품 A의 대시보드를 조회하면
     Then 응답 상태 코드는 200이다
     And 고유 조회자는 100명, 고유 가상 구매자는 15명, 가상 구매 전환율은 15%다
+
+  # 기준: AI가 준 오류는 상태·code를 그대로 전달하고, AI가 접수하기 전에 거절되면 보관소에 작업을 남기지 않는다(backend InsightService submitToAi)
+  # 메모: qa Test env에서 AI 예산 상한을 만들 방법이 없어 @API는 붙이지 않았다
+  @TC-AI-018 @P2 @NFR-009 @BE @todo
+  Scenario: AI 서버가 예산 상한으로 거절하면 같은 오류를 그대로 돌려주고 작업을 남기지 않는다
+    Given AI 서버가 인사이트 요청을 503 AI_BUDGET_EXCEEDED로 거절하고
+    When 기업 K가 상품 A의 AI 인사이트를 요청하면
+    Then 응답 상태 코드는 503이다
+    And 오류 코드는 AI_BUDGET_EXCEEDED다
+    And 응답에 작업 ID가 없다
