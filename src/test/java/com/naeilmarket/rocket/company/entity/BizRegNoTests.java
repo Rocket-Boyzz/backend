@@ -25,21 +25,14 @@ class BizRegNoTests {
 		assertThat(BizRegNo.normalize(input)).isEmpty();
 	}
 
-	// 검증 숫자: 앞 9자리 × 가중치 1,3,7,1,3,7,1,3,5의 합 + (9번째 자리 × 5의 십의 자리)를 10으로 나눈 나머지를
-	// 10에서 뺀 값(10이면 0)이 마지막 자리다. 아래 값은 실제 사업자가 아닌 계산용 번호다.
+	// 요구사항 FR-002는 형식(숫자 10자리)·중복만 본다. 실제 등록 여부는 국세청 진위 확인(FR-004)에서 본다.
+	// 앞 4개는 검증 숫자가 맞는 번호, 나머지는 다른 번호다. 둘 다 실제 사업자가 아닌 계산용 번호다.
 	@ParameterizedTest
-	@ValueSource(strings = { "1234567891", "9876543215", "1111111119", "5555555553", "1231231231", "1000000009",
-			"1000000090", "000-00-00000" })
-	@DisplayName("ROC-108: 마지막 자리가 검증 숫자와 맞으면 받는다(9번째 자리 × 5의 올림 포함)")
-	void acceptsValidCheckDigit(String input) {
+	@ValueSource(strings = { "1234567891", "9876543215", "1000000090", "000-00-00000", "1234567890", "1234567892",
+			"123-45-67890", "9876543210", "1111111111", "1000000000" })
+	@DisplayName("ROC-246: 마지막 자리가 검증 숫자와 달라도 숫자 10자리면 받는다")
+	void acceptsAnyCheckDigit(String input) {
 		assertThat(BizRegNo.normalize(input)).contains(input.replace("-", ""));
-	}
-
-	@ParameterizedTest
-	@ValueSource(strings = { "1234567890", "1234567892", "123-45-67890", "9876543210", "1111111111", "1000000000" })
-	@DisplayName("ROC-108: 숫자 10자리여도 마지막 자리가 검증 숫자와 다르면 빈 값")
-	void rejectsWrongCheckDigit(String input) {
-		assertThat(BizRegNo.normalize(input)).isEmpty();
 	}
 
 	@Test

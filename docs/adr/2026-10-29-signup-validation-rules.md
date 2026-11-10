@@ -1,6 +1,6 @@
 # 가입 입력 처리 규칙(문서에 없는 부분)
 
-- 상태: 확정(본문 갱신: ROC-108 사업자등록번호 검증 숫자·`POST /companies/bizno-check`, ROC-109 해시 대기 상한·429. 결정을 뒤집은 것이 아니라 더한 것이라 새 파일로 나누지 않고 갱신 줄에 날짜·Task를 적었다)
+- 상태: 확정(본문 갱신: ROC-108 사업자등록번호 검증 숫자·`POST /companies/bizno-check`, ROC-109 해시 대기 상한·429, 2026-11-10 ROC-246 검증 숫자 검사 철회. 결정을 뒤집은 것이 아니라 더한 것이라 새 파일로 나누지 않고 갱신 줄에 날짜·Task를 적었다)
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
@@ -18,8 +18,8 @@ ROC-107 구현에서 이 부분을 정해야 했다.
 - 검증 순서(앞에서 걸린 하나만 응답)
   - 소비자: 제공자(`UNSUPPORTED_PROVIDER`) → providerUid(500) → 연령대·성별 누락(`PROFILE_REQUIRED`) → 허용 값(`INVALID_PROFILE_VALUE`) → 닉네임 공백(`INVALID_INPUT`) → 재가입(`CONFLICT`) → 닉네임 중복(`NICKNAME_TAKEN`). 수집 목적 안내가 닉네임 오류보다 먼저 나가게 한다.
   - 기업: 회사명(`COMPANY_NAME_REQUIRED`) → 사업자등록번호(`INVALID_BIZ_REG_NO`) → 아이디(`INVALID_LOGIN_ID`) → 비밀번호 길이(`PASSWORD_TOO_SHORT`) → 비밀번호 확인(`PASSWORD_MISMATCH`) → 아이디 중복(`LOGIN_ID_TAKEN`) → 사업자등록번호 중복(`BIZ_REG_NO_TAKEN`).
-- 사업자등록번호: 하이픈만 빼고 숫자 10자리인지 확인한다. 미입력과 형식 오류 모두 400 `INVALID_BIZ_REG_NO`. (2026-10-30 ROC-108에서 갱신: 마지막 자리가 검증 숫자와 맞아야 한다. 앞 9자리 × 가중치 1,3,7,1,3,7,1,3,5의 합에 9번째 자리 × 5의 십의 자리를 더하고 (10 − 합 % 10) % 10이 마지막 자리다. 틀려도 같은 400 `INVALID_BIZ_REG_NO`이고 메시지는 "올바른 사업자등록번호(숫자 10자리)를 입력해 주세요."로 바꿨다. 검증 숫자만 보고, 앞 3자리 세무서 코드(예: `000`)나 실제 등록 여부(국세청 진위 확인, FR-004 Should)는 보지 않는다(사용자 결정).)
-- 가입 1단계 `POST /companies/bizno-check`(ROC-108, 사용자 결정으로 이 Task에 포함): 요청 `{ name, bizRegNo }`, 200 `{ available: true, maskedBizRegNo }`. 가입과 같은 순서·코드로 회사명 → 형식·검증 숫자 → 중복(409 `BIZ_REG_NO_TAKEN`)을 보고, 계정은 만들지 않는다. 가입할 수 없는 번호는 오류로 알리므로 `available`은 언제나 true다. 가입(`POST /companies`)에서 다시 확인한다.
+- 사업자등록번호: 하이픈만 빼고 숫자 10자리인지 확인한다. 미입력과 형식 오류 모두 400 `INVALID_BIZ_REG_NO`. (2026-10-30 ROC-108에서 갱신: 마지막 자리가 검증 숫자와 맞아야 한다. 앞 9자리 × 가중치 1,3,7,1,3,7,1,3,5의 합에 9번째 자리 × 5의 십의 자리를 더하고 (10 − 합 % 10) % 10이 마지막 자리다. 틀려도 같은 400 `INVALID_BIZ_REG_NO`이고 메시지는 "올바른 사업자등록번호(숫자 10자리)를 입력해 주세요."로 바꿨다. 검증 숫자만 보고, 앞 3자리 세무서 코드(예: `000`)나 실제 등록 여부(국세청 진위 확인, FR-004 Should)는 보지 않는다(사용자 결정).) (2026-11-10 ROC-246에서 철회: 검증 숫자 검사를 뺐다. 요구사항 FR-002는 형식(숫자 10자리)·중복만 확인하고, 검증 숫자가 다른 번호를 화면 1단계가 통과시킨 뒤 최종 가입에서 400이 나서 사용자가 원인을 알 수 없었다. 실제 등록 여부는 국세청 진위 확인 API(FR-004, Should)로 확인하기로 했다(사용자 결정). 지금은 하이픈을 뺀 숫자 10자리만 보고, 아니면 400 `INVALID_BIZ_REG_NO`다. 계산 로직은 ROC-108 커밋에 남아 있다.)
+- 가입 1단계 `POST /companies/bizno-check`(ROC-108, 사용자 결정으로 이 Task에 포함): 요청 `{ name, bizRegNo }`, 200 `{ available: true, maskedBizRegNo }`. 가입과 같은 순서·코드로 회사명 → 형식(숫자 10자리, ROC-246부터 검증 숫자는 보지 않음) → 중복(409 `BIZ_REG_NO_TAKEN`)을 보고, 계정은 만들지 않는다. 가입할 수 없는 번호는 오류로 알리므로 `available`은 언제나 true다. 가입(`POST /companies`)에서 다시 확인한다.
 - 비밀번호 해시
   - scrypt `SCryptPasswordEncoder.defaultsForSpringSecurity_v5_8()`: N=2^16, r=8, p=1, 키 32바이트, 솔트 16바이트(해시 하나에 메모리 약 64MiB).
   - 동시에 계산하는 해시 수를 `rocket.password-hash.max-concurrent`(기본 4)로 제한한다. 넘으면 공정 Semaphore로 순서대로 최대 `rocket.password-hash.max-wait`(기본 5초) 기다리고, 넘으면 429 `TOO_MANY_REQUESTS`("요청이 많아 잠시 후 다시 시도해 주세요.", 공통 상태 표의 429 요청 횟수 초과)로 거부한다. 가입·로그인 모두 `common.security.PasswordHasher`를 쓴다. (2026-10-29 ROC-109에서 갱신: 처음에는 대기 상한이 없었다.)
