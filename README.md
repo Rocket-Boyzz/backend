@@ -68,7 +68,7 @@ DB를 지우고 처음부터 다시 만들려면 `docker compose down -v`로 볼
 | `POST http://localhost:8080/api/v1/hello` (`{"name":"장보기왕"}`) | 요청 본문 검증 샘플 |
 | `http://localhost:8080/actuator/health` | 상태 확인 |
 | `GET http://localhost:8080/actuator/prometheus` | Prometheus 수집용 메트릭(요청 수·오류·응답 시간 `http_server_requests_seconds_*`, JVM 등). 인증 없이 부릅니다(ROC-105, 공통 ADR-046). 수집 주소는 `http://backend:8080/actuator/prometheus`입니다(공통 ADR-046 결정 3, `backend`는 infra compose의 서비스 이름). 외부 차단은 infra가 맡는 것으로 제안돼 있고(공통 ADR-054, 제안, ROC-204), 그 차단이 적용되기 전에는 8080으로 직접 닿으면 인증 없이 보입니다. 라벨에 사용자 ID·상품 ID 같은 고유값은 없고 `uri`는 `/api/v1/ai-jobs/{jobId}` 같은 템플릿입니다. 오류 수는 별도 메트릭이 아니라 `http_server_requests_seconds_count`의 `status`·`outcome`(예: `outcome="SERVER_ERROR"`)으로 구분합니다. 응답 시간은 3초 기준 구간(`le="3.0"`)도 노출합니다 |
-| `POST http://localhost:8080/api/v1/companies/bizno-check` | 기업 가입 1단계(비회원, `{ name, bizRegNo }`). 회사명·사업자등록번호 형식·검증 숫자·중복 확인. 200 `{ available: true, maskedBizRegNo }`, 계정은 만들지 않음. 오류는 가입과 같은 `COMPANY_NAME_REQUIRED`·`INVALID_BIZ_REG_NO`·409 `BIZ_REG_NO_TAKEN` |
+| `POST http://localhost:8080/api/v1/companies/bizno-check` | 기업 가입 1단계(비회원, `{ name, bizRegNo }`). 회사명·사업자등록번호 형식(숫자 10자리)·중복 확인(검증 숫자는 보지 않음, ROC-246). 200 `{ available: true, maskedBizRegNo }`, 계정은 만들지 않음. 오류는 가입과 같은 `COMPANY_NAME_REQUIRED`·`INVALID_BIZ_REG_NO`·409 `BIZ_REG_NO_TAKEN` |
 | `POST http://localhost:8080/api/v1/companies` | 기업 가입(비회원). 201 `{ accessToken, tokenType, company: { id, name, maskedBizRegNo } }` + refreshToken 쿠키 |
 | `POST http://localhost:8080/api/v1/companies/login` | 기업 로그인(`{ loginId, password }`). 200, 응답은 가입과 같음 |
 | `POST http://localhost:8080/api/v1/operators/login` | 운영자 로그인. 200 `{ accessToken, tokenType, operator: { id, loginId } }` + refreshToken 쿠키 |
@@ -491,7 +491,7 @@ src/main/java/com/naeilmarket/rocket/
 │   ├── service/                             가입(ConsumerSignupService), 소셜 로그인(ConsumerOAuthLoginService), 가입 완료·내 계정(ConsumerAccountService)
 │   └── oauth/                               제공자 클라이언트(카카오·네이버·Google), 설정(rocket.oauth.*)
 ├── company/                                 기업: 가입·로그인 API(CompanyController)·서비스, Company 엔티티,
-│                                            사업자등록번호 형식·검증 숫자·마스킹(entity/BizRegNo)
+│                                            사업자등록번호 형식(숫자 10자리)·마스킹(entity/BizRegNo)
 ├── operator/                                운영자: 로그인 API(OperatorController)·서비스, Operator 엔티티
 ├── auth/                                    토큰 갱신·로그아웃 API(AuthController), 갱신 때 계정 상태 확인(service/TokenRefreshService)
 ├── category/                                카테고리 엔티티(읽기 전용)·Repository, 목록 API(controller/CategoryController,
