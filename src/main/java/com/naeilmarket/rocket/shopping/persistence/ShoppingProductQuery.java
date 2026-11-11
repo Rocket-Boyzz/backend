@@ -41,7 +41,7 @@ public class ShoppingProductQuery {
 	 * 진열 중인 상품을 listedAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset).
 	 * @param categoryId 이 카테고리와 그 아래 모든 하위 카테고리의 상품만. {@code null}이면 전체
 	 * @param terms 검색어(정규화·동의어 변형). 상품명·keywords 원소 중 하나라도 변형 하나를 포함하거나(대소문자·공백 무시), 카테고리 이름
-	 * 낱말이 변형을 포함하는 카테고리(와 그 하위)의 상품만. {@code null}이면 전체
+	 * 낱말이 변형과 같거나 변형으로 끝나는 세부 카테고리(depth 3)의 상품만. {@code null}이면 전체
 	 * @param after 이 위치 다음부터. {@code null}이면 처음부터
 	 * @param limit 최대 행 수
 	 */
@@ -92,11 +92,11 @@ public class ShoppingProductQuery {
 	}
 
 	/**
-	 * 오타 교정 후보로 쓸 카테고리 이름 낱말(이름을 {@code /}로 나눠 정규화한 것). 글자 수가 범위 안인 것만 읽는다.
+	 * 오타 교정 후보로 쓸 세부 카테고리(depth 3) 이름 낱말(이름을 {@code /}로 나눠 정규화한 것). 글자 수가 범위 안인 것만 읽는다.
 	 */
 	public Set<String> findCategoryWords(int minLength, int maxLength) {
 		String sql = "select distinct w.word from (select " + normalized("t.token") + " as word"
-				+ " from category c, unnest(string_to_array(c.name, '/')) as t(token)) w"
+				+ " from category c, unnest(string_to_array(c.name, '/')) as t(token) where c.depth = 3) w"
 				+ " where char_length(w.word) between :minLength and :maxLength";
 		return readWords(sql, minLength, maxLength);
 	}
@@ -136,14 +136,12 @@ public class ShoppingProductQuery {
 				+ " or exists (select 1 from unnest(p.keywords) as k(keyword) where " + normalized("k.keyword")
 				+ " like any (array[:keywordPatterns]))");
 		if (!terms.categoryVariants().isEmpty()) {
-			// 이름 낱말(/로 나눈 것)이 검색어나 그 변형을 포함하는 카테고리와 그 하위 카테고리. 재귀는 categoryId 필터와 같은
-			// 방식이고, union(중복 제거)이라 잘못된 순환 데이터가 있어도 끝난다.
-			params.addValue("categoryPatterns", likePatterns(terms.categoryVariants()));
-			sql.append(" or p.\"categoryId\" in (with recursive matched(id) as ("
-					+ "select c.id from category c where exists (select 1 from unnest(string_to_array(c.name, '/'))"
-					+ " as t(token) where " + normalized("t.token") + " like any (array[:categoryPatterns]))"
-					+ " union select c.id from category c join matched m on c.\"parentCategoryId\" = m.id)"
-					+ " select id from matched)");
+			// 세부 카테고리(depth 3)의 이름 낱말(/로 나눈 것)이 검색어나 그 변형과 같거나 그것으로 끝나는 카테고리. 그 카테고리 상품만
+			// 가져오고(상위 카테고리 이름으로 하위 전체를 가져오지 않는다) 재귀는 쓰지 않는다.
+			params.addValue("categoryPatterns", endsWithPatterns(terms.categoryVariants()));
+			sql.append(" or p.\"categoryId\" in (select c.id from category c where c.depth = 3"
+					+ " and exists (select 1 from unnest(string_to_array(c.name, '/')) as t(token) where "
+					+ normalized("t.token") + " like any (array[:categoryPatterns])))");
 		}
 		sql.append(")");
 	}
@@ -155,6 +153,11 @@ public class ShoppingProductQuery {
 
 	private static List<String> likePatterns(List<String> values) {
 		return values.stream().map((value) -> "%" + escapeLike(value) + "%").toList();
+	}
+
+	/** 값으로 끝나는(같은 것 포함) 낱말과 맞는 패턴. */
+	private static List<String> endsWithPatterns(List<String> values) {
+		return values.stream().map((value) -> "%" + escapeLike(value)).toList();
 	}
 
 	/**

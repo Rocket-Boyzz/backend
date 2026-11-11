@@ -729,7 +729,7 @@ class ShoppingProductApiTests {
 		product(categoryId).name(token + "감자칩").insert();
 		List<String> all = List.of(dumpling.toString(), gyoza.toString(), dimsum.toString());
 
-		for (String keyword : List.of("만두", "교자", "딤섬", "군만두", "물만두")) {
+		for (String keyword : List.of("만두", "교자", "딤섬")) {
 			assertThat(listAllIds(categoryId, token + keyword)).as("keyword=%s", token + keyword)
 				.containsExactlyInAnyOrderElementsOf(all);
 		}
@@ -786,30 +786,67 @@ class ShoppingProductApiTests {
 		assertThat(listAllIds(null, "감자")).contains(potato.toString(), corn.toString()).doesNotContain(apple.toString());
 		assertThat(listAllIds(null, "옥수수")).contains(corn.toString()).doesNotContain(potato.toString(), apple.toString());
 		assertThat(listAllIds(null, "apple")).contains(apple.toString()).doesNotContain(potato.toString(), corn.toString());
-		// 수박은 어느 상품명·사전 낱말과도 거리 1 안이 아니라 오타 교정도 일어나지 않는다. 다른 테스트가 넣은 상품과 섞여도 비어 있어야 한다.
-		assertThat(listAllIds(null, "수박")).isEmpty();
 	}
 
 	// ===== 목록: 카테고리 이름(ROC-284) =====
 
 	@Test
-	@DisplayName("ROC-284: 검색어가 카테고리 이름 낱말을 포함하면 그 카테고리와 하위 카테고리 상품이 나온다")
-	void listMatchesCategoryNameWithDescendants() throws Exception {
+	@DisplayName("ROC-284: 세부 카테고리(depth 3) 이름 낱말이 검색어와 같거나 검색어로 끝나면 그 카테고리 상품만 나온다")
+	void listMatchesLeafCategoryNameOnly() throws Exception {
 		String token = uniqueToken();
-		int top = insertCategoryNamed(null, 1, token + "/별미");
-		int child = insertCategoryNamed(top, 2, "하위-" + UUID.randomUUID());
-		int grandChild = insertCategoryNamed(child, 3, "손자-" + UUID.randomUUID());
+		int leaf = insertLeafNamed(token + "/별미");
+		int endsWithToken = insertLeafNamed("앞말" + token);
+		int startsWithToken = insertLeafNamed(token + "뒷말");
 		int other = insertCategory();
-		UUID inTop = product(top).insert();
-		UUID inGrandChild = product(grandChild).insert();
-		UUID alsoByName = product(grandChild).name(token + " 이름도 일치").insert();
+		UUID inLeaf = product(leaf).insert();
+		UUID inEndsWith = product(endsWithToken).insert();
+		UUID inStartsWith = product(startsWithToken).insert();
+		UUID alsoByName = product(leaf).name(token + " 이름도 일치").insert();
 		product(other).insert();
-		product(other).keywords("배").insert();
 
-		assertThat(listAllIds(null, token.toLowerCase()))
-			.containsExactlyInAnyOrder(inTop.toString(), inGrandChild.toString(), alsoByName.toString());
+		// 낱말 전체 일치(leaf)와 낱말이 검색어로 끝남(endsWithToken)은 나오고, 낱말이 검색어로 시작할 뿐인 것은 나오지 않는다.
+		assertThat(listAllIds(null, token.toLowerCase())).containsExactlyInAnyOrder(inLeaf.toString(),
+				inEndsWith.toString(), alsoByName.toString());
+		assertThat(listAllIds(null, token)).doesNotContain(inStartsWith.toString());
 		// 같은 카테고리 이름의 다른 낱말(별미)로도 찾는다.
-		assertThat(listAllIds(null, "별미")).contains(inTop.toString(), inGrandChild.toString());
+		assertThat(listAllIds(null, "별미")).contains(inLeaf.toString(), alsoByName.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 상위 카테고리(depth 1·2) 이름이 일치해도 하위 카테고리 상품을 가져오지 않는다")
+	void listCategoryNameMatchDoesNotPullDescendants() throws Exception {
+		String token = uniqueToken();
+		int top = insertCategoryNamed(null, 1, token + "/상위");
+		int middle = insertCategoryNamed(top, 2, token + "/중간");
+		int leaf = insertCategoryNamed(middle, 3, "하위-" + UUID.randomUUID());
+		UUID inTop = product(top).insert();
+		UUID inMiddle = product(middle).insert();
+		UUID inLeaf = product(leaf).insert();
+
+		assertThat(listAllIds(null, token.toLowerCase())).doesNotContain(inTop.toString(), inMiddle.toString(),
+				inLeaf.toString());
+		assertThat(listAllIds(null, "상위")).doesNotContain(inTop.toString(), inMiddle.toString(), inLeaf.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 식품·기타·일반·세트 같은 일반어는 카테고리 이름 일치로 상품을 끌어오지 않는다")
+	void listGenericWordsDoNotMatchCategoryNames() throws Exception {
+		String token = uniqueToken();
+		// 시드의 세부 카테고리 중 이름에 일반어가 들어 있는 것: 기타냉동/간편조리식품, 일반스낵, 기타과자, 과자/쿠키세트, 세트요리, 빙수/기타재료
+		List<Integer> categories = List.of(categoryIdByCode("50001878"), categoryIdByCode("50022500"),
+				categoryIdByCode("50022739"), categoryIdByCode("50022699"), categoryIdByCode("50014042"),
+				categoryIdByCode("50022982"));
+		List<String> ids = new ArrayList<>();
+		for (int category : categories) {
+			ids.add(product(category).name(token + " 맛있는 한 끼").insert().toString());
+		}
+
+		for (String generic : List.of("식품", "기타", "일반", "세트", "간편", "조리", "냉동", "재료", "요리")) {
+			assertThat(listAllIds(null, generic)).as("keyword=%s", generic).doesNotContainAnyElementsOf(ids);
+		}
+		// 일반어가 낱말 끝에 붙은 더 구체적인 이름은 그대로 찾는다: 과자 -> 기타과자, 스낵 -> 일반스낵
+		assertThat(listAllIds(null, "과자")).contains(ids.get(2), ids.get(3), ids.get(1));
+		assertThat(listAllIds(null, "기타과자")).contains(ids.get(2));
 	}
 
 	@Test
@@ -829,7 +866,7 @@ class ShoppingProductApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-284: 라면은 봉지라면·컵라면 상품을 모두 찾고 라면/면류 카테고리 이름의 다른 낱말(면류)로도 찾는다")
+	@DisplayName("ROC-284: 라면은 봉지라면·컵라면 상품을 모두 찾는다(낱말이 라면으로 끝남). 중분류 라면/면류의 낱말(면류)로는 찾지 않는다")
 	void listRamenFindsBothRamenCategories() throws Exception {
 		int bagRamen = categoryIdByCode(CODE_BAG_RAMEN);
 		int cupRamen = categoryIdByCode(CODE_CUP_RAMEN);
@@ -839,11 +876,13 @@ class ShoppingProductApiTests {
 		UUID inCup = product(cupRamen).name(token + " 국물 담백").insert();
 		UUID inCookie = product(cookie).name(token + " 국물 달콤").insert();
 
-		for (String keyword : List.of("라면", "라멘", "면류")) {
+		for (String keyword : List.of("라면", "라멘")) {
 			assertThat(listAllIds(null, keyword)).as("keyword=%s", keyword)
 				.contains(inBag.toString(), inCup.toString())
 				.doesNotContain(inCookie.toString());
 		}
+		// 라면/면류는 중분류(depth 2)라 이름으로는 찾지 않는다.
+		assertThat(listAllIds(null, "면류")).doesNotContain(inBag.toString(), inCup.toString(), inCookie.toString());
 		// 봉지라면은 봉지라면 카테고리만 찾는다.
 		assertThat(listAllIds(null, "봉지라면")).contains(inBag.toString()).doesNotContain(inCup.toString(), inCookie.toString());
 	}
@@ -983,16 +1022,35 @@ class ShoppingProductApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-284: 가까운 낱말이 없으면 교정하지 않고 빈 목록과 nextCursor null이다")
+	@DisplayName("ROC-284: 가까운 낱말이 없으면 교정하지 않고 빈 목록과 nextCursor null이다(다른 데이터와 겹칠 수 없는 고유 검색어)")
 	void listWithoutCandidateIsEmpty() throws Exception {
 		int categoryId = insertCategory();
 		product(categoryId).name("유기농 사과").insert();
+		// UUID로 만든 검색어라 어느 상품명·카테고리·사전 낱말과도 거리가 멀다. 공유 DB의 다른 데이터에 기대지 않는다.
+		String unique = "zq" + UUID.randomUUID().toString().replace("-", "");
 
-		this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", "qwertyuiopasdf")))
+		this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", unique)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items").isEmpty())
 			.andExpect(jsonPath("$.nextCursor").isEmpty());
-		assertThat(listAllIds(categoryId, "zzqqxxww")).isEmpty();
+		assertThat(listAllIds(categoryId, unique)).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-284: 가장 가까운 교정어에 결과가 없으면 다음 후보를 써서(최대 3개) 처음으로 결과가 있는 것을 돌려준다")
+	void listTriesNextCorrectionCandidate() throws Exception {
+		int categoryId = insertCategory();
+		int otherCategoryId = insertCategory();
+		String token = uniqueToken();
+		// 검색어 …바나나쥬스: 낱말 …바나나주스는 거리 1(다른 카테고리), …바나나주슷은 거리 2(이 카테고리)
+		UUID nearer = product(otherCategoryId).name(token + "바나나주스").insert();
+		UUID farther = product(categoryId).name(token + "바나나주슷").insert();
+		String query = token + "바나나쥬스";
+
+		assertThat(listAllIds(categoryId, query)).containsExactly(farther.toString());
+		assertThat(listAllIds(otherCategoryId, query)).containsExactly(nearer.toString());
+		// 카테고리 없이는 가장 가까운 후보에서 결과가 나와 거기서 멈춘다.
+		assertThat(listAllIds(null, query)).containsExactly(nearer.toString());
 	}
 
 	@Test
@@ -1297,6 +1355,13 @@ class ShoppingProductApiTests {
 		Integer id = this.jdbc.queryForObject("select id from category where \"naverCategoryCode\" = ?", Integer.class,
 				naverCategoryCode);
 		return id;
+	}
+
+	/** 새 대분류·중분류 아래에 이름이 {@code name}인 세부 카테고리(depth 3)를 넣는다. */
+	private int insertLeafNamed(String name) {
+		int top = insertCategory();
+		int middle = insertCategory(top, 2);
+		return insertCategoryNamed(middle, 3, name);
 	}
 
 	private int insertCategoryNamed(Integer parentCategoryId, int depth, String name) {

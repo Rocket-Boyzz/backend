@@ -2,7 +2,6 @@ package com.naeilmarket.rocket.shopping.service;
 
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -28,8 +27,9 @@ import com.naeilmarket.rocket.shopping.search.TypoCorrector.LengthRange;
  * <li>0건일 때 "원래 검색어로는 진열 상품 전체에 아무것도 없는지"를 카테고리·커서 없는 exists 쿼리로 확인한다. 이 카테고리 안에서만 없거나
  * 커서가 마지막 페이지를 지난 것이면 교정하지 않는다. 그래야 교정한 결과의 2페이지 이후도 같은 교정어로 이어지고, 원래 결과가 있는
  * 검색어는 교정되지 않는다. (카테고리·커서가 없는 첫 요청이 0건이면 전체에 없다는 뜻이라 exists를 생략한다.)</li>
- * <li>전체에 없으면 아는 낱말 사전(동의어·카테고리 이름·진열 상품명 낱말)에서 가장 가까운 낱말로 바꿔 1을 다시 한다. 가까운 낱말이 없으면
- * 빈 목록이다.</li>
+ * <li>전체에 없으면 아는 낱말 사전(동의어·세부 카테고리 이름·진열 상품명 낱말)에서 가까운 낱말을 최대 3개 고르고, 가까운 순서로 하나씩 바꿔
+ * 1을 다시 해서 처음으로 결과가 있는 것을 쓴다. 가까운 낱말이 없거나 어느 것도 결과가 없으면 빈 목록이다. 교정어는 요청마다 진열 상품
+ * 낱말에서 다시 고르므로, 1·2페이지 사이에 진열 상품이 바뀌면 다른 교정어가 될 수 있다.</li>
  * </ol>
  *
  * 교정어는 응답에 넣지 않는다.
@@ -66,24 +66,28 @@ class ShoppingProductSearch {
 		if (narrowed && this.query.existsListed(original)) {
 			return rows;
 		}
-		Optional<String> corrected = correct(normalized);
-		if (corrected.isEmpty()) {
-			return rows;
+		// 가까운 낱말을 최대 3개까지 차례로 써 보고, 처음으로 결과가 있는 것을 쓴다(같은 요청 안에서).
+		for (String candidate : correctionCandidates(normalized)) {
+			List<ListedRow> corrected = this.query.findListed(categoryId, SearchTerms.of(candidate, this.synonyms), after,
+					limit);
+			if (!corrected.isEmpty()) {
+				// 교정어는 진열 상품명·사전의 낱말이라 개인정보가 아니다. 사용자가 친 원래 검색어는 남기지 않는다.
+				logger.debug("검색 결과가 없어 교정어로 다시 찾았습니다. corrected={}", candidate);
+				return corrected;
+			}
 		}
-		// 교정어는 진열 상품명·사전의 낱말이라 개인정보가 아니다. 사용자가 친 원래 검색어는 남기지 않는다.
-		logger.debug("검색 결과가 없어 교정어로 다시 찾았습니다. corrected={}", corrected.get());
-		return this.query.findListed(categoryId, SearchTerms.of(corrected.get(), this.synonyms), after, limit);
+		return rows;
 	}
 
-	private Optional<String> correct(String normalized) {
+	private List<String> correctionCandidates(String normalized) {
 		if (SearchText.length(normalized) < TypoCorrector.MIN_QUERY_LENGTH) {
-			return Optional.empty();
+			return List.of();
 		}
 		LengthRange range = TypoCorrector.candidateLengthRange(normalized);
 		Set<String> priorityWords = new HashSet<>(this.synonyms.words());
 		priorityWords.addAll(this.query.findCategoryWords(range.min(), range.max()));
 		Set<String> productWords = this.query.findListedProductWords(range.min(), range.max());
-		return TypoCorrector.correct(normalized, priorityWords, productWords);
+		return TypoCorrector.candidates(normalized, priorityWords, productWords);
 	}
 
 }

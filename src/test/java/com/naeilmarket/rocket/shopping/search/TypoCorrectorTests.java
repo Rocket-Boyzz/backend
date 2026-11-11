@@ -18,8 +18,48 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TypoCorrectorTests {
 
+	/** 가장 가까운 첫 후보. */
 	private static Optional<String> correct(String query, List<String> priority, List<String> others) {
-		return TypoCorrector.correct(query, priority, others);
+		return TypoCorrector.candidates(query, priority, others).stream().findFirst();
+	}
+
+	@Test
+	@DisplayName("ROC-284: 후보는 가까운 순서로 최대 3개까지 낸다")
+	void candidatesAreOrderedAndLimitedToThree() {
+		// 수박(5자모, 허용 1)과 거리 1: 수밖·수막·수빡·소박·수학, 거리 2는 후보가 아니다.
+		List<String> priority = List.of("수학", "수빡", "소박", "수막", "수밖", "소밖");
+
+		assertThat(TypoCorrector.MAX_CANDIDATES).isEqualTo(3);
+		assertThat(TypoCorrector.candidates("수박", priority, List.of())).containsExactly("소박", "수막", "수밖");
+	}
+
+	@Test
+	@DisplayName("ROC-284: 후보가 3개보다 적으면 있는 만큼만 내고, 거리가 다르면 가까운 것이 먼저다")
+	void candidatesCanBeFewerThanThree() {
+		assertThat(TypoCorrector.candidates("abcdefgh", List.of("abcdefxx"), List.of("abcdefgx")))
+			.containsExactly("abcdefgx", "abcdefxx");
+		assertThat(TypoCorrector.candidates("수박", List.of("스프"), List.of())).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-284: 검색어가 이미 아는 낱말이면 후보가 없다")
+	void knownWordHasNoCandidates() {
+		assertThat(TypoCorrector.candidates("교자", List.of("교자", "고자", "교잔"), List.of())).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-284: TC-SHOP-004 예시처럼 가까운 낱말이 없으면 교정하지 않는다(수박은 사전·상품명 낱말과 거리 2 이상)")
+	void noCloseWordMeansNoCorrection() {
+		List<String> dictionary = List.of("만두", "교자", "딤섬", "라면", "스낵", "과자", "소시지", "피자", "쿠키");
+		List<String> productWords = List.of("qa", "감자칩", "옥수수칩", "apple", "주스", "감자맛", "유기농", "사과", "상품");
+
+		assertThat(TypoCorrector.candidates("수박", dictionary, productWords)).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-284: 2글자 검색어도 자모 1개 차이면 고친다(수박 -> 수밖)")
+	void twoCharacterQueryIsCorrectedAtDistanceOne() {
+		assertThat(correct("수박", List.of(), List.of("수밖"))).contains("수밖");
 	}
 
 	@ParameterizedTest(name = "자모 {0}개 -> 허용 거리 {1}")
