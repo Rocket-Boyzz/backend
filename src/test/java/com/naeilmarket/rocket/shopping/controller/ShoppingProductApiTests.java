@@ -34,6 +34,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.common.security.JwtTokenService;
+import com.naeilmarket.rocket.shopping.persistence.ShoppingProductCursor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -58,6 +59,21 @@ class ShoppingProductApiTests {
 	static final String IMAGE_BASE_URL = "https://cdn.test.example/images";
 
 	private static final String PRODUCTS = "/api/v1/products";
+
+	// 카테고리 시드(V12)의 네이버 코드. ROC-284 카테고리 이름 검색 테스트가 쓴다.
+	private static final String CODE_DUMPLING = "50001871"; // 만두/딤섬
+
+	private static final String CODE_PIZZA = "50001867"; // 피자
+
+	private static final String CODE_TOPOKKI = "50012340"; // 떡볶이
+
+	private static final String CODE_RAMEN_GROUP = "50013960"; // 라면/면류
+
+	private static final String CODE_BAG_RAMEN = "50013941"; // 봉지라면
+
+	private static final String CODE_CUP_RAMEN = "50014000"; // 컵라면
+
+	private static final String CODE_COOKIE = "50022679"; // 쿠키/비스킷
 
 	@Autowired
 	private MockMvc mvc;
@@ -653,6 +669,357 @@ class ShoppingProductApiTests {
 		assertThat(ids(second)).containsExactly(withoutKeywords.toString());
 	}
 
+	// ===== 목록: 띄어쓰기·대소문자 무시(ROC-284) =====
+
+	@Test
+	@DisplayName("ROC-284: 검색어와 상품명·keywords의 띄어쓰기를 무시한다: '왕 교자'와 '왕교자'는 같은 결과다")
+	void listIgnoresWhitespaceInKeywordAndProducts() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID spaced = product(categoryId).name(token + " 왕 사탕").insert();
+		UUID joined = product(categoryId).name(token + "왕사탕").insert();
+		UUID byKeywords = product(categoryId).keywords("다른 " + token + " 왕 사 탕 맛").insert();
+		UUID odd = product(categoryId).name(token + " 왕　사\t탕").insert();
+		product(categoryId).name(token + "왕 감자").insert();
+
+		for (String keyword : List.of(token + "왕사탕", token + " 왕 사탕", token.toUpperCase() + "왕\t사 탕", token + "왕사 탕")) {
+			assertThat(listAllIds(categoryId, keyword)).as("keyword=%s", keyword)
+				.containsExactlyInAnyOrder(spaced.toString(), joined.toString(), byKeywords.toString(),
+						odd.toString());
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-284: 왕 교자와 왕교자는 순서까지 같은 결과다(교자는 동의어 만두·딤섬도 함께 찾는다)")
+	void listTreatsSpacedAndJoinedKeywordTheSame() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		Instant base = Instant.parse("2026-11-01T00:00:00Z");
+		UUID first = product(categoryId).name(token + " 왕 교자").listedAt(base).insert();
+		UUID second = product(categoryId).name(token + "왕교자 세트").listedAt(base.plusSeconds(1)).insert();
+		UUID third = product(categoryId).name(token + "왕만두").listedAt(base.plusSeconds(2)).insert();
+
+		List<String> joined = listAllIds(categoryId, token + "왕교자");
+		List<String> spaced = listAllIds(categoryId, token + " 왕 교자");
+
+		assertThat(joined).containsExactly(third.toString(), second.toString(), first.toString());
+		assertThat(spaced).isEqualTo(joined);
+	}
+
+	@Test
+	@DisplayName("ROC-284: 공백만 다르고 글자는 다른 검색어는 찾지 않는다(공백을 빼도 부분 일치다)")
+	void listWhitespaceRemovalStillNeedsSubstring() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		product(categoryId).name(token + " 왕 사탕").insert();
+
+		assertThat(listAllIds(categoryId, token + " 왕 사과")).isEmpty();
+	}
+
+	// ===== 목록: 동의어(ROC-284) =====
+
+	@Test
+	@DisplayName("ROC-284: 만두와 교자는 서로 찾는다(같은 묶음의 딤섬도, 상품명과 keywords 모두)")
+	void listFindsSynonyms() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID dumpling = product(categoryId).name(token + "만두").insert();
+		UUID gyoza = product(categoryId).name(token + "교자").insert();
+		UUID dimsum = product(categoryId).keywords(token + "딤섬").insert();
+		product(categoryId).name(token + "감자칩").insert();
+		List<String> all = List.of(dumpling.toString(), gyoza.toString(), dimsum.toString());
+
+		for (String keyword : List.of("만두", "교자", "딤섬", "군만두", "물만두")) {
+			assertThat(listAllIds(categoryId, token + keyword)).as("keyword=%s", token + keyword)
+				.containsExactlyInAnyOrderElementsOf(all);
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-284: 검색어 일부가 동의어 낱말이면 그 부분만 바꿔 찾는다(고기만두 -> 고기교자)")
+	void listReplacesSynonymInsideKeyword() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID meatGyoza = product(categoryId).name(token + "고기교자").insert();
+		UUID meatDumpling = product(categoryId).name(token + "고기만두").insert();
+		product(categoryId).name(token + "김치교자").insert();
+
+		assertThat(listAllIds(categoryId, token + "고기만두"))
+			.containsExactlyInAnyOrder(meatGyoza.toString(), meatDumpling.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 동의어 결과도 정렬대로 nextCursor를 따라 빠짐·중복 없이 읽는다")
+	void listPagesSynonymResults() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		Instant base = Instant.parse("2026-11-02T00:00:00Z");
+		UUID oldest = product(categoryId).name(token + "교자").listedAt(base).insert();
+		UUID middle = product(categoryId).name(token + "딤섬").listedAt(base.plusSeconds(1)).insert();
+		UUID newest = product(categoryId).keywords(token + "만두").listedAt(base.plusSeconds(2)).insert();
+
+		assertThat(pageThrough(categoryId, token + "만두", 1)).containsExactly(List.of(newest.toString()),
+				List.of(middle.toString()), List.of(oldest.toString()));
+		assertThat(pageThrough(categoryId, token + "만두", 2))
+			.containsExactly(List.of(newest.toString(), middle.toString()), List.of(oldest.toString()));
+	}
+
+	@Test
+	@DisplayName("ROC-284: 변형 수 상한을 넘기는 검색어도 200이다(같은 낱말이 20번 나와도 SQL이 커지지 않는다)")
+	void listHandlesQueryWithManySynonymOccurrences() throws Exception {
+		int categoryId = insertCategory();
+		UUID matches = product(categoryId).name("만두".repeat(20)).insert();
+		product(categoryId).name("교자".repeat(20)).insert();
+
+		assertThat(listAllIds(categoryId, "만두".repeat(20))).contains(matches.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 동의어에 없는 검색어는 넓혀지지 않는다(TC-SHOP-004 예시: 감자·옥수수·apple)")
+	void listExampleKeywordsAreNotExpanded() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID potato = product(categoryId).name(token + " QA 감자칩").insert();
+		UUID corn = product(categoryId).name(token + " QA 옥수수칩").keywords("감자맛").insert();
+		UUID apple = product(categoryId).name(token + " QA Apple 주스").insert();
+
+		assertThat(listAllIds(null, "감자")).contains(potato.toString(), corn.toString()).doesNotContain(apple.toString());
+		assertThat(listAllIds(null, "옥수수")).contains(corn.toString()).doesNotContain(potato.toString(), apple.toString());
+		assertThat(listAllIds(null, "apple")).contains(apple.toString()).doesNotContain(potato.toString(), corn.toString());
+		// 수박은 어느 상품명·사전 낱말과도 거리 1 안이 아니라 오타 교정도 일어나지 않는다. 다른 테스트가 넣은 상품과 섞여도 비어 있어야 한다.
+		assertThat(listAllIds(null, "수박")).isEmpty();
+	}
+
+	// ===== 목록: 카테고리 이름(ROC-284) =====
+
+	@Test
+	@DisplayName("ROC-284: 검색어가 카테고리 이름 낱말을 포함하면 그 카테고리와 하위 카테고리 상품이 나온다")
+	void listMatchesCategoryNameWithDescendants() throws Exception {
+		String token = uniqueToken();
+		int top = insertCategoryNamed(null, 1, token + "/별미");
+		int child = insertCategoryNamed(top, 2, "하위-" + UUID.randomUUID());
+		int grandChild = insertCategoryNamed(child, 3, "손자-" + UUID.randomUUID());
+		int other = insertCategory();
+		UUID inTop = product(top).insert();
+		UUID inGrandChild = product(grandChild).insert();
+		UUID alsoByName = product(grandChild).name(token + " 이름도 일치").insert();
+		product(other).insert();
+		product(other).keywords("배").insert();
+
+		assertThat(listAllIds(null, token.toLowerCase()))
+			.containsExactlyInAnyOrder(inTop.toString(), inGrandChild.toString(), alsoByName.toString());
+		// 같은 카테고리 이름의 다른 낱말(별미)로도 찾는다.
+		assertThat(listAllIds(null, "별미")).contains(inTop.toString(), inGrandChild.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 만두는 만두/딤섬 카테고리 상품을, 교자·딤섬 같은 동의어도 같은 카테고리 상품을 찾는다")
+	void listMandooFindsDumplingCategory() throws Exception {
+		int dumplingCategory = categoryIdByCode(CODE_DUMPLING);
+		int pizzaCategory = categoryIdByCode(CODE_PIZZA);
+		String token = uniqueToken();
+		UUID inDumpling = product(dumplingCategory).name(token + " 고기 듬뿍").insert();
+		UUID inPizza = product(pizzaCategory).name(token + " 치즈 듬뿍").insert();
+
+		for (String keyword : List.of("만두", "교자", "딤섬", " 만 두 ")) {
+			assertThat(listAllIds(null, keyword)).as("keyword=%s", keyword)
+				.contains(inDumpling.toString())
+				.doesNotContain(inPizza.toString());
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-284: 라면은 봉지라면·컵라면 상품을 모두 찾고 라면/면류 카테고리 이름의 다른 낱말(면류)로도 찾는다")
+	void listRamenFindsBothRamenCategories() throws Exception {
+		int bagRamen = categoryIdByCode(CODE_BAG_RAMEN);
+		int cupRamen = categoryIdByCode(CODE_CUP_RAMEN);
+		int cookie = categoryIdByCode(CODE_COOKIE);
+		String token = uniqueToken();
+		UUID inBag = product(bagRamen).name(token + " 국물 얼큰").insert();
+		UUID inCup = product(cupRamen).name(token + " 국물 담백").insert();
+		UUID inCookie = product(cookie).name(token + " 국물 달콤").insert();
+
+		for (String keyword : List.of("라면", "라멘", "면류")) {
+			assertThat(listAllIds(null, keyword)).as("keyword=%s", keyword)
+				.contains(inBag.toString(), inCup.toString())
+				.doesNotContain(inCookie.toString());
+		}
+		// 봉지라면은 봉지라면 카테고리만 찾는다.
+		assertThat(listAllIds(null, "봉지라면")).contains(inBag.toString()).doesNotContain(inCup.toString(), inCookie.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 검색어가 1글자면 카테고리 이름으로는 찾지 않는다('면'으로 면류 카테고리 상품 전체가 나오지 않는다)")
+	void listOneCharacterKeywordDoesNotMatchCategoryNames() throws Exception {
+		int bagRamen = categoryIdByCode(CODE_BAG_RAMEN);
+		String token = uniqueToken();
+		UUID inBag = product(bagRamen).name(token + " 국물 얼큰").insert();
+
+		assertThat(listAllIds(null, "면")).doesNotContain(inBag.toString());
+		assertThat(listAllIds(null, "라")).doesNotContain(inBag.toString());
+		assertThat(listAllIds(null, "라면")).contains(inBag.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: categoryId와 함께 주면 카테고리 이름 일치도 그 카테고리 안에서만 나온다(AND)")
+	void listCategoryNameMatchIsAndedWithCategoryId() throws Exception {
+		int bagRamen = categoryIdByCode(CODE_BAG_RAMEN);
+		int cupRamen = categoryIdByCode(CODE_CUP_RAMEN);
+		int cookie = categoryIdByCode(CODE_COOKIE);
+		int ramenGroup = categoryIdByCode(CODE_RAMEN_GROUP);
+		String token = uniqueToken();
+		UUID inBag = product(bagRamen).name(token + " 국물 얼큰").insert();
+		UUID inCup = product(cupRamen).name(token + " 국물 담백").insert();
+
+		assertThat(listAllIds(bagRamen, "라면")).contains(inBag.toString()).doesNotContain(inCup.toString());
+		assertThat(listAllIds(ramenGroup, "라면")).contains(inBag.toString(), inCup.toString());
+		assertThat(listAllIds(cookie, "라면")).doesNotContain(inBag.toString(), inCup.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 카테고리 이름과 상품명이 모두 일치한 상품은 한 번만 나온다")
+	void listCategoryNameAndNameMatchReturnsOnce() throws Exception {
+		int dumplingCategory = categoryIdByCode(CODE_DUMPLING);
+		String token = uniqueToken();
+		UUID both = product(dumplingCategory).name(token + " 왕만두").keywords("만두", "교자").insert();
+
+		assertThat(listAllIds(dumplingCategory, "만두")).containsOnlyOnce(both.toString());
+		assertThat(listAllIds(null, "만두")).containsOnlyOnce(both.toString());
+	}
+
+	// ===== 목록: 오타 교정(ROC-284) =====
+
+	@Test
+	@DisplayName("ROC-284: 결과가 없으면 가장 가까운 낱말로 고쳐 다시 찾는다: 떡뽁이 -> 떡볶이")
+	void listCorrectsTypoWhenNothingMatches() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID byName = product(categoryId).name(token + " 매콤 떡볶이").insert();
+		UUID byKeywords = product(categoryId).keywords("떡볶이").insert();
+		product(categoryId).name(token + " 감자칩").insert();
+
+		MvcResult result = listBy(categoryId, "떡뽁이");
+
+		assertThat(ids(result)).containsExactlyInAnyOrder(byName.toString(), byKeywords.toString());
+		// 응답 모양은 그대로다: 교정어를 넣지 않는다.
+		assertThat(((Map<String, Object>) JsonPath.read(body(result), "$")).keySet()).containsExactlyInAnyOrder("items", "nextCursor");
+	}
+
+	@Test
+	@DisplayName("ROC-284: 교정한 낱말에도 동의어와 카테고리 이름 일치가 적용된다(떡뽁이 -> 떡볶이 -> 떡볶기, 떡볶이 카테고리)")
+	void listCorrectedKeywordAlsoUsesSynonymsAndCategoryNames() throws Exception {
+		int topokkiCategory = categoryIdByCode(CODE_TOPOKKI);
+		int pizzaCategory = categoryIdByCode(CODE_PIZZA);
+		String token = uniqueToken();
+		UUID byCategory = product(topokkiCategory).name(token + " 국물 매콤").insert();
+		UUID bySynonym = product(pizzaCategory).name(token + " 떡볶기 밀키트").insert();
+		UUID unrelated = product(pizzaCategory).name(token + " 치즈").insert();
+
+		List<String> ids = listAllIds(null, "떡뽁이");
+
+		assertThat(ids).contains(byCategory.toString(), bySynonym.toString()).doesNotContain(unrelated.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 교정 결과도 nextCursor를 따라 2페이지 이후까지 같은 교정어로 이어진다")
+	void listPagesCorrectedResultsWithCursor() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		Instant base = Instant.parse("2026-11-03T00:00:00Z");
+		UUID oldest = product(categoryId).name(token + " 떡볶이").listedAt(base).insert();
+		UUID middle = product(categoryId).keywords("떡볶이").listedAt(base.plusSeconds(1)).insert();
+		UUID newest = product(categoryId).name(token + " 즉석 떡볶이").listedAt(base.plusSeconds(2)).insert();
+		product(categoryId).name(token + " 감자칩").listedAt(base.plusSeconds(3)).insert();
+
+		assertThat(pageThrough(categoryId, "떡뽁이", 1)).containsExactly(List.of(newest.toString()),
+				List.of(middle.toString()), List.of(oldest.toString()));
+		assertThat(pageThrough(categoryId, "떡뽁이", 2))
+			.containsExactly(List.of(newest.toString(), middle.toString()), List.of(oldest.toString()));
+	}
+
+	@Test
+	@DisplayName("ROC-284: 교정 없이 찾은 결과가 하나라도 있으면 교정하지 않는다(쿠끼는 쿠키로 고치지 않는다)")
+	void listDoesNotCorrectWhenOriginalMatches() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		UUID typo = product(categoryId).name(token + "쿠끼").insert();
+		product(categoryId).name(token + "쿠키").insert();
+
+		assertThat(listAllIds(categoryId, token + "쿠끼")).containsExactly(typo.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-284: 다른 카테고리에 일치하는 상품이 있으면 이 카테고리에서 0건이어도 교정하지 않는다(진열 상품 전체 기준)")
+	void listDoesNotCorrectWhenOriginalMatchesOutsideCategory() throws Exception {
+		int categoryId = insertCategory();
+		int otherCategoryId = insertCategory();
+		String token = uniqueToken();
+		product(otherCategoryId).name(token + "쿠끼").insert();
+		product(categoryId).name(token + "쿠키").insert();
+
+		assertThat(listAllIds(categoryId, token + "쿠끼")).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-284: 커서가 끝나 빈 페이지가 와도 원래 검색어로 결과가 있었으면 교정하지 않는다")
+	void listDoesNotCorrectOnEmptyLastPageOfOriginalMatches() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		Instant base = Instant.parse("2026-11-04T00:00:00Z");
+		UUID typo = product(categoryId).name(token + "쿠끼").listedAt(base.plusSeconds(1)).insert();
+		product(categoryId).name(token + "쿠키").listedAt(base).insert();
+		String cursor = new ShoppingProductCursor(base.plusSeconds(1), typo).encode();
+
+		// 원래 검색어 결과(typo)보다 뒤 페이지를 달라고 하면 원래 결과는 더 없다. 교정하면 token+쿠키가 나와 버린다.
+		for (MockHttpServletRequestBuilder request : List.of(
+				get(PRODUCTS).param("categoryId", String.valueOf(categoryId))
+					.param("keyword", token + "쿠끼")
+					.param("cursor", cursor),
+				get(PRODUCTS).param("keyword", token + "쿠끼").param("cursor", cursor))) {
+			MvcResult result = this.mvc.perform(asConsumer(request)).andExpect(status().isOk()).andReturn();
+
+			assertThat(ids(result)).isEmpty();
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-284: 가까운 낱말이 없으면 교정하지 않고 빈 목록과 nextCursor null이다")
+	void listWithoutCandidateIsEmpty() throws Exception {
+		int categoryId = insertCategory();
+		product(categoryId).name("유기농 사과").insert();
+
+		this.mvc.perform(asConsumer(get(PRODUCTS).param("keyword", "qwertyuiopasdf")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items").isEmpty())
+			.andExpect(jsonPath("$.nextCursor").isEmpty());
+		assertThat(listAllIds(categoryId, "zzqqxxww")).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-284: 검색어가 1글자면 가까운 낱말이 있어도 교정하지 않는다")
+	void listDoesNotCorrectOneCharacterKeyword() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		product(categoryId).name(token + " 떡볶이").insert();
+
+		assertThat(listAllIds(categoryId, "뽁")).isEmpty();
+	}
+
+	@Test
+	@DisplayName("ROC-284: 교정은 진열 중인 상품 이름의 낱말만 쓴다(hidden 상품 이름으로는 고치지 않는다)")
+	void listCorrectionIgnoresHiddenProductNames() throws Exception {
+		int categoryId = insertCategory();
+		String token = uniqueToken();
+		product(categoryId).name(token + "햄스터볼").status("hidden").insert();
+
+		// 검색어(…햄스터불)는 hidden 상품의 낱말(…햄스터볼)과 자모 1개 차이지만, 진열 중인 낱말이 아니라 고치지 않는다.
+		assertThat(listAllIds(categoryId, token + "햄스터불")).isEmpty();
+
+		UUID listed = product(categoryId).name(token + "햄스터볼").insert();
+
+		assertThat(listAllIds(categoryId, token + "햄스터불")).containsExactly(listed.toString());
+	}
+
 	// ===== 상세 =====
 
 	@Test
@@ -887,6 +1254,56 @@ class ShoppingProductApiTests {
 	private MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, AccountRole role) {
 		return request.header(HttpHeaders.AUTHORIZATION,
 				"Bearer " + this.tokens.issueAccessToken(UUID.randomUUID(), role));
+	}
+
+	/** 카테고리(없으면 전체)와 검색어로 목록 한 페이지(size 기본값)를 읽는다. */
+	private MvcResult listBy(Integer categoryId, String keyword) throws Exception {
+		MockHttpServletRequestBuilder request = get(PRODUCTS).param("keyword", keyword);
+		if (categoryId != null) {
+			request.param("categoryId", String.valueOf(categoryId));
+		}
+		return this.mvc.perform(asConsumer(request)).andExpect(status().isOk()).andReturn();
+	}
+
+	/** {@code categoryId}(없으면 전체)와 검색어로 nextCursor를 따라 마지막 페이지까지 읽은 상품 ID. */
+	private List<String> listAllIds(Integer categoryId, String keyword) throws Exception {
+		return pageThrough(categoryId, keyword, 100).stream().flatMap(List::stream).toList();
+	}
+
+	/** 페이지마다 나온 상품 ID. 마지막 페이지의 nextCursor가 null일 때까지 읽는다. */
+	private List<List<String>> pageThrough(Integer categoryId, String keyword, int size) throws Exception {
+		List<List<String>> pages = new ArrayList<>();
+		String cursor = null;
+		do {
+			MockHttpServletRequestBuilder request = get(PRODUCTS).param("keyword", keyword)
+				.param("size", String.valueOf(size));
+			if (categoryId != null) {
+				request.param("categoryId", String.valueOf(categoryId));
+			}
+			if (cursor != null) {
+				request.param("cursor", cursor);
+			}
+			MvcResult result = this.mvc.perform(asConsumer(request)).andExpect(status().isOk()).andReturn();
+			pages.add(ids(result));
+			cursor = JsonPath.read(body(result), "$.nextCursor");
+			assertThat(pages).hasSizeLessThan(10_000);
+		}
+		while (cursor != null);
+		return pages;
+	}
+
+	/** 카테고리 시드(V12)의 카테고리 id. 시드가 id를 다르게 넣었을 수 있어 네이버 코드로 찾는다. */
+	private int categoryIdByCode(String naverCategoryCode) {
+		Integer id = this.jdbc.queryForObject("select id from category where \"naverCategoryCode\" = ?", Integer.class,
+				naverCategoryCode);
+		return id;
+	}
+
+	private int insertCategoryNamed(Integer parentCategoryId, int depth, String name) {
+		Integer id = this.jdbc.queryForObject(
+				"insert into category (\"parentCategoryId\", depth, name, \"naverCategoryCode\") values (?, ?, ?, 'T-' || gen_random_uuid()) returning id",
+				Integer.class, parentCategoryId, depth, name);
+		return id;
 	}
 
 	/**
