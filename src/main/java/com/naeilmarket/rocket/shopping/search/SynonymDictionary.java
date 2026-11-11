@@ -31,7 +31,7 @@ public final class SynonymDictionary {
 
 	private static final String COMMENT_PREFIX = "#";
 
-	private static final char BYTE_ORDER_MARK = '﻿';
+	private static final char BYTE_ORDER_MARK = '\uFEFF';
 
 	private static final String WORD_SEPARATOR = ",";
 

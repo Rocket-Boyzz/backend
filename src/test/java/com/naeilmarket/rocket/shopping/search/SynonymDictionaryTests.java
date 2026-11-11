@@ -29,7 +29,7 @@ class SynonymDictionaryTests {
 	@Test
 	@DisplayName("ROC-284: 빈 줄·# 주석·BOM을 건너뛰고, 낱말은 소문자·공백 없는 모양으로 읽는다")
 	void parsesLines() {
-		SynonymDictionary dictionary = dictionary("﻿# 첫 줄은 주석", "", "  ", "만두, 교 자 ,딤섬", "  # 들여쓴 주석", "Snack,스낵");
+		SynonymDictionary dictionary = dictionary("\uFEFF# 첫 줄은 주석", "", "  ", "만두, 교 자 ,딤섬", "  # 들여쓴 주석", "Snack,스낵");
 
 		assertThat(dictionary.groups()).containsExactly(List.of("만두", "교자", "딤섬"), List.of("snack", "스낵"));
 		assertThat(dictionary.words()).containsExactlyInAnyOrder("만두", "교자", "딤섬", "snack", "스낵");
@@ -149,6 +149,15 @@ class SynonymDictionaryTests {
 		assertThat(dictionary.expand("고기만두")).contains("고기교자", "고기딤섬");
 		assertThat(dictionary.expand("라면")).contains("라멘");
 		assertThat(dictionary.expand("소시지")).contains("소세지");
+	}
+
+	@Test
+	@DisplayName("ROC-284: 군만두·물만두처럼 만두의 하위 낱말은 사전에 없다('만두' 부분 일치로 이미 찾힌다)")
+	void shippedDictionaryHasNoHyponyms() throws IOException {
+		SynonymDictionary dictionary = shipped();
+
+		assertThat(dictionary.words()).doesNotContain("군만두", "물만두");
+		assertThat(dictionary.expand("만두")).containsExactly("만두", "교자", "딤섬");
 	}
 
 	@Test
