@@ -4,6 +4,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.naeilmarket.rocket.ai.client.AiJob;
+import com.naeilmarket.rocket.ai.client.AiServerClient;
 import com.naeilmarket.rocket.ai.job.store.StoredAiJob;
 
 /**
@@ -19,6 +20,14 @@ public interface AiJobProgressHandler {
 
 	/** 맡는 작업 종류(보관소의 {@code type}). 종류 하나에 핸들러는 하나다. */
 	String type();
+
+	/**
+	 * 이 종류의 AI 작업 조회 응답에서 읽을 수 있는 본문의 최대 바이트. 기본은 {@link AiServerClient#DEFAULT_MAX_RESPONSE_BYTES}다. 결과에 이미지
+	 * base64처럼 큰 값이 들어 있는 종류(대표 이미지 생성, ROC-303)만 늘린다. 넘는 응답은 503 {@code AI_UNAVAILABLE}이다.
+	 */
+	default int maxResponseBytes() {
+		return AiServerClient.DEFAULT_MAX_RESPONSE_BYTES;
+	}
 
 	/**
 	 * AI가 알려 준 작업을 보관소에 넣기 전에 바꾼다. 기본은 그대로 둔다. 보관소는 진행 중 작업만 바꾸므로 끝난 결과를 한 번만 고정한다.

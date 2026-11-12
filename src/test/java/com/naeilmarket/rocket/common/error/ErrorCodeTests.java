@@ -47,4 +47,19 @@ class ErrorCodeTests {
 		assertThat(ErrorCode.fromStatus(404)).isEqualTo(ErrorCode.NOT_FOUND);
 	}
 
+	@Test
+	@DisplayName("ROC-303: 대표 이미지 생성 오류 코드 4개는 409·409·429·409이고 fromStatus는 같은 상태의 공통 코드를 그대로 고른다")
+	void imageGenerationCodes() {
+		assertThat(ErrorCode.IMAGE_GENERATION_LIMIT.status()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(ErrorCode.IMAGE_INPUT_UNCHANGED.status()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(ErrorCode.IMAGE_GENERATION_DAILY_LIMIT.status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+		assertThat(ErrorCode.IMAGE_GENERATION_IN_PROGRESS.status()).isEqualTo(HttpStatus.CONFLICT);
+		for (ErrorCode code : new ErrorCode[] { ErrorCode.IMAGE_GENERATION_LIMIT, ErrorCode.IMAGE_INPUT_UNCHANGED,
+				ErrorCode.IMAGE_GENERATION_DAILY_LIMIT, ErrorCode.IMAGE_GENERATION_IN_PROGRESS }) {
+			assertThat(code.message()).isNotBlank();
+		}
+		assertThat(ErrorCode.fromStatus(409)).isEqualTo(ErrorCode.CONFLICT);
+		assertThat(ErrorCode.fromStatus(429)).isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
+	}
+
 }

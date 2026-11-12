@@ -85,6 +85,28 @@ class ImageFormatTests {
 		assertThat(ImageFormat.ALLOWED_MIME_TYPES).containsExactly("image/jpeg", "image/png", "image/webp");
 	}
 
+	@Test
+	@DisplayName("ROC-303: 이미 메모리에 있는 전체 바이트(AI 생성 이미지)도 같은 규칙으로 판정하는 공개 메서드가 있다")
+	void detectsWholeByteArray() {
+		for (ImageFormat format : ImageFormat.values()) {
+			assertThat(ImageFormat.detect(TestImages.of(format))).contains(format);
+			assertThat(ImageFormat.detect(TestImages.withHtmlTail(format))).as(format.name()).isEmpty();
+		}
+		assertThat(ImageFormat.detect(new byte[0])).isEmpty();
+		assertThat(ImageFormat.detect(new byte[] { 1, 2, 3 })).isEmpty();
+		assertThat(ImageFormat.detect(TestImages.png(4096))).contains(ImageFormat.PNG);
+	}
+
+	@Test
+	@DisplayName("ROC-303: 크기를 맞춘 테스트용 WebP(JUNK 청크로 채움)도 WebP로 판정한다")
+	void sizedWebpIsValid() {
+		byte[] webp = TestImages.webp(2 * 1024 * 1024);
+
+		assertThat(webp).hasSize(2 * 1024 * 1024);
+		assertThat(ImageFormat.detect(webp)).contains(ImageFormat.WEBP);
+		assertThat(detect(webp)).contains(ImageFormat.WEBP);
+	}
+
 	// 서비스와 같이 앞·끝부분만 넘긴다.
 	private static Optional<ImageFormat> detect(byte[] file) {
 		byte[] head = Arrays.copyOf(file, Math.min(file.length, ImageFormat.HEAD_BYTES));

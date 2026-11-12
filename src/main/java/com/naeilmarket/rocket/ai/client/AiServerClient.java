@@ -77,8 +77,11 @@ public class AiServerClient {
 	/** AI 서버 API 명세서 §3 Base. 배포 주소({@code AI_BASE_URL})가 아니라 API 버전이라 코드에 둔다. */
 	static final String API_PREFIX = "/ai/v1";
 
-	/** 인사이트 결과 등 정상 응답 본문의 상한. 넘으면 형식 이상으로 보고 끝까지 읽지 않는다. */
-	private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+	/**
+	 * 정상 응답 본문의 기본 상한. 넘으면 형식 이상으로 보고 끝까지 읽지 않는다. 이미지 base64처럼 큰 결과를 주는 작업 종류만
+	 * {@link #getJob(String, String, int)}로 호출마다 더 큰 상한을 준다(ROC-303).
+	 */
+	public static final int DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024;
 
 	private static final String DEFAULT_FORWARDED_MESSAGE = "AI 서버에서 오류가 발생했습니다.";
 
@@ -117,7 +120,7 @@ public class AiServerClient {
 		Objects.requireNonNull(body, "body");
 		byte[] payload = serialize(body);
 		String id = resolveRequestId(requestId);
-		JsonNode json = exchange("submit", id, HttpMethod.POST, requestUri(path), payload);
+		JsonNode json = exchange("submit", id, HttpMethod.POST, requestUri(path), payload, DEFAULT_MAX_RESPONSE_BYTES);
 		String jobId = text(json, "jobId");
 		String type = text(json, "type");
 		AiJobStatus status = AiJobStatus.fromName(text(json, "status"));
@@ -158,7 +161,7 @@ public class AiServerClient {
 				.buildAndExpand(jobId)
 				.toUri();
 		}
-		JsonNode json = exchange("sendToJob", id, HttpMethod.POST, uri, payload);
+		JsonNode json = exchange("sendToJob", id, HttpMethod.POST, uri, payload, DEFAULT_MAX_RESPONSE_BYTES);
 		AiJobStatus status = AiJobStatus.fromName(text(json, "status"));
 		if (status == null) {
 			throw malformed("sendToJob", id, 200, "accepted response has no usable status");
@@ -177,7 +180,21 @@ public class AiServerClient {
 	 * @throws IllegalArgumentException jobId가 {@code [A-Za-z0-9_-]{1,64}}이 아닐 때
 	 */
 	public AiJob getJob(String jobId, String requestId) {
+		return getJob(jobId, requestId, DEFAULT_MAX_RESPONSE_BYTES);
+	}
+
+	/**
+	 * {@link #getJob(String, String)}와 같고 응답 본문 상한만 호출마다 정한다. 결과에 이미지 base64가 들어 있는 작업(대표 이미지 생성,
+	 * ROC-303)처럼 기본 상한({@value #DEFAULT_MAX_RESPONSE_BYTES}바이트)보다 큰 응답을 받아야 하는 종류가 쓴다. 상한을 넘으면 형식 이상으로
+	 * 보고 503 {@code AI_UNAVAILABLE}이며, 크기(상한)만 WARN으로 남기고 본문은 남기지 않는다.
+	 * @param maxResponseBytes 읽을 수 있는 응답 본문의 최대 바이트. 1 이상
+	 * @throws IllegalArgumentException maxResponseBytes가 1보다 작을 때
+	 */
+	public AiJob getJob(String jobId, String requestId, int maxResponseBytes) {
 		requireJobId(jobId);
+		if (maxResponseBytes < 1) {
+			throw new IllegalArgumentException("maxResponseBytes must be at least 1");
+		}
 		String id = resolveRequestId(requestId);
 		URI uri = null;
 		if (this.properties.isBaseUrlConfigured()) {
@@ -186,7 +203,7 @@ public class AiServerClient {
 				.buildAndExpand(jobId)
 				.toUri();
 		}
-		JsonNode json = exchange("getJob", id, HttpMethod.GET, uri, null);
+		JsonNode json = exchange("getJob", id, HttpMethod.GET, uri, null, maxResponseBytes);
 		String responseJobId = text(json, "jobId");
 		String type = text(json, "type");
 		AiJobStatus status = AiJobStatus.fromName(text(json, "status"));
@@ -222,7 +239,8 @@ public class AiServerClient {
 	 *
 	 * @param uri 요청 주소. 주소 설정이 비어 있으면 {@code null}이고 연결하지 않고 503이다
 	 */
-	private JsonNode exchange(String operation, String requestId, HttpMethod method, URI uri, byte[] payload) {
+	private JsonNode exchange(String operation, String requestId, HttpMethod method, URI uri, byte[] payload,
+			int maxResponseBytes) {
 		if (!this.properties.isBaseUrlConfigured() || uri == null) {
 			logger.warn("AI call skipped: operation={} requestId={} reason=rocket.ai.base-url is not configured",
 					operation, requestId);
@@ -241,13 +259,19 @@ public class AiServerClient {
 			if (payload != null) {
 				request.contentType(MediaType.APPLICATION_JSON).body(payload);
 			}
-			response = request.exchange((clientRequest, clientResponse) -> read(clientResponse));
+			response = request.exchange((clientRequest, clientResponse) -> read(clientResponse, maxResponseBytes));
 		}
 		catch (RestClientException ex) {
 			throw transportFailure(operation, requestId, ex, Duration.ofNanos(System.nanoTime() - startedAt));
 		}
 		if (response == null) {
 			throw malformed(operation, requestId, 0, "no response");
+		}
+		if (response.tooLarge()) {
+			// 본문(작업 결과)은 로그에 남기지 않는다. 읽은 바이트가 상한을 넘었다는 것만 남긴다.
+			logger.warn("AI response body exceeds the limit: operation={} requestId={} status={} limitBytes={}", operation,
+					requestId, response.status(), maxResponseBytes);
+			throw unavailable();
 		}
 		if (response.status() >= 200 && response.status() < 300) {
 			if (response.json() == null) {
@@ -373,21 +397,26 @@ public class AiServerClient {
 		return generated;
 	}
 
-	private static AiResponse read(ClientHttpResponse response) throws IOException {
+	private static AiResponse read(ClientHttpResponse response, int maxResponseBytes) throws IOException {
 		int status = response.getStatusCode().value();
 		byte[] bytes;
 		try (InputStream body = response.getBody()) {
-			bytes = body.readNBytes(MAX_RESPONSE_BYTES + 1);
+			// 상한보다 한 바이트 더 읽어 넘었는지만 안다. 끝까지 읽지 않는다.
+			// 상한이 int 최대여도 +1이 넘치지 않게 한다(넘치면 읽기 전에 예외가 난다).
+			bytes = body.readNBytes((int) Math.min(maxResponseBytes + 1L, Integer.MAX_VALUE));
 		}
-		if (bytes.length == 0 || bytes.length > MAX_RESPONSE_BYTES) {
-			return new AiResponse(status, null);
+		if (bytes.length > maxResponseBytes) {
+			return new AiResponse(status, null, true);
+		}
+		if (bytes.length == 0) {
+			return new AiResponse(status, null, false);
 		}
 		try {
 			JsonNode json = JSON.readTree(bytes);
-			return new AiResponse(status, (json != null && json.isObject()) ? json : null);
+			return new AiResponse(status, (json != null && json.isObject()) ? json : null, false);
 		}
 		catch (JacksonException ex) {
-			return new AiResponse(status, null);
+			return new AiResponse(status, null, false);
 		}
 	}
 
@@ -424,7 +453,7 @@ public class AiServerClient {
 	 * @param status 응답 HTTP 상태
 	 * @param json JSON 객체로 읽은 본문. 비었거나 JSON 객체가 아니거나 너무 크면 {@code null}
 	 */
-	private record AiResponse(int status, JsonNode json) {
+	private record AiResponse(int status, JsonNode json, boolean tooLarge) {
 
 		// 본문에 작업 결과가 들어 있어 로그에 남기지 않는다.
 		@Override
