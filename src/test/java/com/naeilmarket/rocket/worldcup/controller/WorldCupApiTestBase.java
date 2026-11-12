@@ -106,15 +106,20 @@ abstract class WorldCupApiTestBase {
 
 	/** 진열 중인 자사 테스트 상품(승인된 등록 건·수정본과 함께). */
 	protected UUID upcoming(Company company, String name, int secondsAfterBase) {
-		return insertUpcoming(company, name, secondsAfterBase, false);
+		return insertUpcoming(company, UUID.randomUUID(), name, secondsAfterBase, false);
+	}
+
+	/** 진열 중인 자사 테스트 상품을 지정한 id로 만든다. id 순서에 기대는 정렬 테스트에서 쓴다. */
+	protected UUID upcomingWithId(Company company, UUID productId, String name, int secondsAfterBase) {
+		return insertUpcoming(company, productId, name, secondsAfterBase, false);
 	}
 
 	/** 내린(hidden) 자사 테스트 상품. */
 	protected UUID hiddenUpcoming(Company company, String name) {
-		return insertUpcoming(company, name, 0, true);
+		return insertUpcoming(company, UUID.randomUUID(), name, 0, true);
 	}
 
-	private UUID insertUpcoming(Company company, String name, int secondsAfterBase, boolean hidden) {
+	private UUID insertUpcoming(Company company, UUID productId, String name, int secondsAfterBase, boolean hidden) {
 		Instant listedAt = BASE_TIME.plusSeconds(secondsAfterBase);
 		UUID draftId = this.jdbc.queryForObject("""
 				insert into "productDraft" ("companyId", "entryPath") values (?, 'direct') returning id
@@ -125,7 +130,6 @@ abstract class WorldCupApiTestBase {
 				   keywords, description, "mainProductImageId")
 				values (?, 1, ?, ?, 3000, '120g', '간편 조리', array['키워드'], '기업이 쓴 상품 설명', ?) returning id
 				""", UUID.class, draftId, name, company.categoryId(), company.imageId());
-		UUID productId = UUID.randomUUID();
 		this.jdbc.update("""
 				insert into product (id, "productType", "categoryId", "companyId", name, price, "unitLabel",
 				  description, keywords, "mainProductImageId", "publishedProductRevisionId", status, "listedAt",
@@ -250,6 +254,14 @@ abstract class WorldCupApiTestBase {
 		this.jdbc.update("""
 				insert into "worldCupResult" (id, "worldCupId", "consumerId", "winnerProductId", "ageGroup", gender, "occurredAt")
 				values (?, ?, ?, ?, '20대', '여', now())
+				""", UUID.randomUUID(), worldCupId, consumerId, winnerProductId);
+	}
+
+	/** 지정한 소비자가 이 월드컵에서 우승 상품(후보여야 함)을 고른 결과 한 건. 같은 소비자의 반복을 만들 때 쓴다. */
+	protected void addResultBy(UUID worldCupId, UUID consumerId, UUID winnerProductId) {
+		this.jdbc.update("""
+				insert into "worldCupResult" (id, "worldCupId", "consumerId", "winnerProductId", "ageGroup", gender, "occurredAt")
+				values (?, ?, ?, ?, '30대', '남', now())
 				""", UUID.randomUUID(), worldCupId, consumerId, winnerProductId);
 	}
 

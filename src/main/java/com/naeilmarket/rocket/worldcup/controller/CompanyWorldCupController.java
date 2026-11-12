@@ -19,10 +19,12 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.worldcup.dto.CompanyWorldCupItem;
 import com.naeilmarket.rocket.worldcup.dto.CompanyWorldCupListResponse;
 import com.naeilmarket.rocket.worldcup.dto.WorldCupCandidateListResponse;
+import com.naeilmarket.rocket.worldcup.dto.WorldCupRankingResponse;
 import com.naeilmarket.rocket.worldcup.service.CompanyWorldCupCandidateService;
 import com.naeilmarket.rocket.worldcup.service.CompanyWorldCupCandidateService.CandidatePage;
 import com.naeilmarket.rocket.worldcup.service.CompanyWorldCupService;
 import com.naeilmarket.rocket.worldcup.service.CompanyWorldCupService.WorldCupPage;
+import com.naeilmarket.rocket.worldcup.service.WorldCupRankingService;
 
 /**
  * 기업 상품 월드컵 API(ROC-287, 공통 ADR-070 제안, ADR 2026-11-12-company-world-cup-api). 기업만 부른다(경로 규칙
@@ -42,9 +44,13 @@ public class CompanyWorldCupController {
 
 	private final CompanyWorldCupService service;
 
-	CompanyWorldCupController(CompanyWorldCupCandidateService candidateService, CompanyWorldCupService service) {
+	private final WorldCupRankingService rankingService;
+
+	CompanyWorldCupController(CompanyWorldCupCandidateService candidateService, CompanyWorldCupService service,
+			WorldCupRankingService rankingService) {
 		this.candidateService = candidateService;
 		this.service = service;
+		this.rankingService = rankingService;
 	}
 
 	@GetMapping("/world-cup-candidates")
@@ -74,6 +80,13 @@ public class CompanyWorldCupController {
 	public CompanyWorldCupItem close(@PathVariable String worldCupId,
 			@AuthenticationPrincipal AuthenticatedAccount account) {
 		return this.service.close(account, worldCupId);
+	}
+
+	/** 자사 월드컵의 우승 랭킹(ROC-290). 닫힌 월드컵도 볼 수 있고, 다른 기업·운영자의 월드컵은 403이다. */
+	@GetMapping("/world-cups/{worldCupId}/ranking")
+	public WorldCupRankingResponse ranking(@PathVariable String worldCupId,
+			@AuthenticationPrincipal AuthenticatedAccount account) {
+		return this.rankingService.forCompany(account, worldCupId);
 	}
 
 }
