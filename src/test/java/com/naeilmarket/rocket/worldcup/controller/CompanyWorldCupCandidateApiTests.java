@@ -2,6 +2,7 @@ package com.naeilmarket.rocket.worldcup.controller;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -369,6 +370,65 @@ class CompanyWorldCupCandidateApiTests extends WorldCupApiTestBase {
 
 		assertError(result, 400, "INVALID_INPUT");
 		assertThat(fieldNames(result)).containsExactly("categoryId");
+	}
+
+	/**
+	 * 장보기 {@code GET /products}와 같은 규칙을 유지하려고 지금 동작을 그대로 고정한다. 두 서비스 모두 앞뒤 공백을 지운 값을
+	 * {@code Integer.parseInt}로 읽으므로 {@code +}로 시작하는 부호와 전각 숫자(유니코드 10진 숫자)도 정수로 받아 400이 아니다. 이 동작을
+	 * 바꾸려면 장보기와 함께 바꾼다.
+	 */
+	@ParameterizedTest(name = "categoryId={0}")
+	@ValueSource(strings = { "plus", "fullWidth" })
+	@DisplayName("ROC-312: 장보기와 같음 — + 부호와 전각 숫자도 Integer.parseInt로 읽혀 400이 아니고 같은 카테고리 결과다")
+	void signedAndFullWidthCategoryIdAreParsedLikeShopping(String form) throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		UUID inLeafA1 = upcoming(company.inCategory(tree.leafA1()), "A1 상품", 0);
+		upcoming(company.inCategory(tree.leafB1()), "B1 상품", 1);
+		String value = "fullWidth".equals(form) ? toFullWidth(tree.leafA1()) : "+" + tree.leafA1();
+
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=" + value)))
+			.containsExactly(inLeafA1.toString());
+	}
+
+	private static String toFullWidth(int number) {
+		StringBuilder fullWidth = new StringBuilder();
+		for (char digit : String.valueOf(number).toCharArray()) {
+			fullWidth.append((char) ('０' + (digit - '0')));
+		}
+		return fullWidth.toString();
+	}
+
+	@Test
+	@DisplayName("ROC-312: 응답 항목의 categoryId는 필터 값이 아니라 각 상품의 세부 카테고리 id다(upcoming·existing)")
+	void responseCategoryIdIsEachProductsOwnCategory() throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		UUID upcomingA1 = upcoming(company.inCategory(tree.leafA1()), "내 A1", 0);
+		UUID upcomingB1 = upcoming(company.inCategory(tree.leafB1()), "내 B1", 1);
+		UUID existingA2 = existingIn(tree.leafA2(), "기존 A2", 0);
+		UUID existingB1 = existingIn(tree.leafB1(), "기존 B1", 1);
+
+		// 대분류로 걸러도 항목의 categoryId는 대분류가 아니라 상품이 달린 세부 카테고리다.
+		assertThat(categoryIdsById(listBody(company.id(), "type=upcoming&categoryId=" + tree.top())))
+			.containsOnly(Map.entry(upcomingA1.toString(), tree.leafA1()),
+					Map.entry(upcomingB1.toString(), tree.leafB1()));
+		assertThat(categoryIdsById(listBody(company.id(), "type=existing&categoryId=" + tree.top())))
+			.containsOnly(Map.entry(existingA2.toString(), tree.leafA2()),
+					Map.entry(existingB1.toString(), tree.leafB1()));
+		// 중분류로 걸러도 마찬가지다.
+		assertThat(categoryIdsById(listBody(company.id(), "type=existing&categoryId=" + tree.middleA())))
+			.containsOnly(Map.entry(existingA2.toString(), tree.leafA2()));
+	}
+
+	private static Map<String, Integer> categoryIdsById(String body) {
+		List<String> ids = ids(body);
+		List<Integer> categoryIds = JsonPath.read(body, "$.items[*].categoryId");
+		Map<String, Integer> byId = new LinkedHashMap<>();
+		for (int i = 0; i < ids.size(); i++) {
+			byId.put(ids.get(i), categoryIds.get(i));
+		}
+		return byId;
 	}
 
 	@Test
