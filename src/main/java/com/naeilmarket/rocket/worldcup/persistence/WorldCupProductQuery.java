@@ -56,7 +56,7 @@ public class WorldCupProductQuery {
 		}
 		if (keyword != null) {
 			// 장보기 검색(ROC-284)의 이름 정규화와 같은 규칙(소문자, 공백 제거)으로 비교한다. 동의어·오타 교정은 쓰지 않는다.
-			sql.append(" and lower(regexp_replace(p.name, :whitespace, '', 'g')) like :pattern");
+			sql.append(" and lower(regexp_replace(p.name, :whitespace, '', 'g')) like :pattern escape '\\'");
 			params.addValue("whitespace", SearchText.WHITESPACE_CLASS)
 				.addValue("pattern", "%" + escapeLike(keyword) + "%");
 		}

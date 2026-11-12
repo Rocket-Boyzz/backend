@@ -37,8 +37,8 @@ import com.naeilmarket.rocket.worldcup.persistence.WorldCupRepository;
  * 기업 월드컵 등록·내 월드컵 목록·내리기(ROC-287, 공통 ADR-070 제안, ADR 2026-11-12-company-world-cup-api).
  *
  * <p>
- * 모든 API는 {@link ActiveCompanyGuard}를 먼저 거친다(기업 아님 403 → 기업 계정 없음 401 → 정지 기업 403). 기업은 토큰의 계정 ID로만
- * 정하고 URL·본문에 기업 ID를 받지 않는다.
+ * 등록·목록은 {@link ActiveCompanyGuard}를 먼저 거친다(기업 아님 403 → 기업 계정 없음 401 → 정지 기업 403). 내리기는 정지 기업도
+ * 할 수 있어 소유만 확인한다. 기업은 토큰의 계정 ID로만 정하고 URL·본문에 기업 ID를 받지 않는다.
  *
  * <p>
  * <b>등록</b>: 월드컵은 만들자마자 진행 중({@code open})이고 주최자는 토큰의 기업이다. 확인 순서는 기업 상태 → 헤더(400) → 같은 키 재생(다른
@@ -229,13 +229,17 @@ public class CompanyWorldCupService {
 
 	/**
 	 * 월드컵을 내린다(닫는다). 이미 닫혀 있으면 아무것도 바꾸지 않고 현재 상태를 돌려준다.
-	 * @param worldCupId 경로의 월드컵 ID 문자열. 형식 오류를 기업 상태 확인 뒤에 알리려고 문자열로 받는다
-	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 403 {@code ACCOUNT_SUSPENDED}, 400
+	 *
+	 * <p>
+	 * 정지 기업도 내릴 수 있다. 상품 내리기({@code CompanyProductService.hide})와 같이 기업 상태를 보지 않고 소유만 확인한다. 노출을
+	 * 줄이는 멱등 동작이라 막으면 정지 기업의 월드컵이 계속 열려 있기 때문이다.
+	 * @param worldCupId 경로의 월드컵 ID 문자열. 형식 오류를 기업 확인 뒤에 알리려고 문자열로 받는다
+	 * @throws BusinessException 401 {@code UNAUTHORIZED}(토큰 없음), 403 {@code FORBIDDEN}(기업 아님), 400
 	 * {@code INVALID_INPUT}(fields {@code worldCupId}), 404 {@code WORLD_CUP_NOT_FOUND}, 403 {@code FORBIDDEN_COMPANY}
 	 */
 	@Transactional
 	public CompanyWorldCupItem close(AuthenticatedAccount account, String worldCupId) {
-		this.guard.requireActive(account);
+		Ownership.requireCompany(account);
 		UUID id = parseWorldCupId(worldCupId);
 		Owner owner = this.query.findOwner(id).orElseThrow(() -> new BusinessException(ErrorCode.WORLD_CUP_NOT_FOUND));
 		// 월드컵 내용을 읽기 전에 소유를 확인한다. 운영자 월드컵(companyId null)과 다른 기업의 월드컵은 거부한다.

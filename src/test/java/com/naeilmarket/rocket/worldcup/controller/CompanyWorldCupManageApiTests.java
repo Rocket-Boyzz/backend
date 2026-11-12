@@ -267,21 +267,33 @@ class CompanyWorldCupManageApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-287: 내리기는 정지된 기업이면 403 ACCOUNT_SUSPENDED이고, 없는 월드컵 404보다 먼저 확인한다")
-	void closeSuspendedCompanyIsForbidden() throws Exception {
+	@DisplayName("ROC-287: 정지된 기업도 자사 월드컵을 내릴 수 있다(상품 내리기와 같이 소유만 확인, 멱등)")
+	void suspendedCompanyCanClose() throws Exception {
 		Company company = company();
 		UUID cupId = worldCup(company, "월드컵", 0);
 		this.jdbc.update("update company set status = 'suspended' where id = ?", company.id());
 
-		assertError(close(company.id(), cupId.toString()).andReturn(), 403, "ACCOUNT_SUSPENDED");
-		assertError(close(company.id(), UUID.randomUUID().toString()).andReturn(), 403, "ACCOUNT_SUSPENDED");
-		assertThat(statusOf(cupId)).isEqualTo("open");
+		MvcResult first = close(company.id(), cupId.toString()).andReturn();
+		MvcResult second = close(company.id(), cupId.toString()).andReturn();
+
+		assertThat(first.getResponse().getStatus()).isEqualTo(200);
+		assertThat((String) JsonPath.read(body(first), "$.status")).isEqualTo("closed");
+		assertThat(body(second)).isEqualTo(body(first));
+		assertThat(statusOf(cupId)).isEqualTo("closed");
+		// 소유 확인은 그대로다: 남의 월드컵·없는 월드컵은 정지 기업에게도 403·404이고 ACCOUNT_SUSPENDED가 아니다.
+		UUID othersCup = worldCup(company(), "남의 월드컵", 1);
+		assertError(close(company.id(), othersCup.toString()).andReturn(), 403, "FORBIDDEN_COMPANY");
+		assertError(close(company.id(), UUID.randomUUID().toString()).andReturn(), 404, "WORLD_CUP_NOT_FOUND");
+		assertThat(statusOf(othersCup)).isEqualTo("open");
 	}
 
 	@Test
-	@DisplayName("ROC-287: 내리기는 토큰의 기업 계정이 없으면 401 UNAUTHORIZED")
-	void closeUnknownCompanyIsUnauthorized() throws Exception {
-		assertError(close(UUID.randomUUID(), UUID.randomUUID().toString()).andReturn(), 401, "UNAUTHORIZED");
+	@DisplayName("ROC-287: 토큰의 기업 계정이 없으면(기업 계정 확인을 하지 않으므로) 남의 월드컵과 같은 403 FORBIDDEN_COMPANY")
+	void closeByUnknownCompanyIsForbidden() throws Exception {
+		UUID cupId = worldCup(company(), "월드컵", 0);
+
+		assertError(close(UUID.randomUUID(), cupId.toString()).andReturn(), 403, "FORBIDDEN_COMPANY");
+		assertThat(statusOf(cupId)).isEqualTo("open");
 	}
 
 	// ===== 내리기: 동작 =====
