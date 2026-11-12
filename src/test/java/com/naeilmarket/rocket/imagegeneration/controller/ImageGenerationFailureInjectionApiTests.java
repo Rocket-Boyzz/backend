@@ -14,6 +14,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.common.security.AccountRole;
 import com.naeilmarket.rocket.imagegeneration.ImageGenerationApiTestBase;
+import com.naeilmarket.rocket.productdraft.entity.ProductRevision;
+import com.naeilmarket.rocket.productdraft.persistence.ProductRevisionRepository;
 import com.naeilmarket.rocket.productimage.entity.ProductImage;
 import com.naeilmarket.rocket.productimage.persistence.ProductImageRepository;
 
@@ -40,6 +42,9 @@ class ImageGenerationFailureInjectionApiTests extends ImageGenerationApiTestBase
 	@MockitoSpyBean
 	private ProductImageRepository images;
 
+	@MockitoSpyBean
+	private ProductRevisionRepository revisions;
+
 	@Test
 	@DisplayName("ROC-303: 이미지 행 저장(DB)이 실패하면 올린 파일을 지우고(보상 삭제) 작업을 FAILED(UPLOAD_FAILED)로, 기록은 failed로 둔다")
 	void databaseFailureDeletesUploadedFile() throws Exception {
@@ -65,6 +70,23 @@ class ImageGenerationFailureInjectionApiTests extends ImageGenerationApiTestBase
 		assertThat(generationRow(jobId).get("productImageId")).isNull();
 		assertThat(this.jdbc.queryForObject("select count(*) from \"productImage\" where \"companyId\" = ?",
 				Integer.class, f.companyId()))
+			.isZero();
+	}
+
+	@Test
+	@DisplayName("ROC-303: 대표 이미지 외래 키가 아닌 다른 제약 위반은 400으로 바뀌지 않고 그대로 500 INTERNAL_ERROR로 올라간다")
+	void otherIntegrityViolationsAreNotTurnedIntoBadRequest() throws Exception {
+		Fixture f = fixture();
+		UUID imageId = generateImage(f, body(f));
+		UUID draftId = createDraft(f.companyId());
+		doThrow(new DataIntegrityViolationException("some other constraint")).when(this.revisions)
+			.saveAndFlush(any(ProductRevision.class));
+
+		saveRevision(f, draftId, imageId).andExpect(status().isInternalServerError())
+			.andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));
+
+		assertThat(this.jdbc.queryForObject("select count(*) from \"productRevision\" where \"productDraftId\" = ?",
+				Integer.class, draftId))
 			.isZero();
 	}
 
