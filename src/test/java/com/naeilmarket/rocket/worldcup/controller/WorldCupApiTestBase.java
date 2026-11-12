@@ -5,6 +5,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -197,6 +198,42 @@ abstract class WorldCupApiTestBase {
 				""", UUID.class, title, (companyId != null) ? "company" : "operator", companyId, status,
 				OffsetDateTime.ofInstant(createdAt, ZoneOffset.UTC),
 				(closedAt != null) ? OffsetDateTime.ofInstant(closedAt, ZoneOffset.UTC) : null);
+	}
+
+	/** 기업의 진행 중 월드컵을 지정한 시각에 만든다(후보 없음). 시각이 정렬 키라 정렬 테스트에서 쓴다. */
+	protected UUID worldCupCreatedAt(Company company, String title, Instant createdAt) {
+		return insertWorldCup(company.id(), title, "open", createdAt, null);
+	}
+
+	/** 기업의 닫힌 월드컵을 지정한 시각에 만든다(후보 없음). 닫은 시각은 만든 시각 1초 뒤다. */
+	protected UUID closedWorldCupCreatedAt(Company company, String title, Instant createdAt) {
+		return insertWorldCup(company.id(), title, "closed", createdAt, createdAt.plusSeconds(1));
+	}
+
+	/**
+	 * 후보 8개(자사 테스트 상품)를 월드컵에 더한다. 후보 이름은 {@code 후보-n-}으로 시작한다.
+	 * @return 후보 상품 id(만든 순서)
+	 */
+	protected List<UUID> addEightCandidates(Company company, UUID worldCupId) {
+		List<UUID> products = new ArrayList<>();
+		for (int i = 0; i < 8; i++) {
+			UUID productId = upcoming(company, "후보-" + i + "-" + UUID.randomUUID(), i);
+			addCandidate(worldCupId, productId);
+			products.add(productId);
+		}
+		return products;
+	}
+
+	/** 지금 진행 중인 월드컵을 모두 닫는다. 소비자 목록 테스트가 다른 테스트가 남긴 월드컵과 섞이지 않게 한다. */
+	protected void closeAllOpenWorldCups() {
+		this.jdbc.update("update \"worldCup\" set status = 'closed', \"closedAt\" = now() where status = 'open'");
+	}
+
+	/** 활동 중인 소비자(30대 남성). 토큰은 {@link #as}로 만든다. */
+	protected UUID consumer() {
+		return this.jdbc.queryForObject("""
+				insert into consumer (nickname, "ageGroup", gender) values (?, '30대', '남') returning id
+				""", UUID.class, "소비자-" + UUID.randomUUID());
 	}
 
 	protected void addCandidate(UUID worldCupId, UUID productId) {
