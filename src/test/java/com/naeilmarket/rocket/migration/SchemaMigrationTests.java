@@ -29,12 +29,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import(TestcontainersConfiguration.class)
 class SchemaMigrationTests {
 
-	// 데이터 스키마 문서 15개 + idempotencyRecord(V2, ROC-114) + aiInsight(V10, ROC-203) + 월드컵 3개(V13, ROC-286) + productImageGeneration(V16, ROC-303)
+	// 데이터 스키마 문서 15개 + idempotencyRecord(V2, ROC-114) + aiInsight(V10, ROC-203) + 월드컵 3개(V13, ROC-286) + productImageGeneration(V16, ROC-303) + priceRating(V17, ROC-314)
 	private static final List<String> EXPECTED_TABLES = List.of(
 			"aiInsight", "behaviorEvent", "category", "categoryPriceStat", "company", "consumer", "consumerIdentity",
 			"idempotencyRecord", "operator", "product", "productCheck", "productDraft", "productImage",
-			"productImageGeneration", "productReview", "productRevision", "virtualOrder", "virtualOrderItem", "worldCup",
-			"worldCupCandidate", "worldCupResult");
+			"priceRating", "productImageGeneration", "productReview", "productRevision", "virtualOrder",
+			"virtualOrderItem", "worldCup", "worldCupCandidate", "worldCupResult");
 
 	@Autowired
 	private JdbcTemplate jdbc;
@@ -63,8 +63,9 @@ class SchemaMigrationTests {
 	// worldCupCandidate)를 더한다. 월드컵 표 3개도 문서 갱신 필요(ADR 2026-11-12-world-cup-schema). V15(ROC-316)는
 	// worldCup의 주최자 종류 컬럼 1개를 없애 월드컵 컬럼이 17개가 된다(외래 키 수는 같다. ADR 2026-11-12-world-cup-company-only).
 	// V16(ROC-303)은 productImageGeneration 표(컬럼 9개)와 외래 키 2개(company·productImage)를 더한다(imageType 제약 변경은 수가 같다).
+	// V17(ROC-314)은 priceRating 표(컬럼 4개)와 복합 외래 키 1개(priceRating→virtualOrderItem)를 더한다(ADR 2026-11-12-price-rating).
 	@Test
-	@DisplayName("관계 34개와 컬럼 174개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt + 전체 중량 5개 + categoryPriceStat.medianPrice + aiInsight 11개 + 월드컵 17개 + productImageGeneration 9개)다")
+	@DisplayName("관계 35개와 컬럼 178개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt + 전체 중량 5개 + categoryPriceStat.medianPrice + aiInsight 11개 + 월드컵 17개 + productImageGeneration 9개 + priceRating 4개)다")
 	void matchesDocumentedRelationAndColumnCounts() {
 		Integer foreignKeys = this.jdbc.queryForObject("""
 				select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
@@ -75,12 +76,12 @@ class SchemaMigrationTests {
 				where table_schema = 'public' and table_name <> 'flyway_schema_history'
 				""", Integer.class);
 
-		assertThat(foreignKeys).isEqualTo(25 + 2 + 5 + 2);
-		assertThat(columns).isEqualTo(121 + 8 + 1 + 1 + 5 + 1 + 11 + 17 + 9);
+		assertThat(foreignKeys).isEqualTo(25 + 2 + 5 + 2 + 1);
+		assertThat(columns).isEqualTo(121 + 8 + 1 + 1 + 5 + 1 + 11 + 17 + 9 + 4);
 	}
 
 	@Test
-	@DisplayName("표 21개(데이터 스키마 문서 15개 + idempotencyRecord + aiInsight + 월드컵 3개 + productImageGeneration)가 camelCase 이름 그대로 생긴다")
+	@DisplayName("표 22개(데이터 스키마 문서 15개 + idempotencyRecord + aiInsight + 월드컵 3개 + productImageGeneration + priceRating)가 camelCase 이름 그대로 생긴다")
 	void createsAllTables() {
 		List<String> tables = this.jdbc.queryForList("""
 				select table_name from information_schema.tables

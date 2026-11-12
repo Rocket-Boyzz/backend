@@ -92,6 +92,15 @@ public enum ErrorCode {
 	PRODUCT_NOT_LISTED(HttpStatus.BAD_REQUEST, "진열 중이 아닌 상품입니다."),
 	INVALID_QUANTITY(HttpStatus.BAD_REQUEST, "수량은 1개부터 99개까지 주문할 수 있습니다."),
 
+	// 가격 평가 저장 (ROC-314, docs/adr/2026-11-12-price-rating.md, 명세 §8에 없는 제안 코드). 같은 상태의 공통 코드(NOT_FOUND·INVALID_INPUT·
+	// CONFLICT)보다 뒤에 두어 fromStatus가 공통 코드를 고른다.
+	// 주문에 없는 상품(없는 상품 ID 포함). 주문 품목이 아니면 상품이 있어도 이 코드다.
+	ORDER_ITEM_NOT_FOUND(HttpStatus.NOT_FOUND, "주문에 없는 상품입니다."),
+	// 기존 상품(productType existing)은 가격 평가 대상이 아니다. 평가 대상은 테스트 상품(upcoming)뿐이다.
+	PRICE_RATING_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "기존 상품은 가격 평가를 할 수 없습니다."),
+	// 같은 주문·상품에는 한 번만 평가한다. 값이 같아도 다르면 항상 이 코드이고, details.rating에 이미 저장된 평가를 담는다.
+	PRICE_RATING_ALREADY_SUBMITTED(HttpStatus.CONFLICT, "이미 가격 평가를 제출했습니다."),
+
 	// 대시보드 지표 (API 명세서 §10 "기간이 잘못됨"). 날짜 형식 오류·시작일이 종료일보다 늦음. 틀린 항목은 details.fields(from·to).
 	INVALID_RANGE(HttpStatus.BAD_REQUEST, "조회 기간이 올바르지 않습니다. 날짜는 YYYY-MM-DD로, 시작일은 종료일보다 늦지 않게 입력해 주세요."),
 
