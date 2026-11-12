@@ -13,7 +13,7 @@
 ## 결정
 1. **구현 위치는 한 곳**: `com.naeilmarket.rocket.worldcup.service.WorldCupAutoClose.closeOpenContaining(productId)`. 상품을 내리는 쪽이 상품 상태를 바꾼 같은 트랜잭션 안에서 **명시적으로** 부른다. `@Transactional(propagation = MANDATORY)`라 트랜잭션 밖에서 부르면 오류이고(`IllegalTransactionStateException`), 내리기가 롤백되면 월드컵 닫기도 함께 롤백된다.
 2. **상품을 내리는 경로는 지금 하나**다: 기업의 자사 상품 내리기 `PATCH /company/products/{productId}` `{ "status": "hidden" }`(`CompanyProductService.hide` → `Product.hide`). 이 서비스가 `closeOpenContaining`을 부른다. 코드 전체를 찾은 결과(아래 "경로 조사")는 다른 경로가 없다. 새 경로(운영자 진열 중단, 기업 정지 시 일괄 내림, 배치 등)를 만들면 그 경로도 같은 트랜잭션에서 같은 서비스를 불러야 한다(`CompanyProductService`·`Product.hide`의 주석에 적었다).
-3. **닫는 방식**: 후보 행으로 이 상품이 후보인 **진행 중(`open`) 월드컵 전부**를 찾아(주최자 기업·다른 기업·운영자 모두, V13 `worldCupCandidate_productId_idx`) `status = 'closed'`, `closedAt = clock_timestamp()`를 **함께** 바꾼다(`worldCup_closedAt_check`). 닫는 조건은 월드컵 내리기(`CompanyWorldCupQuery.close`)와 같고, 닫은 시각만 다르다: 내리기의 `now()`는 트랜잭션 시작 시각이지만 여기서는 상품 `hiddenAt`(`clock_timestamp()`)과 같은 시계로 잠금을 기다린 뒤의 실제 닫은 시각을 기록해 `closedAt >= hiddenAt`이다. 이미 닫힌 월드컵은 건드리지 않아 `closedAt`이 처음 값 그대로다. 같은 상품이 여러 월드컵의 후보이면 모두 닫는다.
+3. **닫는 방식**: 후보 행으로 이 상품이 후보인 **진행 중(`open`) 월드컵 전부**를 찾아(주최자 기업·다른 기업 모두, V13 `worldCupCandidate_productId_idx`) `status = 'closed'`, `closedAt = clock_timestamp()`를 **함께** 바꾼다(`worldCup_closedAt_check`). 닫는 조건은 월드컵 내리기(`CompanyWorldCupQuery.close`)와 같고, 닫은 시각만 다르다: 내리기의 `now()`는 트랜잭션 시작 시각이지만 여기서는 상품 `hiddenAt`(`clock_timestamp()`)과 같은 시계로 잠금을 기다린 뒤의 실제 닫은 시각을 기록해 `closedAt >= hiddenAt`이다. 이미 닫힌 월드컵은 건드리지 않아 `closedAt`이 처음 값 그대로다. 같은 상품이 여러 월드컵의 후보이면 모두 닫는다.
 4. **닫는 쿼리**: ① `select w.id … where w.status = 'open' and w.id in (후보 행) order by w.id for no key update of w`로 월드컵 행을 id 오름차순으로 잠그고 ② 잠근 id를 `update … where id in (…) and status = 'open'`으로 닫는다. 한 문장 `UPDATE … where id in (select …)`로 하지 않은 이유는 아래 "잠금 순서".
 5. **이미 내린 상품을 다시 내려도 부른다.** 상품 상태는 바뀌지 않지만(`hiddenAt`도 처음 값 그대로) 그 상품이 든 채 열려 있는 월드컵이 남아 있으면 이때 닫힌다. 남아 있는 월드컵이 없으면 쿼리 한 번이 0건으로 끝난다. 요청을 다시 보내면 "내린 상품이 든 열린 월드컵이 없다"는 상태로 수렴한다.
 6. **모인 결과는 보관하고 랭킹은 계속 보인다.** 후보 행·우승 결과는 지우지 않는다. 닫힌 월드컵의 랭킹은 소비자·기업 모두 200이다(ROC-290). 내려간 상품의 이름·이미지를 랭킹에서 가리지 않는다(랭킹은 후보 8개를 모두 보여 주고, 월드컵이 닫혀 있어 소비자 목록·대진에는 나오지 않는다).
@@ -25,7 +25,7 @@
 - `Product.STATUS_HIDDEN`·`'hidden'`을 쓰는 코드: 위 한 곳 말고는 모두 읽기(`status = 'listed'` 조건, 내린 시각 계산).
 - SQL로 `product.status`를 바꾸는 곳: 없다. 마이그레이션은 V6이 기존 `hidden` 행의 `hiddenAt`을 채우는 것뿐이다.
 - 운영자 반려·진열 중단(`operator` 패키지는 로그인뿐), 기업 정지(`Company`의 정지는 로그인·토큰 갱신·기업 월드컵 API만 막고 상품을 내리지 않는다), `@Scheduled` 배치, 이벤트 리스너(`PasswordHasher`의 기동 이벤트뿐): 상품을 내리지 않는다.
-- 기존 상품(`existing`, `companyId` 없음)은 지금 내리는 API가 없다(기업이 내리려 하면 403 `FORBIDDEN_COMPANY`). 그래서 "기존 상품을 공유한 여러 기업·운영자의 월드컵"은 API가 아니라 `WorldCupAutoClose`를 직접 불러 테스트한다.
+- 기존 상품(`existing`, `companyId` 없음)은 지금 내리는 API가 없다(기업이 내리려 하면 403 `FORBIDDEN_COMPANY`). 그래서 "기존 상품을 공유한 여러 기업의 월드컵"은 API가 아니라 `WorldCupAutoClose`를 직접 불러 테스트한다.
 
 ### 잠금 순서와 교착 가능성
 | 요청 | 잠그는 순서 |
@@ -59,7 +59,7 @@
 
 ## 확인 필요
 - 공통 ADR-070은 제안 상태다. 확정되면서 결정 8·9가 바뀌면(예: 다른 기업 월드컵은 닫지 않음, 알림 추가) 이 구현을 고친다.
-- **다른 기업·운영자의 월드컵이 그 월드컵의 주인이 모르는 사이 닫힐 수 있다.** 기존 상품이 후보인 월드컵을 여러 기업이 열 수 있는데 기존 상품을 내리는 경로는 지금 없다. 운영자가 기존 상품을 내리는 경로(ROC-298 등)가 생기면 그 경로도 `WorldCupAutoClose`를 불러야 하고, 월드컵 주인에게 알릴지는 따로 정한다(지금은 알림 없음). 자사 테스트 상품은 다른 기업의 월드컵 후보가 될 수 없어 지금 API로는 내린 기업이 월드컵의 주인이다.
+- **다른 기업의 월드컵이 그 월드컵의 주인이 모르는 사이 닫힐 수 있다.** 기존 상품이 후보인 월드컵을 여러 기업이 열 수 있는데 기존 상품을 내리는 경로는 지금 없다. 운영자가 기존 상품을 내리는 경로(ROC-298 등)가 생기면 그 경로도 `WorldCupAutoClose`를 불러야 하고, 월드컵 주인에게 알릴지는 따로 정한다(지금은 알림 없음). 자사 테스트 상품은 다른 기업의 월드컵 후보가 될 수 없어 지금 API로는 내린 기업이 월드컵의 주인이다.
 - ROC-299가 배포되기 **전에** 이미 열려 있는 월드컵 중 내려간 상품이 든 것이 있으면 이 변경이 닫아 주지 않는다(그 상품을 다시 내리는 요청이 오면 닫힌다). ROC-286~290이 배포되지 않았다면 해당 데이터는 없다. 있다면 한 번 실행할 SQL로 닫는다: `update "worldCup" set status = 'closed', "closedAt" = now() where status = 'open' and id in (select c."worldCupId" from "worldCupCandidate" c join product p on p.id = c."productId" where p.status = 'hidden')`.
 - 닫힌 월드컵을 되살리는 방법이 없다. 상품을 다시 진열(경로 없음)하더라도 새 월드컵을 만들어야 한다.
 - 랭킹에 내려간 상품의 이름·이미지가 계속 보인다(결정 6). 기업이 내린 이유가 이름·이미지 노출 중단이라면 랭킹에서도 가려야 하므로 정책이 정해지면 랭킹 API를 고친다.

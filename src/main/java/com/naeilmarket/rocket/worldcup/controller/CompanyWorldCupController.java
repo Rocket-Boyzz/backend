@@ -83,7 +83,7 @@ public class CompanyWorldCupController {
 		return this.service.close(account, worldCupId);
 	}
 
-	/** 자사 월드컵의 우승 랭킹(ROC-290). 닫힌 월드컵도 볼 수 있고, 다른 기업·운영자의 월드컵은 403이다. */
+	/** 자사 월드컵의 우승 랭킹(ROC-290). 닫힌 월드컵도 볼 수 있고, 다른 기업의 월드컵은 403이다. */
 	@GetMapping("/world-cups/{worldCupId}/ranking")
 	public WorldCupRankingResponse ranking(@PathVariable String worldCupId,
 			@AuthenticationPrincipal AuthenticatedAccount account) {

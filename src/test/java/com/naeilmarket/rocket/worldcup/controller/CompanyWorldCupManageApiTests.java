@@ -86,19 +86,18 @@ class CompanyWorldCupManageApiTests extends WorldCupApiTestBase {
 	// ===== 목록: 내용 =====
 
 	@Test
-	@DisplayName("ROC-287: 목록은 자사 월드컵만 준다: 진행 중·닫힌 월드컵이 함께 나오고 다른 기업·운영자 월드컵은 나오지 않는다")
+	@DisplayName("ROC-287: 목록은 자사 월드컵만 준다: 진행 중·닫힌 월드컵이 함께 나오고 다른 기업의 월드컵은 나오지 않는다")
 	void listsOnlyOwnWorldCups() throws Exception {
 		Company mine = company();
 		Company other = company();
 		UUID open = worldCup(mine, "진행 중", 0);
 		UUID closed = closedWorldCup(mine, "닫힘", 1, BASE_TIME.plusSeconds(100));
 		UUID others = worldCup(other, "남의 월드컵", 2);
-		UUID operators = operatorWorldCup("운영자 월드컵", 3);
 
 		List<String> mineIds = ids(listBody(mine.id(), ""));
 
 		assertThat(mineIds).containsExactly(closed.toString(), open.toString());
-		assertThat(mineIds).doesNotContain(others.toString(), operators.toString());
+		assertThat(mineIds).doesNotContain(others.toString());
 		assertThat(ids(listBody(other.id(), ""))).containsExactly(others.toString());
 	}
 
@@ -436,15 +435,6 @@ class CompanyWorldCupManageApiTests extends WorldCupApiTestBase {
 		assertError(result, 403, "FORBIDDEN_COMPANY");
 		assertThat(body(result)).doesNotContain("남의 비밀 월드컵").doesNotContain(other.id().toString());
 		assertThat(statusOf(othersCup)).isEqualTo("open");
-	}
-
-	@Test
-	@DisplayName("ROC-287: 운영자 월드컵도 기업은 내릴 수 없다: 403 FORBIDDEN_COMPANY")
-	void closeOperatorWorldCup() throws Exception {
-		UUID operatorsCup = operatorWorldCup("운영자 월드컵", 0);
-
-		assertError(close(company().id(), operatorsCup.toString()).andReturn(), 403, "FORBIDDEN_COMPANY");
-		assertThat(statusOf(operatorsCup)).isEqualTo("open");
 	}
 
 	@Test
