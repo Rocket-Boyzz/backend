@@ -1,11 +1,16 @@
 package com.naeilmarket.rocket.worldcup.service;
 
+import java.sql.SQLException;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,8 +26,9 @@ import com.naeilmarket.rocket.consumer.entity.Gender;
 import com.naeilmarket.rocket.consumer.persistence.ConsumerRepository;
 import com.naeilmarket.rocket.worldcup.dto.WorldCupResultResponse;
 import com.naeilmarket.rocket.worldcup.entity.NewWorldCupResult;
-import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery;
-import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery.ResultTarget;
+import com.naeilmarket.rocket.worldcup.persistence.WorldCupResultConstraints;
+import com.naeilmarket.rocket.worldcup.persistence.WorldCupResultQuery;
+import com.naeilmarket.rocket.worldcup.persistence.WorldCupResultQuery.Target;
 import com.naeilmarket.rocket.worldcup.persistence.WorldCupResultRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,7 +60,7 @@ class WorldCupResultServiceTests {
 
 	private final ConsumerRepository consumers = mock(ConsumerRepository.class);
 
-	private final ConsumerWorldCupQuery query = mock(ConsumerWorldCupQuery.class);
+	private final WorldCupResultQuery query = mock(WorldCupResultQuery.class);
 
 	private final WorldCupResultRepository results = mock(WorldCupResultRepository.class);
 
@@ -63,16 +69,48 @@ class WorldCupResultServiceTests {
 	private final AuthenticatedAccount account = new AuthenticatedAccount(this.consumerId, AccountRole.CONSUMER);
 
 	@Test
-	@DisplayName("ROC-289: 후보 확인 뒤 저장 때 복합 외래 키가 깨지면(경쟁 상황) 500이 아니라 400 INVALID_INPUT(fields winnerProductId)")
-	void integrityViolationAtInsertIsBadRequest() {
+	@DisplayName("ROC-289: 저장 때 복합 외래 키(우승 상품이 후보가 아님)가 깨지면 500이 아니라 400 INVALID_INPUT(fields winnerProductId)")
+	void winnerNotCandidateViolationAtInsertIsBadRequest() {
 		openWorldCupWithCandidate();
-		when(this.results.insertIfAbsent(any())).thenThrow(new DataIntegrityViolationException("fk"));
+		when(this.results.insertIfAbsent(any())).thenThrow(violation("23503",
+				"ERROR: insert or update on table \"worldCupResult\" violates foreign key constraint \""
+						+ WorldCupResultConstraints.WINNER_NOT_CANDIDATE + "\""));
 
 		assertThatThrownBy(() -> submit()).isInstanceOfSatisfying(BusinessException.class, (ex) -> {
 			assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
 			assertThat(ex.getDetails()).containsKey("fields");
 			assertThat(ex.getDetails().get("fields").toString()).contains("winnerProductId");
 		});
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("otherViolations")
+	@DisplayName("ROC-289: 복합 외래 키가 아닌 제약 위반(소비자 외래 키·CHECK·원인 없음)은 입력 오류로 바꾸지 않고 그대로 다시 던진다")
+	void otherViolationsAreRethrown(String name, DataIntegrityViolationException violation) {
+		openWorldCupWithCandidate();
+		when(this.results.insertIfAbsent(any())).thenThrow(violation);
+
+		assertThatThrownBy(() -> submit()).isSameAs(violation);
+	}
+
+	static Stream<Arguments> otherViolations() {
+		return Stream.of(
+				Arguments.of("소비자 외래 키 worldCupResult_consumerId_fkey",
+						violation("23503", "ERROR: insert or update on table \"worldCupResult\" violates foreign key "
+								+ "constraint \"worldCupResult_consumerId_fkey\"")),
+				Arguments.of("CHECK worldCupResult_ageGroup_check",
+						violation("23514", "ERROR: new row for relation \"worldCupResult\" violates check "
+								+ "constraint \"worldCupResult_ageGroup_check\"")),
+				// SQLSTATE가 외래 키 위반이 아니면 메시지에 이름이 있어도 후보 오류로 보지 않는다.
+				Arguments.of("같은 이름이어도 SQLSTATE가 다름",
+						violation("23514", "constraint \"" + WorldCupResultConstraints.WINNER_NOT_CANDIDATE + "\"")),
+				Arguments.of("원인 예외 없음", new DataIntegrityViolationException("fk")),
+				Arguments.of("원인이 SQLException이 아님",
+						new DataIntegrityViolationException("fk", new IllegalStateException("boom"))));
+	}
+
+	private static DataIntegrityViolationException violation(String sqlState, String message) {
+		return new DataIntegrityViolationException("could not execute statement", new SQLException(message, sqlState));
 	}
 
 	@Test
@@ -111,12 +149,12 @@ class WorldCupResultServiceTests {
 	@DisplayName("ROC-289: 이미 저장된 id면 월드컵·후보를 읽지도 저장하지도 않고 duplicates다")
 	void existingIdSkipsEverythingElse() {
 		when(this.consumers.findById(this.consumerId)).thenReturn(Optional.of(consumer()));
-		when(this.query.resultExists(this.resultId)).thenReturn(true);
+		when(this.query.exists(this.resultId)).thenReturn(true);
 
 		WorldCupResultResponse response = submit();
 
 		assertThat(response.duplicates()).containsExactly(this.resultId);
-		verify(this.query, never()).findResultTarget(any(), any());
+		verify(this.query, never()).lockTarget(any(), any());
 		verify(this.results, never()).insertIfAbsent(any());
 	}
 
@@ -124,8 +162,8 @@ class WorldCupResultServiceTests {
 	@DisplayName("ROC-289: 닫힌 월드컵이면 저장하지 않고 409 WORLD_CUP_CLOSED")
 	void closedWorldCupIsNotSaved() {
 		when(this.consumers.findById(this.consumerId)).thenReturn(Optional.of(consumer()));
-		when(this.query.findResultTarget(this.worldCupId, this.winnerId))
-			.thenReturn(Optional.of(new ResultTarget("closed", true)));
+		when(this.query.lockTarget(this.worldCupId, this.winnerId))
+			.thenReturn(Optional.of(new Target("closed", true)));
 
 		assertThatThrownBy(() -> submit()).isInstanceOfSatisfying(BusinessException.class,
 				(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.WORLD_CUP_CLOSED));
@@ -134,8 +172,8 @@ class WorldCupResultServiceTests {
 
 	private void openWorldCupWithCandidate() {
 		when(this.consumers.findById(this.consumerId)).thenReturn(Optional.of(consumer()));
-		when(this.query.findResultTarget(this.worldCupId, this.winnerId))
-			.thenReturn(Optional.of(new ResultTarget("open", true)));
+		when(this.query.lockTarget(this.worldCupId, this.winnerId))
+			.thenReturn(Optional.of(new Target("open", true)));
 	}
 
 	private static Consumer consumer() {

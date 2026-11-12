@@ -16,8 +16,9 @@ import com.naeilmarket.rocket.consumer.entity.Consumer;
 import com.naeilmarket.rocket.consumer.persistence.ConsumerRepository;
 import com.naeilmarket.rocket.worldcup.dto.WorldCupResultResponse;
 import com.naeilmarket.rocket.worldcup.entity.NewWorldCupResult;
-import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery;
-import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery.ResultTarget;
+import com.naeilmarket.rocket.worldcup.persistence.WorldCupResultConstraints;
+import com.naeilmarket.rocket.worldcup.persistence.WorldCupResultQuery;
+import com.naeilmarket.rocket.worldcup.persistence.WorldCupResultQuery.Target;
 import com.naeilmarket.rocket.worldcup.persistence.WorldCupResultRepository;
 import com.naeilmarket.rocket.worldcup.service.WorldCupResultRequest.Validated;
 
@@ -32,7 +33,8 @@ import com.naeilmarket.rocket.worldcup.service.WorldCupResultRequest.Validated;
  * <li>형식: 틀린 항목을 모두 모아 400 {@code INVALID_INPUT}({@link WorldCupResultRequest}).</li>
  * <li>중복: 같은 {@code id}가 이미 있으면 월드컵·우승 상품·소비자를 보지 않고 내용도 비교하지 않고 202 {@code duplicates}
  * (공통 ADR-026 결정 1). 월드컵이 그 사이 닫혔거나 없어졌어도 재시도가 안전하도록 이 판정이 월드컵 확인보다 먼저다.</li>
- * <li>월드컵: 없으면 404 {@code WORLD_CUP_NOT_FOUND}, 닫혔으면 409 {@code WORLD_CUP_CLOSED}.</li>
+ * <li>월드컵: 없으면 404 {@code WORLD_CUP_NOT_FOUND}, 닫혔으면 409 {@code WORLD_CUP_CLOSED}. 월드컵 행을 {@code for share}로 잠그고
+ * 읽어 이 트랜잭션이 끝나기 전에는 월드컵이 닫히지 않는다({@link WorldCupResultQuery#lockTarget}).</li>
  * <li>우승 상품: 이 월드컵의 후보가 아니면 400 {@code INVALID_INPUT}(fields {@code winnerProductId}).</li>
  * <li>저장: {@link com.naeilmarket.rocket.worldcup.persistence.WorldCupResultRepository#insertIfAbsent}. 동시에 같은 id가
  * 들어오면 한쪽만 저장되고 다른 쪽은 {@code duplicates}다.</li>
@@ -48,11 +50,11 @@ public class WorldCupResultService {
 
 	private final ConsumerRepository consumers;
 
-	private final ConsumerWorldCupQuery query;
+	private final WorldCupResultQuery query;
 
 	private final WorldCupResultRepository results;
 
-	WorldCupResultService(ConsumerRepository consumers, ConsumerWorldCupQuery query,
+	WorldCupResultService(ConsumerRepository consumers, WorldCupResultQuery query,
 			WorldCupResultRepository results) {
 		this.consumers = consumers;
 		this.query = query;
@@ -69,10 +71,10 @@ public class WorldCupResultService {
 		Consumer consumer = activeConsumer(consumerId);
 		Validated request = WorldCupResultRequest.validate(worldCupId, body);
 
-		if (this.query.resultExists(request.id())) {
+		if (this.query.exists(request.id())) {
 			return WorldCupResultResponse.duplicate(request.id());
 		}
-		ResultTarget target = this.query.findResultTarget(request.worldCupId(), request.winnerProductId())
+		Target target = this.query.lockTarget(request.worldCupId(), request.winnerProductId())
 			.orElseThrow(() -> new BusinessException(ErrorCode.WORLD_CUP_NOT_FOUND));
 		if (!target.open()) {
 			throw new BusinessException(ErrorCode.WORLD_CUP_CLOSED);
@@ -88,9 +90,13 @@ public class WorldCupResultService {
 					: WorldCupResultResponse.duplicate(request.id());
 		}
 		catch (DataIntegrityViolationException ex) {
-			// 우승 상품이 후보인지 확인한 뒤 저장하기까지 사이에 후보가 바뀐 경쟁 상황(복합 외래 키 위반)이다. 후보 확인에서 걸린 것과
-			// 같은 입력 오류로 알린다. 원인 예외의 메시지에는 요청 값이 들어갈 수 있어 응답에 싣지 않는다.
-			throw notCandidate();
+			// 우승 상품이 후보인지 확인한 뒤 저장하기까지 사이에 후보가 바뀐 경쟁 상황(복합 외래 키 위반)만 후보 확인에서 걸린 것과 같은
+			// 입력 오류로 알린다. 다른 제약(소비자 외래 키·CHECK 등)은 입력 오류가 아니라 서버 문제이므로 다시 던져 500으로 남긴다.
+			// 원인 예외의 메시지에는 요청 값이 들어갈 수 있어 응답에 싣지 않는다.
+			if (WorldCupResultConstraints.isWinnerNotCandidate(ex)) {
+				throw notCandidate();
+			}
+			throw ex;
 		}
 	}
 

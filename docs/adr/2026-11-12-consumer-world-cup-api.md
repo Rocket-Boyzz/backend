@@ -45,7 +45,7 @@
   2. 소비자 상태: 행 없음 401 `UNAUTHORIZED`, 탈퇴 403 `ACCOUNT_WITHDRAWN`.
   3. 형식: 경로의 `worldCupId`, 본문의 `id`·`winnerProductId`(uuid)·`occurredAt`. 틀린 항목을 모두 모아 400 `INVALID_INPUT`의 `details.fields`(항목 이름 `worldCupId`·`id`·`winnerProductId`·`occurredAt`). 본문이 없거나 JSON 객체가 아니면 세 필드가 모두 빠진 것이다. JSON이 아니면 공통 400 `INVALID_INPUT`(필드 없음).
   4. **중복**: 같은 `id`가 이미 있으면 202 `{ saved: [], duplicates: [id] }`. 월드컵·우승 상품·소비자는 보지 않는다.
-  5. 월드컵: 없으면 404 `WORLD_CUP_NOT_FOUND`, 닫혔으면 409 `WORLD_CUP_CLOSED`(새 코드).
+  5. 월드컵: 없으면 404 `WORLD_CUP_NOT_FOUND`, 닫혔으면 409 `WORLD_CUP_CLOSED`(새 코드). 월드컵 행을 `for share`로 잠그고 읽는다(아래 "닫힘 경쟁").
   6. 우승 상품: 이 월드컵의 후보가 아니면 400 `INVALID_INPUT`(`details.fields`에 `winnerProductId`). 다른 월드컵의 후보·후보 아닌 상품·없는 상품을 구분하지 않는다.
   7. 저장: `WorldCupResultRepository.insertIfAbsent`. 새로 넣으면 202 `saved`, 같은 id가 그 사이 들어가 건너뛰면 202 `duplicates`.
 - **중복 판정이 월드컵 확인보다 먼저다**(위 4가 5보다 앞). 공통 ADR-026 결정 1(이미 저장된 id는 내용을 비교하지 않고 `duplicates`)과 행동 이벤트의 선례(`2026-11-03-event-duplicate-before-product-check.md`: 상품을 내린 뒤 재전송해도 400이 아니라 중복)를 따른다. 결정되는 경우:
@@ -55,7 +55,13 @@
   - 같은 id를 동시에 여러 번 보내도 `insert … on conflict (id) do nothing`이라 한 번만 저장되고 나머지는 `duplicates`다(테스트: 4개 스레드).
 - **서버가 채우는 값**: `consumerId`는 토큰의 소비자 계정, `ageGroup`·`gender`는 그 소비자 행에서(행동 이벤트 저장이 읽는 방식과 같다), `receivedAt`은 DB 기본값. 클라이언트가 같은 이름의 값을 보내도 읽지 않는다.
 - **`occurredAt`은 행동 이벤트와 같은 규칙**이다: 시간대(Z 또는 오프셋)가 있는 ISO 8601 문자열, UTC 연도 0001~9999(timestamptz에 넣을 수 없는 시각이 500이 되지 않게 거른다). **미래 시각도 받는다**(업무상 제한이 아니라 저장할 수 있는 시각인지만 본다). 시간대 없는 시각·날짜만·숫자는 400이다.
-- **후보 아닌 상품은 사전 검사로 400을 먼저 준다.** 복합 외래 키(`(worldCupId, winnerProductId) → worldCupCandidate`)가 DB에서도 막지만 그 위반은 500이 되므로 한 번의 조회(`findResultTarget`: 월드컵 상태와 우승 상품이 후보인지)로 먼저 거른다. 후보 확인과 저장 사이에 후보가 바뀌는 경쟁 상황에서 나는 `DataIntegrityViolationException`도 같은 400(`winnerProductId`)으로 바꾼다(후보 삭제 API가 없어 실제로는 거의 없다, 단위 테스트로 확인). 원인 예외 메시지는 요청 값이 들어갈 수 있어 응답에 싣지 않는다.
+- **닫힘 경쟁: 저장 트랜잭션이 월드컵 행을 `for share`로 읽는다.** 월드컵 상태를 평범하게 읽으면 "진행 중"을 읽은 뒤 월드컵을 닫는 요청(`CompanyWorldCupQuery.close`의 조건부 UPDATE)이 끼어들어 닫힌 뒤에 결과가 저장될 수 있다(스키마 ADR (c): 복합 외래 키는 열림 여부를 보지 않는다). 그래서 `WorldCupResultQuery.lockTarget`이 `select … from "worldCup" … for share of w`로 월드컵 상태와 우승 상품이 후보인지를 한 번에 읽는다. 이 잠금은 저장이 커밋될 때까지 유지되므로:
+  - 닫기 UPDATE는 진행 중인 저장 트랜잭션이 끝나기를 기다린다. 결과가 닫힌 시각 **전에** 저장되고(`receivedAt` ≤ `closedAt`), 닫힌 뒤에 저장되는 결과는 없다.
+  - 닫기가 먼저 시작되어 아직 커밋 전이면 저장 요청은 그 커밋을 기다렸다가 닫힌 상태를 읽어 409 `WORLD_CUP_CLOSED`로 거절한다.
+  - 같은 월드컵에 결과를 저장하는 요청끼리는 공유 잠금이라 서로 기다리지 않는다. 닫기는 저장이 끝날 때까지 잠깐 늦어질 뿐이고 기다리는 시간은 저장 한 번(수 ms)이다.
+  - 중복 판정(`exists`)은 잠그지 않는다. 이미 저장된 id는 월드컵 상태와 상관없이 202이기 때문이다.
+  - 테스트: `WorldCupResultApiTests`의 `closeWaitsForSaveInProgress`(저장 트랜잭션을 열어 둔 채 닫기가 끝나지 않음을 확인)·`saveWaitsForCloseInProgress`(닫기 트랜잭션을 열어 둔 채 저장이 기다렸다가 409). `for share`를 빼면 두 테스트가 실패한다.
+- **후보 아닌 상품은 사전 검사로 400을 먼저 준다.** 복합 외래 키(`(worldCupId, winnerProductId) → worldCupCandidate`)가 DB에서도 막지만 그 위반은 500이 되므로 위 `lockTarget` 조회로 먼저 거른다. 후보 확인과 저장 사이에 후보가 바뀌는 경쟁 상황에서 나는 `DataIntegrityViolationException`은 **제약 이름이 `worldCupResult_worldCupId_winnerProductId_fkey`일 때만** 같은 400(`winnerProductId`)으로 바꾸고(`WorldCupResultConstraints.isWinnerNotCandidate`: 원인 `SQLException`의 SQLSTATE 23503과 메시지의 따옴표 친 제약 이름), 소비자 외래 키(`worldCupResult_consumerId_fkey`)·CHECK 같은 다른 제약 위반은 입력 오류가 아니라 서버 문제이므로 다시 던져 500으로 남긴다(후보 삭제 API가 없어 복합 외래 키 위반도 실제로는 거의 없다). 제약 이름별 단위 테스트(`WorldCupResultServiceTests`)와 실제 DB가 던지는 예외 확인(`WorldCupResultInsertTests`)이 있다. 원인 예외 메시지는 요청 값이 들어갈 수 있어 응답에 싣지 않는다.
 - 우승 상품이 내려가 있어도(hidden) 후보이고 월드컵이 열려 있으면 받는다(위 3의 내려간 후보 처리와 같은 이유).
 - 같은 소비자가 같은 월드컵을 여러 번 마칠 수 있고, id가 다르면 각각 저장한다(스키마가 소비자·월드컵 `UNIQUE`를 두지 않는다, 기업 월드컵 `completedCount`도 각각 센다).
 - **`behaviorEvent`·`POST /events`·대시보드 집계는 바꾸지 않는다(BR-012).** 우승 결과는 `worldCupResult`에만 저장하고 행동 이벤트에 행을 더하지 않는다. `POST /events`는 `impression`·`product_view`·`cart_add`만 받고(가상 구매는 가상 주문 API) 월드컵 이벤트 종류를 만들지 않았다. 테스트가 결과 저장 뒤 `behaviorEvent` 행 수가 그대로임과 월드컵 이벤트 종류 거부를 확인한다.
@@ -82,7 +88,7 @@
 - **같은 소비자의 한 월드컵 결과를 한 건으로 제한**: 스키마가 막지 않고 Jira·ADR-070에 규칙이 없다(아래 "확인 필요").
 
 ## 영향
-- 바뀌는 것: backend `worldcup`(`controller/ConsumerWorldCupController`·`WorldCupResultController`, `service/ConsumerWorldCupService`·`WorldCupResultService`·`WorldCupResultRequest`, `persistence/ConsumerWorldCupQuery`, `dto` 6개, `WorldCupConfig`), `RoleAccessRules.CONSUMER_ONLY_PATHS`에 `/world-cups/**`, `ErrorCode.WORLD_CUP_CLOSED`, 테스트(`ConsumerWorldCupApiTests`·`WorldCupResultApiTests`·`ConsumerWorldCupServiceTests`·`WorldCupResultServiceTests`·`RoleAccessApiTests` 행·`ErrorCodeTests`), README, `2026-10-29-confluence-spec-gaps.md`, `2026-10-29-role-access-rules.md`의 경로 표.
+- 바뀌는 것: backend `worldcup`(`controller/ConsumerWorldCupController`·`WorldCupResultController`, `service/ConsumerWorldCupService`·`WorldCupResultService`·`WorldCupResultRequest`·`WorldCupIds`(월드컵 ID 형식 검사 공용), `persistence/ConsumerWorldCupQuery`·`WorldCupResultQuery`(결과 저장 전 확인, `for share`)·`WorldCupResultConstraints`, `dto` 6개, `WorldCupConfig`), `RoleAccessRules.CONSUMER_ONLY_PATHS`에 `/world-cups/**`, `ErrorCode.WORLD_CUP_CLOSED`, 테스트(`ConsumerWorldCupApiTests`·`WorldCupResultApiTests`·`WorldCupResultInsertTests`·`ConsumerWorldCupServiceTests`·`WorldCupResultServiceTests`·`RoleAccessApiTests` 행·`ErrorCodeTests`), README, `2026-10-29-confluence-spec-gaps.md`, `2026-10-29-role-access-rules.md`의 경로 표.
 - 바꾸지 않은 것: V1~V14(스키마·인덱스), `behaviorEvent`·`POST /events`·대시보드 집계, 기업 월드컵 API, `WorldCupResultRepository`·월드컵 엔티티, `ShoppingProductCursor`(재사용만).
 - 배포: 새 표·컬럼이 없다. 옛 인스턴스와 함께 떠 있어도 새 경로를 부르지 않아 실패하지 않는다.
 - frontend: 월드컵 목록은 `nextCursor`가 `null`이 아니면 그대로 다음 `cursor`로 보낸다. 상세에서 받은 `candidates` 순서를 한 판 동안 유지하고(다시 받으면 섞인다) 앞 두 후보로 첫 경기를 연다. 결과는 판이 끝날 때 한 번 보낸다: `id`는 브라우저가 만든 uuid이고 응답을 못 받았을 때만 같은 `id`로 다시 보낸다. 202는 `saved`든 `duplicates`든 성공으로 다룬다. 409 `WORLD_CUP_CLOSED`는 종료 안내, 404 `WORLD_CUP_NOT_FOUND`는 없는/내려간 월드컵 안내로 보낸다. 기업·운영자 토큰으로 부르면 403 `CONSUMER_ONLY`다.
@@ -93,6 +99,6 @@
 - 공통 ADR-070은 제안 상태다. 확정되면서 경로·필드·오류 코드가 바뀌면 이 API를 고친다(표·컬럼이 바뀌면 V13·V14를 고치지 않고 새 버전 파일).
 - 운영자가 소비자 월드컵 목록·상세를 볼 수 없다(403 `CONSUMER_ONLY`). 운영자 월드컵 API(ROC-298·299)가 같은 경로를 쓰려 하면 `RoleAccessRules`를 바꿔야 한다.
 - 같은 소비자의 같은 월드컵 반복 제출을 막지 않는다(id가 다르면 모두 저장). 랭킹에서 소비자당 한 표로 셀지 모든 결과를 셀지는 랭킹 API 작업에서 정한다. 막으려면 `(worldCupId, consumerId)` UNIQUE를 새 마이그레이션으로 더하고 오류 코드를 정해야 한다.
-- 내려간 상품이 든 월드컵은 ROC-299가 닫을 때까지 소비자에게 그대로 나온다(내려간 상품의 이름·가격·사진 포함).
+- **ROC-299 병합 전까지 내려간(hidden) 상품이 소비자에게 노출되고 우승 후보로도 뽑힐 수 있다.** 내려간 상품이 든 월드컵은 ROC-299(같은 담당자의 다음 작업)가 닫을 때까지 목록·상세에 그대로 나오고(이름·가격·사진 포함) 그 상품을 우승으로 하는 결과도 저장된다. ROC-299가 병합되면 그런 월드컵이 닫혀 상세 404·결과 409가 되므로 이 API는 그대로 둔다.
 - 조회 두 개는 소비자 상태(탈퇴)를 보지 않는다(장보기 조회와 같다). 탈퇴한 소비자가 남은 토큰으로 조회할 수 있고 결과 저장만 403이다.
 - 결과 저장에 요청 횟수 제한이 없다. 한 소비자가 서로 다른 id로 반복 전송하는 것을 막지 않는다.

@@ -167,7 +167,9 @@ DB가 필요한 테스트(`@SpringBootTest`)는 Testcontainers로 `postgres:17` 
   - 3개 모두 소비자 전용입니다(기업·운영자 403 `CONSUMER_ONLY`). 목록과 상세에는 주최자·회사명·브랜드·상품 유형이 없습니다(BR-003).
   - 대진은 조회할 때마다 후보 순서를 서버가 섞고(`Random` 주입, 앞의 두 후보가 첫 경기), 후보 상품이 내려가 있어도 8개를 그대로 줍니다. 내려간 상품이 든 월드컵은 ROC-299가 닫습니다. 닫힌 월드컵은 목록에 없고 상세는 404 `WORLD_CUP_NOT_FOUND`입니다.
   - 결과 저장은 같은 `id`를 한 번만 저장하고(`insert … on conflict (id) do nothing`) 이미 있으면 내용을 비교하지 않고 202 `duplicates`입니다. 이 중복 판정은 월드컵 확인(404·409)보다 먼저라서, 이미 저장된 id를 월드컵이 닫힌 뒤 다시 보내도 202입니다. 닫힌 월드컵에 새 id를 보내면 409 `WORLD_CUP_CLOSED`, 이 월드컵의 후보가 아닌 우승 상품은 400 `INVALID_INPUT`(fields `winnerProductId`)입니다.
+  - 저장 트랜잭션은 월드컵 행을 `for share`로 읽어, 월드컵을 닫는 UPDATE가 저장이 끝나기를 기다립니다(닫힌 뒤에 저장되는 결과 없음). 저장 때 복합 외래 키(`worldCupResult_worldCupId_winnerProductId_fkey`) 위반만 400으로 바꾸고 다른 제약 위반은 500입니다.
   - 우승 결과는 `worldCupResult`에만 저장하고 `behaviorEvent`는 바꾸지 않습니다(BR-012).
+  - ROC-299 병합 전까지 내려간 상품이 든 월드컵은 그대로 노출되고 그 상품이 우승으로 저장될 수 있습니다.
 
 ## 중복 요청 방지 (Idempotency-Key)
 
@@ -267,7 +269,8 @@ Spring Security가 컨트롤러보다 먼저 역할을 거릅니다. 아직 구�
 | `/ai-jobs/**` (#33) | 401 | 403 | 가능 | 403 | `FORBIDDEN` |
 | `/operator/**` (#19~22) | 401 | 403 | 403 | 가능 | `FORBIDDEN` |
 | `/products/**` (#25·26) | 401 | 가능 | 403 | 가능 | `FORBIDDEN` |
-| `/virtual-orders/**`, `/events/**` (#27~30), `/world-cups/**` (월드컵 조회·결과 저장, ROC-288·289) | 401 | 가능 | 403 | 403 | `CONSUMER_ONLY` |
+| `/virtual-orders/**`, `/events/**` (#27~30) | 401 | 가능 | 403 | 403 | `CONSUMER_ONLY` |
+| `/world-cups/**` (월드컵 조회·결과 저장, ROC-288·289, 명세 번호 없음) | 401 | 가능 | 403 | 403 | `CONSUMER_ONLY` |
 | 그 밖의 경로 | 401 | 가능 | 가능 | 가능 | - (인증만 확인) |
 
 - 비회원(토큰 없음·잘못된 토큰)은 401 `UNAUTHORIZED`, 역할이 맞지 않으면 403입니다. 둘 다 공통 오류 형식과 같은 `requestId`로 나갑니다.
@@ -582,10 +585,10 @@ src/main/java/com/naeilmarket/rocket/
 │   ├── dto/                                 WorldCupCandidateItem·WorldCupCandidateListResponse, CompanyWorldCupItem(등록·목록·내리기 공통 항목, asJustCreated)·CompanyWorldCupListResponse, ConsumerWorldCupItem·ConsumerWorldCupListResponse·ConsumerWorldCupDetail·ConsumerWorldCupCandidate(소비자 조회), WorldCupResultResponse(saved·duplicates)
 │   ├── entity/                              WorldCup·WorldCupCandidate(복합 키 WorldCupCandidateId) JPA 엔티티, NewWorldCupResult(저장할 우승 결과 행)
 │   ├── persistence/                         WorldCupRepository·WorldCupCandidateRepository(JpaRepository), 우승 결과 추가·id 중복 판정(WorldCupResultRepository, JDBC),
-│   │                                        후보 상품 조회·후보 검증용 상품 행(WorldCupProductQuery), 기업 월드컵 목록(completedCount 포함)·소유 확인·조건부 닫기(CompanyWorldCupQuery), 소비자 목록·대진 후보·결과 저장 전 확인(ConsumerWorldCupQuery)
+│   │                                        후보 상품 조회·후보 검증용 상품 행(WorldCupProductQuery), 기업 월드컵 목록(completedCount 포함)·소유 확인·조건부 닫기(CompanyWorldCupQuery), 소비자 목록·대진 후보(ConsumerWorldCupQuery), 결과 저장 전 확인·월드컵 for share 잠금(WorldCupResultQuery), 후보 아님 제약 판별(WorldCupResultConstraints)
 │   └── service/                             기업 상태 확인(ActiveCompanyGuard: 401·정지 403), 후보 목록(CompanyWorldCupCandidateService),
 │                                            등록·목록·내리기(CompanyWorldCupService, 멱등 WORLD_CUP_CREATE), 등록 본문 검증·요청 해시(WorldCupCreateRequest),
-│                                            소비자 목록·대진(ConsumerWorldCupService, 후보 섞기), 결과 저장(WorldCupResultService: 중복 먼저·월드컵 404·409·후보 400), 결과 본문 검증(WorldCupResultRequest) 후보 섞기 난수원(WorldCupConfig의 worldCupRandom)은 worldcup 패키지 루트
+│                                            소비자 목록·대진(ConsumerWorldCupService, 후보 섞기), 결과 저장(WorldCupResultService: 중복 먼저·월드컵 404·409·후보 400), 결과 본문 검증(WorldCupResultRequest), 월드컵 ID 형식 검사 공용(WorldCupIds) 후보 섞기 난수원(WorldCupConfig의 worldCupRandom)은 worldcup 패키지 루트
 └── common/
     ├── config/SecurityConfig.java           Spring Security 설정(공개 경로, Bearer 인증, 401·403 공통 오류 형식)
     ├── config/ClockConfig.java              애플리케이션 시계(Clock.systemUTC). "오늘"이 필요한 코드가 받는다. 테스트는 support/MutableClock으로 바꾼다

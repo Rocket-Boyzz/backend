@@ -7,22 +7,30 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.jayway.jsonpath.JsonPath;
 import com.naeilmarket.rocket.TestcontainersConfiguration;
 import com.naeilmarket.rocket.common.security.AccountRole;
+import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.event.entity.BehaviorEventType;
+import com.naeilmarket.rocket.worldcup.persistence.CompanyWorldCupQuery;
+import com.naeilmarket.rocket.worldcup.service.WorldCupResultService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -30,8 +38,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
@@ -54,6 +65,15 @@ class WorldCupResultApiTests extends WorldCupApiTestBase {
 	private static final String OCCURRED_AT = "2026-11-12T05:58:10Z";
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	@Autowired
+	private WorldCupResultService resultService;
+
+	@Autowired
+	private CompanyWorldCupQuery worldCups;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
 
 	// ===== 권한·소비자 상태 =====
 
@@ -156,7 +176,9 @@ class WorldCupResultApiTests extends WorldCupApiTestBase {
 			.isEqualTo(202);
 
 		Map<String, Object> row = row(resultId);
-		assertThat(row).containsEntry("consumerId", consumerId).containsEntry("ageGroup", "30대").containsEntry("gender", "남");
+		assertThat(row).containsEntry("consumerId", consumerId)
+			.containsEntry("ageGroup", "30대")
+			.containsEntry("gender", "남");
 		assertThat(instant(resultId, "receivedAt")).isAfter(Instant.parse("2026-01-01T00:00:00Z"));
 	}
 
@@ -313,32 +335,119 @@ class WorldCupResultApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-289: 같은 id를 동시에 여러 번 보내면 한 번만 저장하고 나머지는 duplicates다")
+	@DisplayName("ROC-289: 같은 id를 동시에 시작한 4개 요청은 한 번만 저장하고 나머지는 duplicates다")
 	void concurrentSameIdSavesOnce() throws Exception {
 		Cup cup = cup();
 		UUID consumerId = consumer();
 		UUID resultId = UUID.randomUUID();
 		String body = json(resultId, cup.winner(), OCCURRED_AT);
+		int requests = 4;
 
-		ExecutorService executor = Executors.newFixedThreadPool(4);
+		ExecutorService executor = Executors.newFixedThreadPool(requests);
 		try {
+			// 모든 요청이 준비된 뒤에 한꺼번에 시작해 같은 id가 실제로 겹쳐 들어오게 한다.
+			CountDownLatch ready = new CountDownLatch(requests);
+			CountDownLatch start = new CountDownLatch(1);
 			List<Future<MvcResult>> futures = new ArrayList<>();
-			for (int i = 0; i < 4; i++) {
-				futures.add(executor.submit(() -> submit(consumerId, cup.id(), body).andReturn()));
+			for (int i = 0; i < requests; i++) {
+				futures.add(executor.submit(() -> {
+					ready.countDown();
+					start.await();
+					return submit(consumerId, cup.id(), body).andReturn();
+				}));
 			}
+			assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+			start.countDown();
 			int saved = 0;
 			int duplicates = 0;
 			for (Future<MvcResult> future : futures) {
-				MvcResult result = future.get();
+				MvcResult result = future.get(30, TimeUnit.SECONDS);
 				assertThat(result.getResponse().getStatus()).isEqualTo(202);
 				saved += ((List<?>) JsonPath.read(body(result), "$.saved")).size();
 				duplicates += ((List<?>) JsonPath.read(body(result), "$.duplicates")).size();
 			}
 			assertThat(saved).isEqualTo(1);
-			assertThat(duplicates).isEqualTo(3);
+			assertThat(duplicates).isEqualTo(requests - 1);
 			assertThat(resultCount(resultId)).isEqualTo(1);
 		}
 		finally {
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-289: 결과를 저장하는 중(커밋 전)에는 월드컵 닫기가 저장이 끝나기를 기다리므로 닫힌 뒤에 저장되는 결과는 없다")
+	void closeWaitsForSaveInProgress() throws Exception {
+		Cup cup = cup();
+		UUID consumerId = consumer();
+		UUID resultId = UUID.randomUUID();
+		AuthenticatedAccount account = new AuthenticatedAccount(consumerId, AccountRole.CONSUMER);
+		JsonNode request = JSON.readTree(json(resultId, cup.winner(), OCCURRED_AT));
+		TransactionTemplate tx = new TransactionTemplate(this.transactionManager);
+		CountDownLatch saved = new CountDownLatch(1);
+		CountDownLatch commit = new CountDownLatch(1);
+
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			// 저장 트랜잭션: 월드컵을 for share로 읽고 결과를 넣은 뒤 커밋하지 않고 기다린다.
+			Future<?> saver = executor.submit(() -> tx.executeWithoutResult((status) -> {
+				this.resultService.submit(account, cup.id().toString(), request);
+				saved.countDown();
+				awaitQuietly(commit);
+			}));
+			assertThat(saved.await(10, TimeUnit.SECONDS)).isTrue();
+
+			Future<Boolean> closer = executor.submit(() -> this.worldCups.close(cup.id()));
+
+			// 저장이 끝나기 전에는 닫기가 끝나지 않고 월드컵은 진행 중으로 남는다.
+			assertThatThrownBy(() -> closer.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+			assertThat(worldCupStatus(cup.id())).isEqualTo("open");
+
+			commit.countDown();
+			saver.get(10, TimeUnit.SECONDS);
+			assertThat(closer.get(10, TimeUnit.SECONDS)).isTrue();
+			assertThat(worldCupStatus(cup.id())).isEqualTo("closed");
+			assertThat(resultCount(resultId)).isEqualTo(1);
+			assertThat(instant(resultId, "receivedAt")).isBeforeOrEqualTo(closedAt(cup.id()));
+		}
+		finally {
+			commit.countDown();
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-289: 월드컵을 닫는 중(커밋 전)에 들어온 새 결과는 닫기가 끝나기를 기다렸다가 409 WORLD_CUP_CLOSED이고 저장되지 않는다")
+	void saveWaitsForCloseInProgress() throws Exception {
+		Cup cup = cup();
+		UUID consumerId = consumer();
+		UUID resultId = UUID.randomUUID();
+		TransactionTemplate tx = new TransactionTemplate(this.transactionManager);
+		CountDownLatch closing = new CountDownLatch(1);
+		CountDownLatch commit = new CountDownLatch(1);
+
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			Future<?> closer = executor.submit(() -> tx.executeWithoutResult((status) -> {
+				this.worldCups.close(cup.id());
+				closing.countDown();
+				awaitQuietly(commit);
+			}));
+			assertThat(closing.await(10, TimeUnit.SECONDS)).isTrue();
+
+			Future<MvcResult> saver = executor
+				.submit(() -> submit(consumerId, cup.id(), json(resultId, cup.winner(), OCCURRED_AT)).andReturn());
+
+			// 닫기가 끝나기 전에는 저장 요청이 월드컵 상태를 읽지 못하고 기다린다(닫히기 전의 "진행 중"을 읽어 저장하지 않는다).
+			assertThatThrownBy(() -> saver.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+
+			commit.countDown();
+			closer.get(10, TimeUnit.SECONDS);
+			assertError(saver.get(10, TimeUnit.SECONDS), 409, "WORLD_CUP_CLOSED");
+			assertThat(resultCount(resultId)).isZero();
+		}
+		finally {
+			commit.countDown();
 			executor.shutdownNow();
 		}
 	}
@@ -369,7 +478,7 @@ class WorldCupResultApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-289: 이 월드컵의 후보가 아닌 상품(다른 월드컵의 후보·후보가 아닌 상품·없는 상품)은 400 INVALID_INPUT(fields winnerProductId)이고 저장하지 않는다")
+	@DisplayName("ROC-289: 이 월드컵의 후보가 아닌 상품은 400 INVALID_INPUT(fields winnerProductId)이고 저장하지 않는다")
 	void winnerMustBeCandidateOfThisWorldCup() throws Exception {
 		Cup cup = cup();
 		Cup other = cup();
@@ -558,10 +667,28 @@ class WorldCupResultApiTests extends WorldCupApiTestBase {
 		return this.jdbc.queryForMap("select * from \"worldCupResult\" where id = ?", resultId);
 	}
 
-	private Instant instant(UUID resultId, String column) {
-		return this.jdbc
-			.queryForObject("select \"" + column + "\" from \"worldCupResult\" where id = ?", OffsetDateTime.class, resultId)
+	private String worldCupStatus(UUID worldCupId) {
+		return this.jdbc.queryForObject("select status from \"worldCup\" where id = ?", String.class, worldCupId);
+	}
+
+	private Instant closedAt(UUID worldCupId) {
+		return this.jdbc.queryForObject("select \"closedAt\" from \"worldCup\" where id = ?", OffsetDateTime.class,
+				worldCupId)
 			.toInstant();
+	}
+
+	private static void awaitQuietly(CountDownLatch latch) {
+		try {
+			latch.await(30, TimeUnit.SECONDS);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	private Instant instant(UUID resultId, String column) {
+		String sql = "select \"" + column + "\" from \"worldCupResult\" where id = ?";
+		return this.jdbc.queryForObject(sql, OffsetDateTime.class, resultId).toInstant();
 	}
 
 	private int resultCount(UUID resultId) {
