@@ -95,6 +95,19 @@ public enum ErrorCode {
 	// 대시보드 지표 (API 명세서 §10 "기간이 잘못됨"). 날짜 형식 오류·시작일이 종료일보다 늦음. 틀린 항목은 details.fields(from·to).
 	INVALID_RANGE(HttpStatus.BAD_REQUEST, "조회 기간이 올바르지 않습니다. 날짜는 YYYY-MM-DD로, 시작일은 종료일보다 늦지 않게 입력해 주세요."),
 
+	// 기업 상품 월드컵 (공통 ADR-070 제안, docs/adr/2026-11-12-company-world-cup-api.md, ROC-287). 없는 월드컵은 소비자 월드컵 API(ROC-288)와
+	// 같은 코드를 쓴다. 다른 기업·운영자의 월드컵은 FORBIDDEN_COMPANY(위 역할·소유 확인).
+	WORLD_CUP_NOT_FOUND(HttpStatus.NOT_FOUND, "월드컵을 찾을 수 없습니다."),
+	// 후보는 정확히 8개다(공통 ADR-070). details에 required(8)·actual(받은 개수)을 담는다.
+	WORLD_CUP_CANDIDATE_COUNT(HttpStatus.BAD_REQUEST, "후보를 8개 선택해 주세요."),
+	// 중복된 상품, 없거나 진열 중이 아니거나 다른 기업의 테스트 상품, 자사 테스트 상품이 하나도 없는 경우. details.reason으로 구분하고
+	// 쓸 수 없는 상품은 details.productIds에 요청 순서로 담는다(없는·내린·다른 기업의 상품은 서로 구분하지 않는다).
+	INVALID_WORLD_CUP_CANDIDATE(HttpStatus.BAD_REQUEST,
+			"후보로 쓸 수 없는 상품이 있습니다. 진열 중인 서로 다른 상품 8개를 고르고 자사 테스트 상품을 1개 이상 넣어 주세요."),
+	// 소비자 우승 결과 저장 (ROC-289, docs/adr/2026-11-12-consumer-world-cup-api.md). 닫힌(closed) 월드컵에는 결과를 저장하지 않는다.
+	// 같은 상태의 공통 코드 CONFLICT보다 뒤에 두어 fromStatus(409)는 CONFLICT를 고른다. 이미 저장된 결과 id의 재전송은 오류가 아니라 202 duplicates다.
+	WORLD_CUP_CLOSED(HttpStatus.CONFLICT, "종료된 월드컵이라 결과를 저장할 수 없습니다."),
+
 	// AI 인사이트 접수·작업 조회 (API 명세서 §11·§12, 공통 ADR-040·043, ROC-186).
 	// NO_DATA: 고른 기간에 고유 조회자가 0명이라 AI에 요청하지 않는다(소표본은 거절하지 않는다, ADR-039). 코드 이름·문구는 명세서 §11이 정했다.
 	// 공통 422 코드가 없어 fromStatus(422)가 이 코드를 찾으면 상태를 가진 Spring MVC 예외의 422가 NO_DATA로 나가므로 fromStatus가 건너뛴다.
