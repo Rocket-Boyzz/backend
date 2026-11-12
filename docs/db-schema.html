@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V16</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V17</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>), V11(ROC-227, 카테고리 네이버 코드 <code>category.naverCategoryCode</code> NOT NULL·UNIQUE·공백 금지), V12(ROC-228, 카테고리 49개 시드, 표·컬럼 변화 없음), V13(ROC-286, 상품 월드컵 표 3개 <code>worldCup</code>·<code>worldCupCandidate</code>·<code>worldCupResult</code>, 공통 ADR-070 제안), V15(ROC-316, 월드컵은 기업만 만든다: 주최자 종류 컬럼을 없애고 <code>worldCup.companyId</code> NOT NULL), V16(ROC-303, 대표 이미지 생성 기록 <code>productImageGeneration</code>·<code>productImage.imageType</code>에 <code>generated</code> 추가)를 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>), V11(ROC-227, 카테고리 네이버 코드 <code>category.naverCategoryCode</code> NOT NULL·UNIQUE·공백 금지), V12(ROC-228, 카테고리 49개 시드, 표·컬럼 변화 없음), V13(ROC-286, 상품 월드컵 표 3개 <code>worldCup</code>·<code>worldCupCandidate</code>·<code>worldCupResult</code>, 공통 ADR-070 제안), V15(ROC-316, 월드컵은 기업만 만든다: 주최자 종류 컬럼을 없애고 <code>worldCup.companyId</code> NOT NULL), V16(ROC-303, 대표 이미지 생성 기록 <code>productImageGeneration</code>·<code>productImage.imageType</code>에 <code>generated</code> 추가), V17(ROC-314, 가격 평가 표 <code>priceRating</code>)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -182,7 +182,7 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
     <section class="block" id="erd">
       <h2>ERD</h2>
-      <p>표 21개의 컬럼과 키, 외래 키 34개를 까마귀발 표기로 그렸습니다. <code>PK</code> 기본 키, <code>FK</code> 외래 키, <code>UK</code> 중복 불가. 선 끝의 <code>||</code>는 정확히 하나, <code>o|</code>는 없거나 하나, <code>o{</code>는 0개 이상, <code>|{</code>는 1개 이상입니다. 그림이 크면 옆으로 밀어서 보세요.</p>
+      <p>표 22개의 컬럼과 키, 외래 키 35개를 까마귀발 표기로 그렸습니다. <code>PK</code> 기본 키, <code>FK</code> 외래 키, <code>UK</code> 중복 불가. 선 끝의 <code>||</code>는 정확히 하나, <code>o|</code>는 없거나 하나, <code>o{</code>는 0개 이상, <code>|{</code>는 1개 이상입니다. 그림이 크면 옆으로 밀어서 보세요.</p>
       <div class="diagram">
 <pre class="mermaid">
 erDiagram
@@ -342,6 +342,12 @@ erDiagram
     text productName
     integer position
   }
+  priceRating {
+    uuid virtualOrderId PK, FK
+    uuid productId PK, FK
+    text rating
+    timestamptz createdAt
+  }
   behaviorEvent {
     uuid id PK
     text eventType
@@ -427,6 +433,7 @@ erDiagram
   productRevision ||--o{ productReview : "제출한 수정본"
   virtualOrder ||--|{ virtualOrderItem : "주문 상품"
   product ||--o{ virtualOrderItem : "상품"
+  virtualOrderItem ||--o| priceRating : "가격 평가(복합 외래 키)"
   product ||--o{ behaviorEvent : "상품"
   virtualOrder |o--o{ behaviorEvent : "구매 주문"
   company ||--o{ aiInsight : "인사이트 결과"
@@ -454,7 +461,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032), <code>V13__world_cup.sql</code>(ROC-286, 월드컵 표 3개, 공통 ADR-070), <code>V14__idempotency_world_cup_create.sql</code>(ROC-287, 멱등 요청 종류에 기업 월드컵 등록 추가), <code>V15__world_cup_company_only.sql</code>(ROC-316, 월드컵은 기업만: 주최자 종류 컬럼 제거, <code>companyId</code> NOT NULL), <code>V16__product_image_generation.sql</code>(ROC-303, <code>productImageGeneration</code>·<code>imageType</code> generated, 공통 ADR-072 제안).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032), <code>V13__world_cup.sql</code>(ROC-286, 월드컵 표 3개, 공통 ADR-070), <code>V14__idempotency_world_cup_create.sql</code>(ROC-287, 멱등 요청 종류에 기업 월드컵 등록 추가), <code>V15__world_cup_company_only.sql</code>(ROC-316, 월드컵은 기업만: 주최자 종류 컬럼 제거, <code>companyId</code> NOT NULL), <code>V16__product_image_generation.sql</code>(ROC-303, <code>productImageGeneration</code>·<code>imageType</code> generated, 공통 ADR-072 제안), <code>V17__price_rating.sql</code>(ROC-314, 가격 평가 <code>priceRating</code>).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -632,6 +639,12 @@ const DOMAINS = [
       { n: "productName", t: "text", nn: 1, d: "주문 당시 상품명" },
       { n: "position", t: "integer", nn: 1, ck: ">= 0", d: "주문 안의 항목 순서(0부터, 요청 items 순서). V5 전 항목은 productName, productId 순서로 채웠다" },
     ], uniques: ["(virtualOrderId, position)"], indexes: ["productId"] },
+    { n: "priceRating", ko: "가격 평가", v: "V17", d: "소비자가 주문한 테스트 상품(upcoming)의 가격을 비싸다·적당하다·싸다로 평가한 결과. 주문 품목(주문+상품) 한 쌍에 한 번만 저장하고 고치지 않는다. 기존 상품(existing)은 평가하지 않는다(서비스가 검사). 행동 이벤트(behaviorEvent)에는 넣지 않는다(ROC-314).", cols: [
+      { n: "virtualOrderId", t: "uuid", pk: 1, nn: 1, d: "평가한 주문. (virtualOrderId, productId) 복합 기본 키·외래 키(→ virtualOrderItem)의 일부" },
+      { n: "productId", t: "uuid", pk: 1, nn: 1, fk: "virtualOrderItem", del: "cascade", d: "평가한 상품. 그 주문의 품목이어야 한다(복합 외래 키 (virtualOrderId, productId) → virtualOrderItem, 주문 품목이 지워지면 함께 지워짐). 이 외래 키가 주문·상품의 존재도 보장해 각각의 외래 키는 두지 않는다" },
+      { n: "rating", t: "text", nn: 1, vals: ["expensive","fair","cheap"], d: "평가: 비싸다 / 적당하다 / 싸다" },
+      CREATED("평가를 저장한 서버 시각"),
+    ] },
   ]},
   { key: "event", name: "행동 이벤트", note: "대시보드 지표의 유일한 원천. 추가만 하고 고치지 않습니다.", tables: [
     { n: "behaviorEvent", ko: "행동 이벤트", d: "목록에 보인 상품은 상품마다 impression 한 행, 상세를 열면 product_view, 장바구니에 담으면 cart_add(지표에는 쓰지 않음), 가상 결제하면 virtual_purchase. id는 브라우저가 만들고 같은 ID는 한 번만 저장한다. 기업·운영자 행동은 기록하지 않는다.", cols: [

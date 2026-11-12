@@ -81,7 +81,8 @@ class VirtualOrderItemProductApiTests {
 		List<String> expectedUrls = List.of(expectedImageUrl(noodle), expectedImageUrl(dumpling));
 		for (String json : List.of(placed, detail)) {
 			assertThat(JsonPath.<Map<String, Object>>read(json, "$.items[0]")).containsOnlyKeys("productId",
-					"productName", "presentedPrice", "quantity", "imageUrl", "productStatus");
+					"productName", "presentedPrice", "quantity", "imageUrl", "productStatus", "productType",
+					"priceRating");
 			assertThat(JsonPath.<List<String>>read(json, "$.items[*].imageUrl")).containsExactlyElementsOf(expectedUrls);
 			assertThat(JsonPath.<List<String>>read(json, "$.items[*].productStatus")).containsExactly("listed",
 					"listed");

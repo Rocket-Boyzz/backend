@@ -91,7 +91,7 @@ class VirtualOrderLookupApiTests {
 		assertThat(JsonPath.<Map<String, Object>>read(json, "$")).containsOnlyKeys("id", "orderNo", "purchasePath",
 				"totalAmount", "payLabel", "items", "createdAt");
 		assertThat(JsonPath.<Map<String, Object>>read(json, "$.items[0]")).containsOnlyKeys("productId",
-				"productName", "presentedPrice", "quantity", "imageUrl", "productStatus");
+				"productName", "presentedPrice", "quantity", "imageUrl", "productStatus", "productType", "priceRating");
 		assertThat((String) JsonPath.read(json, "$.id")).isEqualTo(orderId);
 		assertThat((String) JsonPath.read(json, "$.purchasePath")).isEqualTo("cart");
 		assertThat((Integer) JsonPath.read(json, "$.totalAmount")).isEqualTo(4_500 * 2 + 6_900);
