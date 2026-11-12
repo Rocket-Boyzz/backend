@@ -121,7 +121,14 @@ public enum ErrorCode {
 	// 연결 실패·주소 미설정·형식을 알 수 없는 응답·서비스 간 인증 실패(AI의 401·403)는 모두 이 코드다. 원인은 서버 로그에만 남긴다.
 	AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 	// AI 서버가 읽기 제한 시간(rocket.ai.read-timeout) 안에 응답하지 않았다. 코드 이름은 제안이다(명세에 504 코드 이름이 없음).
-	AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 서버 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.");
+	AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 서버 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요."),
+
+	// 대표 이미지 생성 요청 (ai ADR 2026-11-12 대표 이미지 생성 §3, 공통 ADR-072 제안, ROC-303). 같은 상태의 공통 코드(CONFLICT·TOO_MANY_REQUESTS)가 앞에 있어
+	// fromStatus는 계속 공통 코드를 고른다. 횟수·상한 값은 details(maxAttempts·limit)로 함께 보낸다.
+	IMAGE_GENERATION_LIMIT(HttpStatus.CONFLICT, "대표 이미지는 처음 만들기와 다시 만들기를 합쳐 최대 3번까지 만들 수 있습니다."),
+	IMAGE_INPUT_UNCHANGED(HttpStatus.CONFLICT, "상품 정보를 바꾸면 대표 이미지를 다시 만들 수 있습니다."),
+	IMAGE_GENERATION_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 만들 수 있는 대표 이미지 횟수를 모두 사용했습니다. 내일 다시 시도해 주세요."),
+	IMAGE_GENERATION_IN_PROGRESS(HttpStatus.CONFLICT, "대표 이미지를 만드는 중입니다. 잠시 후 결과를 확인해 주세요.");
 
 	private final HttpStatus status;
 
