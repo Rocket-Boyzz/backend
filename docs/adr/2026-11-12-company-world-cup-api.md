@@ -4,7 +4,7 @@
 - 날짜: 2026-11-12
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-287(이 작업, 선행 ROC-286), ROC-288(소비자 월드컵 API), ROC-299(상품이 내려가면 그 상품이 든 월드컵 처리), 공통 ADR-070(2026-11-12, 제안), `2026-11-12-world-cup-schema.md`("서비스·후속 작업이 지킬 점"), `2026-11-04-company-product-list.md`(커서·정지 기업 선례), `2026-11-02-virtual-order-idempotency.md`(멱등 순서 선례), `2026-10-29-product-review-submit-approve.md`, `2026-11-02-shopping-search.md`·`2026-11-11-shopping-search-synonyms-typo.md`(검색 정규화), `2026-10-29-confluence-spec-gaps.md`
+- 관련: Jira ROC-287(이 작업, 선행 ROC-286), ROC-312(후보 조회 categoryId 필터, 아래 8절), `2026-11-02-shopping-search.md`(categoryId 규칙 원본), ROC-288(소비자 월드컵 API), ROC-299(상품이 내려가면 그 상품이 든 월드컵 처리), 공통 ADR-070(2026-11-12, 제안), `2026-11-12-world-cup-schema.md`("서비스·후속 작업이 지킬 점"), `2026-11-04-company-product-list.md`(커서·정지 기업 선례), `2026-11-02-virtual-order-idempotency.md`(멱등 순서 선례), `2026-10-29-product-review-submit-approve.md`, `2026-11-02-shopping-search.md`·`2026-11-11-shopping-search-synonyms-typo.md`(검색 정규화), `2026-10-29-confluence-spec-gaps.md`
 
 ## 배경
 기업이 자사 테스트 상품과 기존 상품 8개로 월드컵을 열고, 목록을 보고, 내릴 수 있어야 한다. 공통 ADR-070(제안)과 Jira ROC-287 본문은 경로·필드·검증 규칙을 정했지만 아래는 정하지 않았다: `type`을 생략했을 때, 응답 상태 코드, 검증 순서, 후보 규칙 위반의 오류 코드 모양, 정지 기업, 멱등 종류, 내리기의 동시성. 저장소 선례(자사 상품 목록·진열 요청·가상 주문·상품 내리기)를 따라 정했다.
@@ -14,7 +14,7 @@
 ### 엔드포인트 (모두 `/api/v1` 아래, 기업 전용)
 | 요청 | 성공 응답 |
 |---|---|
-| `GET /company/world-cup-candidates?type=upcoming\|existing&keyword&cursor&size` | 200 `{ items: [{ id, name, price, unitLabel, imageUrl, productType }], nextCursor }` |
+| `GET /company/world-cup-candidates?type=upcoming\|existing&categoryId&keyword&cursor&size` | 200 `{ items: [{ id, name, price, unitLabel, imageUrl, productType, categoryId }], nextCursor }` |
 | `POST /company/world-cups` + `Idempotency-Key` + `{ title, description?, productIds }` | 201 `{ id, title, description, status, createdAt, closedAt, completedCount }` |
 | `GET /company/world-cups?cursor&size` | 200 `{ items: [위와 같은 항목], nextCursor }` |
 | `POST /company/world-cups/{worldCupId}/close` | 200 위와 같은 항목 |
@@ -25,7 +25,7 @@
 - **`type`은 필수**다. 없거나 `upcoming`·`existing`이 아니면(대소문자 구분) 400 `INVALID_INPUT`(`details.fields`에 `type`). 생략을 "둘 다"로 두면 자사 테스트 상품 수십 건과 기존 상품 수천 건이 한 커서에 섞여 한 페이지가 대부분 기존 상품이 되고, 어느 쪽을 읽고 있는지 화면이 알 수 없다. 기존 선례: 자사 상품 목록은 `status` 필터를 만들지 않아 비교할 선례가 없고, 장보기의 `categoryId`·`keyword`는 생략이 "전체"지만 그것은 한 종류의 목록이다. 후보 조회는 두 종류가 성격이 달라 탭 둘로 나뉜 화면(ADR-070)과 맞게 하나씩만 준다.
 - `upcoming`: 토큰의 기업의 `productType='upcoming'`·`status='listed'` 상품만. 다른 기업의 테스트 상품과 내린 상품은 나오지 않는다. `existing`: `productType='existing'`·`status='listed'`(카테고리·회사 제한 없음).
 - `keyword`: 상품명 부분 일치이고 대소문자·띄어쓰기를 무시한다. 장보기 검색(ROC-284)의 정규화 규칙(`SearchText.normalize`, 소문자·공백 문자 제거)을 재사용해 SQL에서 상품명을 같은 모양으로 바꿔 `like`로 비교한다. 동의어·오타 교정·카테고리 이름·`keywords` 일치는 쓰지 않는다(기업이 이름을 알고 고르는 화면이고, 장보기의 "0건이면 교정" 규칙은 두 번 쿼리해 커서와 얽힌다). 앞뒤 공백을 지우고, 정규화하면 빈 문자열(NBSP 등)이면 검색어가 없는 것과 같다. 50자(코드 포인트)를 넘거나 NUL 문자가 있으면 400 `INVALID_INPUT`(장보기 검색과 같다). `%`·`_`·`\`는 글자 그대로 찾는다.
-- 항목 필드 여섯 개: `id`, `name`, `price`(원 정수), `unitLabel`, `imageUrl`(대표 이미지 공개 주소 = `rocket.storage.public-base-url` + "/" + storageKey), `productType`. 회사명·소유 기업 ID는 싣지 않는다.
+- 항목 필드 일곱 개: `id`, `name`, `price`(원 정수), `unitLabel`, `imageUrl`(대표 이미지 공개 주소 = `rocket.storage.public-base-url` + "/" + storageKey), `productType`, `categoryId`(ROC-312에서 추가, 8절). 회사명·소유 기업 ID는 싣지 않는다.
 - 정렬·커서·size: `listedAt` 내림차순, 같으면 `id` 내림차순, base64url keyset 커서(`ShoppingProductCursor` 재사용), `size` 기본 20(1~100), 마지막 페이지의 `nextCursor`는 `null`(ADR-047 선례, 자사 상품 목록과 같다). 틀린 `type`·`keyword`·`cursor`·`size`는 모두 모아 `details.fields`로 알린다. 확인 순서는 자사 상품 목록과 같다: 기업 아님 403 → 계정 없음 401 → 정지 403 → 입력 400.
 
 ### 2. 등록
@@ -79,7 +79,24 @@
 
 공통 코드 뒤에 두어 `fromStatus`가 같은 상태의 공통 코드를 계속 고른다(`ErrorCodeTests`가 확인).
 
+### 8. 후보 조회 `categoryId` 필터 (ROC-312)
+후보가 많아져(기존 상품 약 400개 + 테스트 상품) 기업이 카테고리로 좁혀 고를 수 있어야 한다. 후보 조회에 선택 쿼리 `categoryId`를 더했다.
+- **규칙은 장보기 `GET /products`의 `categoryId`와 같다**(`2026-11-02-shopping-search.md`): 그 카테고리와 **모든 하위 카테고리**의 상품이다. 중분류를 주면 아래 세부 카테고리 상품이, 대분류를 주면 아래 모든 상품이 나오고, 상품이 직접 달린 상위 카테고리는 자기 상품도 포함한다. 구현은 장보기와 **같은 SQL 조각**(재귀 CTE, `union`이라 순환 데이터에도 끝남)을 `shopping/persistence/CategorySubtreeCondition`으로 뽑아 두 목록이 함께 쓴다. 규칙이 한쪽만 바뀌어 어긋나지 않게 하려는 것이다.
+- `type`(필수)·`keyword`와 **AND**다. `upcoming`이면 자사 진열 중 테스트 상품 중에서, `existing`이면 진열 중 기존 상품 중에서 그 카테고리 상품만 나온다(`type`이 먼저 범위를 정하고 `categoryId`가 좁힌다).
+- **값 해석**은 장보기와 같다. 빈 문자열·공백뿐인 값은 생략과 같고(필터 없음), 앞뒤 공백은 지운다. int 범위 10진 정수가 아니면(`abc`, `1.5`, `1e3`, 범위 초과 등) 400 `INVALID_INPUT`이고 `details.fields`에 `categoryId`를 담는다. 다른 파라미터(`type`·`keyword`·`cursor`·`size`) 오류와 **함께 모아** 알리고, 확인 순서는 그대로다(기업 아님 403 → 계정 없음 401 → 정지 403 → 입력 400. 틀린 `categoryId`보다 기업 상태가 먼저다).
+- **없는 카테고리 id는 400이 아니라 빈 목록(200 `{ items: [], nextCursor: null }`)이다**(장보기와 같다). 형식이 맞으면 `0`·음수·존재하지 않는 id도 같다.
+  - **Jira ROC-312 본문과 다르다.** 본문은 "없는 카테고리 id·형식 오류는 400"이라고 적었지만, 같은 본문이 "규칙은 장보기 `GET /products`의 `categoryId`와 같게"를 우선으로 적었다. 장보기는 형식이 맞고 없는 카테고리면 빈 목록(200)이다(ROC-125 확정 규칙, `ShoppingProductApiTests`가 고정). 한쪽이 400이면 같은 카테고리 id를 두 화면이 다르게 다루게 되므로 **장보기와 같이 빈 목록**으로 정했다. 400은 형식 오류에만 쓴다.
+  - 빈 목록으로 해도 frontend에 손해가 없다: 카테고리 id는 `GET /categories`(기업도 부를 수 있다)가 준 값을 그대로 보내므로 없는 id가 나올 일은 카테고리가 바뀐 뒤 낡은 화면이 보낼 때 정도이고, 그때 "해당 카테고리 후보가 없습니다"를 보여 주면 된다. 반대로 400이면 그 화면이 오류 처리 경로를 따로 가져야 한다.
+- `categoryId`가 없으면 지금과 같다(하위 호환). 응답 항목에 필드가 하나 늘었을 뿐이다.
+- **응답 항목에 `categoryId`(정수)를 더했다.** Jira가 허용한 선택 사항이다. 필터 화면이 후보 카드에 카테고리를 보이거나 선택된 후보가 어느 카테고리인지 알려면 필요하고, 장보기 목록 항목(`ShoppingProductItem`)이 이미 같은 이름으로 싣고 있다. 값은 필터와 달리 하위를 풀지 않은 **상품이 달린 카테고리 자신의 id**(`product.categoryId`)다. 기존 필드는 그대로라 하위 호환이다(모르는 필드를 무시하는 클라이언트는 영향 없음).
+- **커서는 그대로다**(`ShoppingProductCursor`, 키는 `listedAt`·`id`). 커서에 필터를 담지 않으므로 **필터(`type`·`categoryId`·`keyword`)를 바꾸면 클라이언트가 `cursor` 없이 처음부터 조회해야 한다.** 필터를 바꾼 채 이전 커서를 보내면 오류가 아니라 그 위치 다음의 새 필터 결과가 나온다(이는 `keyword` 변경 때도 같았다).
+- **성능**: 상품 약 400개(실험은 3000개까지)에서 `type=existing&categoryId=` 조합은 계획이 seq scan + 해시 조인이고 실행 시간이 1~3ms다. 플래너가 재귀 CTE 결과를 약 200행으로 어림해서 세부 카테고리 하나(약 70행)여도 `product_categoryId_status_idx`(`(categoryId, status)`)를 고르지 않는다. 장보기 목록도 같은 SQL이라 같은 계획이다. 이 규모에서는 문제가 없어 인덱스·쿼리를 바꾸지 않았다. 수만 건 이상으로 늘어 느려지면 하위 카테고리 id 집합을 먼저 풀어 `in (…)` 목록으로 넘기는 방식을 검토한다.
+
 ## 고려한 대안
+- **없는 카테고리 id를 400으로**(Jira 본문 문구 그대로): 위 이유로 버렸다. 장보기와 규칙이 갈라진다.
+- **`categoryId`를 정확히 같은 카테고리만**: 중분류 버튼을 눌러도 세부 카테고리 상품이 하나도 안 나온다(ROC-125 이전 장보기가 겪은 문제). 하위 포함으로 했다.
+- **재귀 CTE 조각을 월드컵 쪽에 복사**: 규칙이 어긋날 위험이 있어 공용 클래스로 뽑았다.
+- **응답에 `categoryId`를 넣지 않고 필터만**: 필터는 되지만 화면이 후보의 카테고리를 알 수 없다. 필드 하나 추가는 하위 호환이라 넣었다.
 - **`type` 생략을 "둘 다"로**: 위 이유로 버렸다.
 - **후보 조회에 동의어·오타 교정 재사용**: 교정은 0건일 때 다른 쿼리를 다시 돌려 커서와 얽힌다(장보기는 `existsListed` 보조 쿼리로 푼다). 기업이 상품 이름으로 고르는 화면에는 과하다. 필요해지면 `ShoppingProductSearch`를 공용으로 올린다.
 - **등록 200**: 기존 생성 API가 모두 201이고 새 자원을 만드는 요청이라 201로 맞췄다. 재생도 처음과 같은 201이다(가상 주문·진열 요청과 같다).
@@ -99,6 +116,9 @@
 - frontend: 후보 선택 화면은 `type`을 항상 보낸다. `nextCursor`가 `null`이 아니면 그대로 다음 `cursor`로 보낸다. 403 `ACCOUNT_SUSPENDED`는 정지 안내로 보낸다. 등록은 `Idempotency-Key`(요청마다 새 uuid, 재시도 때만 같은 값)를 보내고 400 `INVALID_WORLD_CUP_CANDIDATE`의 `details.productIds`로 문제 카드를 짚는다.
 - 수정해야 할 문서(다른 사람 문서라 목록만): 백엔드 API 명세서에 월드컵 절(기업 API 4개, 오류 3개) 추가([2026-10-29-confluence-spec-gaps.md](2026-10-29-confluence-spec-gaps.md)에 행을 더했다), 공통 ADR-070에 `type` 필수·`details.reason`·정지 기업·멱등 해시 규칙 반영 여부 확인.
 - TC 시나리오 없음: ROC-287 — 기업 월드컵 API(후보 조회·등록·내 월드컵 목록·내리기).
+- ROC-312(8절)로 바뀌는 것: `CompanyWorldCupController`·`CompanyWorldCupCandidateService`(쿼리 `categoryId`), `WorldCupProductQuery`·`WorldCupCandidateItem`(`categoryId` 필드), 장보기와 공유하는 `shopping/persistence/CategorySubtreeCondition`(`ShoppingProductQuery`의 재귀 CTE를 옮김, 동작 같음), 테스트 `CompanyWorldCupCandidateApiTests`·`WorldCupApiTestBase`, README, `2026-10-29-confluence-spec-gaps.md`. 스키마·마이그레이션 변경 없음.
+- ROC-312 frontend: 필터를 바꾸면 `cursor`를 버리고 처음부터 조회한다. 없는 카테고리·상품이 없는 카테고리는 모두 빈 목록 200이다(400은 형식 오류뿐). 항목의 `categoryId`는 필터 값이 아니라 상품이 달린 카테고리 id다. **Jira 본문의 "없는 카테고리 id는 400"과 다르게 구현했다**(8절).
+- TC 시나리오 없음: ROC-312 — 월드컵 후보 카테고리 필터.
 
 ## 확인 필요
 - 공통 ADR-070은 제안 상태다. 확정되면서 경로·필드·오류 코드가 바뀌면 이 API를 고친다(표·컬럼이 바뀌면 V13·V14를 고치지 않고 새 버전 파일).
@@ -107,3 +127,4 @@
 - 후보 조회의 기존 상품 `type=existing`은 `listedAt`·`id` 정렬에 맞는 인덱스가 없어 진열된 기존 상품 수만큼 정렬한다(장보기 목록과 같은 한계). 수천 건 이상이 되어 느려지면 부분 인덱스를 새 버전 파일로 더한다.
 - 후보 상품이 월드컵 등록 뒤 내려가면 그 월드컵은 닫힌다(ROC-299, `2026-11-12-world-cup-auto-close.md`). 월드컵 등록의 후보 상품 `FOR SHARE` 읽기는 멱등 서비스의 "action 안에서 기존 행을 새로 잠그지 않는다" 규칙의 예외다(상품 행을 먼저 잠그고 같은 키를 기다리는 요청이 없다).
 - `details.reason` 값(`DUPLICATE_PRODUCT`·`PRODUCT_NOT_AVAILABLE`·`NO_OWN_TEST_PRODUCT`)과 `WORLD_CUP_CANDIDATE_COUNT`의 `details`는 ADR-070에 없는 추가 필드다. 프론트·ADR이 다른 이름을 쓰면 맞춘다.
+- `categoryId` 필터(ROC-312): 공통 ADR-070과 Jira 본문의 "없는 카테고리 id는 400"을 장보기 규칙과 맞추려고 빈 목록 200으로 구현했다. 사용자·frontend가 400을 원하면 장보기도 함께 바꿔야 규칙이 같아진다(`CategorySubtreeCondition` 호출 앞에서 `category` 존재 확인을 한 번 하면 된다). 응답 항목의 `categoryId`는 ADR-070에 없는 추가 필드다.
