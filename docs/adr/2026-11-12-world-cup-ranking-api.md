@@ -51,8 +51,8 @@
 
 ### 4. 권한과 확인 순서
 - **소비자 `GET /world-cups/{id}/ranking`**: 기존 `/world-cups/**` 경로 규칙을 그대로 쓴다(`RoleAccessRules.CONSUMER_ONLY_PATHS`는 바꾸지 않았다). 토큰이 없으면 401 `UNAUTHORIZED`, 기업·운영자는 403 `CONSUMER_ONLY`. 소비자 계정 상태(탈퇴)는 조회 API라 보지 않는다(대진 조회와 같다). 형식이 틀린 id는 400 `INVALID_INPUT`(`details.fields`에 `worldCupId`), 없는 월드컵은 404 `WORLD_CUP_NOT_FOUND`.
-- **기업 `GET /company/world-cups/{id}/ranking`**: `/company/**` 규칙으로 기업이 아니면 403 `FORBIDDEN`·토큰 없으면 401. 이어서 기업 목록·후보 조회와 같은 `ActiveCompanyGuard` → 토큰의 기업 계정이 없으면 401 `UNAUTHORIZED` → **정지 기업은 403 `ACCOUNT_SUSPENDED`**(조회 API 선례. 내리기만 정지 기업에 열려 있다) → 형식 틀린 id 400 `INVALID_INPUT` → 없는 월드컵 404 `WORLD_CUP_NOT_FOUND` → 다른 기업·운영자의 월드컵 403 `FORBIDDEN_COMPANY`(`Ownership.requireOwnedBy`). 400 → 404 → 403 순서는 기업 월드컵 내리기와 같다. 정지 확인이 형식 확인보다 먼저다(목록과 같다).
-- **소유를 확인하기 전에는 랭킹을 읽지 않는다.** 남의 월드컵·운영자 월드컵의 403 응답에는 월드컵 내용(후보 이름·우승 수)이 없다. 다른 기업의 월드컵과 운영자 월드컵은 같은 403이라 누가 만든 월드컵인지 알려 주지 않는다.
+- **기업 `GET /company/world-cups/{id}/ranking`**: `/company/**` 규칙으로 기업이 아니면 403 `FORBIDDEN`·토큰 없으면 401. 이어서 기업 목록·후보 조회와 같은 `ActiveCompanyGuard` → 토큰의 기업 계정이 없으면 401 `UNAUTHORIZED` → **정지 기업은 403 `ACCOUNT_SUSPENDED`**(조회 API 선례. 내리기만 정지 기업에 열려 있다) → 형식 틀린 id 400 `INVALID_INPUT` → 없는 월드컵 404 `WORLD_CUP_NOT_FOUND` → 다른 기업의 월드컵 403 `FORBIDDEN_COMPANY`(`Ownership.requireOwnedBy`). 400 → 404 → 403 순서는 기업 월드컵 내리기와 같다. 정지 확인이 형식 확인보다 먼저다(목록과 같다).
+- **소유를 확인하기 전에는 랭킹을 읽지 않는다.** 남의 월드컵의 403 응답에는 월드컵 내용(후보 이름·우승 수)이 없다. 월드컵은 기업만 만들므로(ROC-316, V15) 다른 기업의 월드컵은 모두 같은 403이고 누가 만든 월드컵인지 알려 주지 않는다.
 - **닫힌(closed) 월드컵도 랭킹을 볼 수 있다**(소비자·기업 모두 200). 소비자의 대진 조회(`GET /world-cups/{id}`)는 닫힌 월드컵을 없는 월드컵과 같은 404로 숨기지만, 랭킹은 끝난 월드컵의 결과를 보여 주는 화면이라 숨기지 않는다. 없는 월드컵만 404다.
 
 ### 5. 응답에 싣지 않는 것

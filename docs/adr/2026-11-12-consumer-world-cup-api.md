@@ -25,7 +25,7 @@
 - 소비자 계정 상태(탈퇴·없는 행)는 **결과 저장(POST)에서만** 확인한다(행동 이벤트와 같다: 행이 없으면 401 `UNAUTHORIZED`, 탈퇴했으면 403 `ACCOUNT_WITHDRAWN`, 형식 검사보다 먼저). 조회 두 개는 기록을 남기지 않고 장보기 조회가 소비자 상태를 보지 않으므로 같게 역할만 본다.
 
 ### 2. 목록 `GET /world-cups`
-- `status = 'open'`인 월드컵만 준다. 닫힌 월드컵은 나오지 않는다. 주최자(운영자·기업)와 상관없이 함께 나온다. 진행 중인 월드컵이 없으면 200 `{ items: [], nextCursor: null }`.
+- `status = 'open'`인 월드컵만 준다. 닫힌 월드컵은 나오지 않는다. 주최 기업과 상관없이 함께 나온다. 진행 중인 월드컵이 없으면 200 `{ items: [], nextCursor: null }`.
 - **항목은 `id`, `title`, `description`, `roundSize` 네 필드**다. `roundSize`는 항상 8이다(후보 수와 같은 상수 `ConsumerWorldCupItem.ROUND_SIZE`). **`organizer` 필드는 없다**: 공통 ADR-070은 `organizer`를 두었지만 Jira ROC-288 최신 본문이 뺐다(BR-003: 소비자에게 누가 만든 월드컵인지, 어느 회사 상품인지 알리지 않는다). 기업 ID·주최 종류·상태·시각·완료 수·후보도 싣지 않는다.
 - `description`은 없으면 `null`이고 키는 유지한다(기업 월드컵 응답과 같다).
 - 정렬 `createdAt` 내림차순, 같으면 `id` 내림차순(V13 인덱스 `worldCup_status_createdAt_id_idx`). 커서는 기업 월드컵 목록과 같은 방식이다: base64url keyset 커서(`ShoppingProductCursor` 재사용, 시각 자리에 `createdAt`), `size` 기본 20(1~100), 마지막 페이지의 `nextCursor`는 `null`(ADR-047 선례). 틀린 `cursor`·`size`는 모두 모아 400 `INVALID_INPUT`(`details.fields`).

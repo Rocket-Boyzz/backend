@@ -29,7 +29,7 @@
 - 정렬·커서·size: `listedAt` 내림차순, 같으면 `id` 내림차순, base64url keyset 커서(`ShoppingProductCursor` 재사용), `size` 기본 20(1~100), 마지막 페이지의 `nextCursor`는 `null`(ADR-047 선례, 자사 상품 목록과 같다). 틀린 `type`·`keyword`·`cursor`·`size`는 모두 모아 `details.fields`로 알린다. 확인 순서는 자사 상품 목록과 같다: 기업 아님 403 → 계정 없음 401 → 정지 403 → 입력 400.
 
 ### 2. 등록
-- 만들자마자 `status='open'`, `organizerType='company'`, `companyId`는 토큰의 기업. `closedAt`은 없다.
+- 만들자마자 `status='open'`, `companyId`는 토큰의 기업. `closedAt`은 없다. (V13~V14는 주최자 종류 컬럼에 `company`도 넣었으나 V15가 그 컬럼을 없앴다. [2026-11-12-world-cup-company-only.md](2026-11-12-world-cup-company-only.md))
 - **응답은 201**이다(기존 생성 API인 등록 건 생성·수정본 저장·진열 요청·가상 주문이 모두 201). 본문은 목록 항목과 같은 7필드이고 `description`은 없으면 `null`(키 유지), `completedCount`는 0이다.
 - **검증 순서**: 역할(경로 규칙) → 기업 계정 없음 401 → 정지 403 → `Idempotency-Key` 헤더 400 → 같은 키 재생·다른 요청 409 → 형식 400 `INVALID_INPUT` → 개수 400 `WORLD_CUP_CANDIDATE_COUNT` → 후보 규칙 400 `INVALID_WORLD_CUP_CANDIDATE`. 가상 주문과 같이 형식·개수·후보 검사를 `IdempotencyService.execute` 안에서 한다. 그래서 (a) 같은 키 재요청은 그 사이 후보 상품이 내려가도 처음 응답을 재생하고, (b) 업무 오류로 실패하면 멱등 기록도 롤백되어 같은 키로 고친 본문을 다시 보낼 수 있다.
 - **형식 검사**(틀린 항목을 모두 `details.fields`에, 항목 이름은 `title`·`description`·`productIds`·`productIds[i]`):
@@ -53,13 +53,13 @@
 - **재생 응답은 처음 응답과 같게 만든다**: 그 사이 월드컵이 닫히거나 결과가 쌓여도 `status: open`·`closedAt: null`·`completedCount: 0`으로 응답한다(`CompanyWorldCupItem.asJustCreated`). 새로 만든 응답도 같은 경로로 만든다.
 
 ### 4. 내 월드컵 목록
-- 토큰의 기업의 월드컵만(진행 중·닫힘 모두). 다른 기업·운영자 월드컵은 나오지 않는다.
+- 토큰의 기업의 월드컵만(진행 중·닫힘 모두). 다른 기업의 월드컵은 나오지 않는다.
 - 정렬 `createdAt` 내림차순, 같으면 `id` 내림차순(V13 인덱스 `worldCup_companyId_createdAt_id_idx`), 커서·`size`는 후보 조회와 같다. 커서의 시각 자리(`ShoppingProductCursor.listedAt`)에 `createdAt`을 넣는다. 커서 형식은 불투명 문자열이라 바깥에서 보이지 않고, 키 이름만 다르다. 공통 페이지네이션 규칙은 ROC-14.
 - `completedCount`는 그 월드컵의 `worldCupResult` 행 수다. 같은 소비자가 같은 월드컵을 여러 번 마친 것도 각각 센다(스키마가 소비자·월드컵 UNIQUE를 두지 않는다). 목록을 읽는 SQL 한 번에 상관 서브쿼리로 함께 센다.
 - 틀린 `cursor`·`size`는 모두 모아 400 `INVALID_INPUT`. 확인 순서는 후보 조회와 같다.
 
 ### 5. 내리기
-- 요청 본문 없음. 확인 순서: 역할(정지 기업은 확인하지 않음, 아래 6절) → `worldCupId` 형식 400 `INVALID_INPUT`(fields `worldCupId`) → 없는 월드컵 404 `WORLD_CUP_NOT_FOUND`(새 코드, 소비자 월드컵 API와 공유) → 다른 기업·운영자 월드컵 403 `FORBIDDEN_COMPANY`(응답에 월드컵 내용을 싣지 않는다).
+- 요청 본문 없음. 확인 순서: 역할(정지 기업은 확인하지 않음, 아래 6절) → `worldCupId` 형식 400 `INVALID_INPUT`(fields `worldCupId`) → 없는 월드컵 404 `WORLD_CUP_NOT_FOUND`(새 코드, 소비자 월드컵 API와 공유) → 다른 기업의 월드컵 403 `FORBIDDEN_COMPANY`(응답에 월드컵 내용을 싣지 않는다).
 - 진행 중이면 `status='closed'`와 `closedAt=now()`(DB 시각, 만든 시각 `createdAt`과 같은 시계)를 **함께** 바꾼다(스키마 ADR (a), CHECK `worldCup_closedAt_check`). 이미 닫혀 있으면 아무것도 바꾸지 않고 200과 현재 상태를 돌려준다(상품 내리기와 같은 멱등). 닫은 시각은 처음 값 그대로다.
 - **동시성**: 조건부 `update … where id = ? and status = 'open'`이다. 같은 월드컵을 동시에 내리면 뒤의 요청은 앞의 요청이 커밋한 뒤 조건을 다시 보고 0건을 바꿔서 `closedAt`이 덮어써지지 않는다. 읽기 → 쓰기 사이의 행 잠금을 쓰지 않는다. 응답은 update 뒤에 현재 행을 읽어 만들므로 모든 요청이 같은 닫은 시각을 받는다.
 - 후보·우승 결과 행은 건드리지 않는다. 다시 여는 경로는 없다.
