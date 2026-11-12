@@ -253,6 +253,14 @@ abstract class WorldCupApiTestBase {
 				""", UUID.randomUUID(), worldCupId, consumerId, winnerProductId);
 	}
 
+	/** 지정한 소비자가 이 월드컵에서 우승 상품(후보여야 함)을 고른 결과 한 건. 같은 소비자의 반복을 만들 때 쓴다. */
+	protected void addResultBy(UUID worldCupId, UUID consumerId, UUID winnerProductId) {
+		this.jdbc.update("""
+				insert into "worldCupResult" (id, "worldCupId", "consumerId", "winnerProductId", "ageGroup", gender, "occurredAt")
+				values (?, ?, ?, ?, '30대', '남', now())
+				""", UUID.randomUUID(), worldCupId, consumerId, winnerProductId);
+	}
+
 	protected record Company(UUID id, int categoryId, UUID imageId, String storageKey) {
 	}
 

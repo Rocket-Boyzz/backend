@@ -8,8 +8,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.naeilmarket.rocket.worldcup.dto.ConsumerWorldCupDetail;
 import com.naeilmarket.rocket.worldcup.dto.ConsumerWorldCupListResponse;
+import com.naeilmarket.rocket.worldcup.dto.WorldCupRankingResponse;
 import com.naeilmarket.rocket.worldcup.service.ConsumerWorldCupService;
 import com.naeilmarket.rocket.worldcup.service.ConsumerWorldCupService.WorldCupPage;
+import com.naeilmarket.rocket.worldcup.service.WorldCupRankingService;
 
 /**
  * 소비자 상품 월드컵 조회 API(ROC-288, 공통 ADR-070 제안, ADR 2026-11-12-consumer-world-cup-api). 소비자만 부른다(경로 규칙
@@ -24,8 +26,11 @@ public class ConsumerWorldCupController {
 
 	private final ConsumerWorldCupService service;
 
-	ConsumerWorldCupController(ConsumerWorldCupService service) {
+	private final WorldCupRankingService rankingService;
+
+	ConsumerWorldCupController(ConsumerWorldCupService service, WorldCupRankingService rankingService) {
 		this.service = service;
+		this.rankingService = rankingService;
 	}
 
 	@GetMapping
@@ -38,6 +43,12 @@ public class ConsumerWorldCupController {
 	@GetMapping("/{worldCupId}")
 	public ConsumerWorldCupDetail detail(@PathVariable String worldCupId) {
 		return this.service.detail(worldCupId);
+	}
+
+	/** 우승 랭킹(ROC-290). 닫힌 월드컵도 볼 수 있다(대진 조회와 다르다). */
+	@GetMapping("/{worldCupId}/ranking")
+	public WorldCupRankingResponse ranking(@PathVariable String worldCupId) {
+		return this.rankingService.forConsumer(worldCupId);
 	}
 
 }
