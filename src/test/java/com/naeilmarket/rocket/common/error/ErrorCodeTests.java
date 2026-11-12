@@ -33,6 +33,14 @@ class ErrorCodeTests {
 	}
 
 	@Test
+	@DisplayName("ROC-289: 닫힌 월드컵에 결과를 보내면 409 WORLD_CUP_CLOSED이고, 같은 상태의 공통 코드는 CONFLICT로 남는다")
+	void worldCupClosedCode() {
+		assertThat(ErrorCode.WORLD_CUP_CLOSED.status()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(ErrorCode.WORLD_CUP_CLOSED.message()).isEqualTo("종료된 월드컵이라 결과를 저장할 수 없습니다.");
+		assertThat(ErrorCode.fromStatus(409)).isEqualTo(ErrorCode.CONFLICT);
+	}
+
+	@Test
 	@DisplayName("ROC-186: fromStatus(422)는 NO_DATA를 고르지 않고(Spring 예외의 422가 NO_DATA로 나가지 않게), 404는 공통 NOT_FOUND다")
 	void fromStatusSkipsNoData() {
 		assertThat(ErrorCode.fromStatus(422)).isNull();

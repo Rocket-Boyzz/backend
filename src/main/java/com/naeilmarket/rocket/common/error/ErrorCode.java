@@ -104,6 +104,9 @@ public enum ErrorCode {
 	// 쓸 수 없는 상품은 details.productIds에 요청 순서로 담는다(없는·내린·다른 기업의 상품은 서로 구분하지 않는다).
 	INVALID_WORLD_CUP_CANDIDATE(HttpStatus.BAD_REQUEST,
 			"후보로 쓸 수 없는 상품이 있습니다. 진열 중인 서로 다른 상품 8개를 고르고 자사 테스트 상품을 1개 이상 넣어 주세요."),
+	// 소비자 우승 결과 저장 (ROC-289, docs/adr/2026-11-12-consumer-world-cup-api.md). 닫힌(closed) 월드컵에는 결과를 저장하지 않는다.
+	// 같은 상태의 공통 코드 CONFLICT보다 뒤에 두어 fromStatus(409)는 CONFLICT를 고른다. 이미 저장된 결과 id의 재전송은 오류가 아니라 202 duplicates다.
+	WORLD_CUP_CLOSED(HttpStatus.CONFLICT, "종료된 월드컵이라 결과를 저장할 수 없습니다."),
 
 	// AI 인사이트 접수·작업 조회 (API 명세서 §11·§12, 공통 ADR-040·043, ROC-186).
 	// NO_DATA: 고른 기간에 고유 조회자가 0명이라 AI에 요청하지 않는다(소표본은 거절하지 않는다, ADR-039). 코드 이름·문구는 명세서 §11이 정했다.
