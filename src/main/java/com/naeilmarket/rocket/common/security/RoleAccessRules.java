@@ -64,10 +64,10 @@ public final class RoleAccessRules {
 	/** 카테고리 목록(#9). 로그인한 모든 역할. 하위의 가격 참고 정보는 기업만이라 {@link #COMPANY_PATHS}에 따로 둔다. */
 	static final RequestMatcher CATEGORY_LIST_PATH = path(HttpMethod.GET, "/categories");
 
-	/** 상품 등록 도우미(#10~18)·자사 상품 관리·대시보드·AI 인사이트(#23·24·31·32)·AI 작업 조회(#33). */
+	/** 상품 등록 도우미(#10~18, 대표 이미지 생성 ROC-303 포함)·자사 상품 관리·대시보드·AI 인사이트(#23·24·31·32)·AI 작업 조회(#33). */
 	static final RequestMatcher COMPANY_PATHS = new OrRequestMatcher(path("/categories/*/price-stats/**"),
-			path("/idea-analyses/**"), path("/product-images/**"), path("/product-drafts/**"), path("/intro-drafts/**"),
-			path("/company/**"), path("/ai-jobs/**"));
+			path("/idea-analyses/**"), path("/product-images/**"), path("/product-image-generations/**"),
+			path("/product-drafts/**"), path("/intro-drafts/**"), path("/company/**"), path("/ai-jobs/**"));
 
 	/** 진열 심사(#19~22). */
 	static final RequestMatcher OPERATOR_PATHS = path("/operator/**");
