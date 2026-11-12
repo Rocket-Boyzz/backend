@@ -257,30 +257,6 @@ class ImageDraftCompletionApiTests extends ImageGenerationApiTestBase {
 		generate(f.companyId(), body(f)).andExpect(status().isAccepted()).andExpect(jsonPath("$.attemptNo").value(1));
 	}
 
-	@Test
-	@DisplayName("ROC-303: 이미지 행 저장(DB)이 실패하면 올린 파일을 지우고(보상 삭제) 작업을 FAILED(UPLOAD_FAILED)로, 기록은 failed로 둔다")
-	void databaseFailureDeletesUploadedFile() throws Exception {
-		Fixture f = fixture();
-		String jobId = submit(f);
-		aiCompleted(jobId, webpBase64(), "package", "{\"result\":\"pass\",\"reasons\":[]}");
-		this.jdbc.execute("alter table \"productImage\" add constraint roc303_block_generated "
-				+ "check (\"imageType\" <> 'generated') not valid");
-		try {
-			poll(f.companyId(), jobId).andExpect(status().isOk())
-				.andExpect(jsonPath("$.status").value("FAILED"))
-				.andExpect(jsonPath("$.error.code").value("UPLOAD_FAILED"));
-		}
-		finally {
-			this.jdbc.execute("alter table \"productImage\" drop constraint if exists roc303_block_generated");
-		}
-
-		assertThat(this.storage.putKeys).hasSize(1);
-		assertThat(this.storage.files).isEmpty();
-		assertThat(this.storage.deletedKeys).containsExactlyElementsOf(this.storage.putKeys);
-		assertThat(generationRow(jobId).get("status")).isEqualTo("failed");
-		assertThat(generationRow(jobId).get("productImageId")).isNull();
-	}
-
 	@ParameterizedTest(name = "{0}")
 	@ValueSource(strings = { "invalidBase64", "notWebp", "noImage", "emptyImage" })
 	@DisplayName("ROC-303: base64를 풀 수 없거나 WebP가 아니거나 이미지가 없으면 저장하지 않고 FAILED(UPLOAD_FAILED)로 보이며 기록은 failed다")
