@@ -40,7 +40,7 @@ create index "productImageGeneration_aiJobId_idx" on "productImageGeneration" ("
 -- 이미지 정리 때 지워지는 이미지를 가리키는 기록을 찾는다(on delete set null).
 create index "productImageGeneration_productImageId_idx" on "productImageGeneration" ("productImageId");
 
-comment on table "productImageGeneration" is '대표 이미지 생성 기록 [Should] — AI로 대표 이미지를 만든 요청 한 번. 그룹당 최대 3회(failed와 10분 지난 requested는 세지 않음)·입력이 바뀌어야 재시도·진행 중 중복 방지의 근거이고, 기업 하루 상한은 failed·10분 지난 requested를 포함한 요청 전체를 센다(사용자 결정 2026-11-12). 요청 사실(횟수·입력 지문)과 저장된 파일 연결만 두고 AI가 만든 글·자동 검사 결과(check)는 저장하지 않는다(ADR-007).';
+comment on table "productImageGeneration" is '대표 이미지 생성 기록 [Should] — AI로 대표 이미지를 만든 요청 한 번. 그룹당 최대 3회(failed와 10분 지난 requested는 세지 않음)·입력이 바뀌어야 재시도·진행 중 중복 방지의 근거이고, 기업 하루 상한은 failed·10분 지난 requested를 포함한 요청 전체를 센다(공통 ADR-072 결정 5). 요청 사실(횟수·입력 지문)과 저장된 파일 연결만 두고 AI가 만든 글·자동 검사 결과(check)는 저장하지 않는다(ADR-007).';
 comment on column "productImageGeneration".id is '생성 기록 ID';
 comment on column "productImageGeneration"."companyId" is '요청 기업(토큰의 계정 ID). 생성된 이미지의 companyId도 같다';
 comment on column "productImageGeneration"."generationGroupId" is '생성 그룹. 상품 페이지 작성 한 번을 묶는 값으로 프론트가 만든 uuid다. 횟수를 세는 단위(등록 건은 첫 생성 때 아직 없다)';

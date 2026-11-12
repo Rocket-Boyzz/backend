@@ -405,7 +405,7 @@ API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GE
 
 ## 대표 이미지 생성 (ROC-303)
 
-계약의 원문은 ai 저장소 ADR `2026-11-12`(대표 이미지 생성: 상품 정보로만 카테고리별 스타일 1장 생성, 재시도 2회, 적용하지 않은 생성 이미지 정리)와 Confluence 공통 ADR-072(제안)입니다. 코드는 `imagegeneration/` 패키지입니다.
+계약의 원문은 ai 저장소 ADR `2026-11-12`(대표 이미지 생성: 상품 정보로만 카테고리별 스타일 1장 생성, 재시도 2회, 적용하지 않은 생성 이미지 정리)와 Confluence 공통 ADR-072(제안)입니다. 그 문서에 없던 backend 내부 결정(동시 완료 처리, 중복 접수 잠금, 응답 크기 상한, 정리 순서 등)은 `docs/adr/2026-11-12-product-image-generation.md`에 있습니다. 코드는 `imagegeneration/` 패키지입니다.
 
 **흐름**: 기업이 `POST /product-image-generations`로 요청하면 backend가 입력·횟수·하루 상한을 검사하고 AI 서버 `POST /ai/v1/image-drafts`에 접수합니다(설명 초안과 같은 서버 메모리 보관소 `AiJobStore`, 작업 type `image_draft`). 화면은 `GET /ai-jobs/{jobId}`를 폴링합니다. 작업 조회는 **AI가 `COMPLETED`를 처음 줄 때** 그 자리에서 `ImageDraftResultHandler`(`AiJobProgressHandler`의 `beforeStore`)로 다음을 합니다.
 
@@ -422,7 +422,7 @@ API는 위 「API」 표의 `POST /company/products/{productId}/insights`와 `GE
 
 - 횟수를 세는 단위는 생성 그룹(`generationGroupId`, 같은 기업의 기록만)이고 **그룹당 최대 3회**(처음 1회 + 재시도 2회)입니다. `failed`가 아닌 시도만 세고, `requested`인 채 **10분이 지난 기록은 실패로 보아** 횟수·진행 중 검사에서 빼며 요청을 처리할 때 `failed`로 바꿉니다(그 기업의 모든 그룹). 그 뒤 AI 완료가 확인되면 정상 저장하고 `completed`로 바꿉니다.
 - 입력 지문(`ImageInputFingerprint`) = `name`·`keyFeatures`(앞뒤 공백 제거, 안쪽 연속 공백 하나로), `categoryId`, `keywords`(정리 후 정렬)를 정규화한 JSON의 SHA-256. **그룹의 마지막 완료된 시도(시도한 순서 기준)와 지문이 같으면** 409 `IMAGE_INPUT_UNCHANGED`입니다. 실패한 시도와는 비교하지 않습니다.
-- 기업 하루 상한 `rocket.image-generation.daily-limit-per-company`(기본 20, Asia/Seoul 날짜): 그날 그 기업의 **요청 전체**(그룹 무관, `failed`와 10분 지난 `requested` 포함)가 상한 이상이면 429입니다. 그룹 3회 규칙은 `failed`와 10분 지난 `requested`를 세지 않지만 하루 상한은 모두 셉니다. 이는 ai ADR 문장("failed가 아닌 시도"로 읽힐 수 있음)과 다를 수 있는 **사용자 결정 2026-11-12**입니다. 하루 상한은 새 그룹 우회와 결과 미조회 반복을 막는 안전장치라 모든 요청을 센다는 뜻입니다.
+- 기업 하루 상한 `rocket.image-generation.daily-limit-per-company`(기본 20, Asia/Seoul 날짜): 그날 그 기업의 **요청 전체**(그룹 무관, `failed`와 10분 지난 `requested` 포함)가 상한 이상이면 429입니다. 그룹 3회 규칙은 `failed`와 10분 지난 `requested`를 세지 않지만 하루 상한은 모두 셉니다. 하루 상한은 새 그룹 우회와 결과 미조회 반복을 막는 안전장치라 모든 요청을 셉니다(사용자 결정 2026-11-12, 공통 ADR-072 결정 5(3판)·ai ADR `2026-11-12-image-generation-daily-limit-counting.md`에 반영됨).
 - 접수 응답의 `attemptNo`는 횟수에 넣는 몇 번째 시도인지(1~3), `remainingRetries`는 3 − `attemptNo`입니다. 판정부터 기록 추가까지는 기업 단위 잠금으로 직렬화합니다(같은 그룹을 두 번 눌러도 접수는 한 번).
 
 **정리 작업**(`GeneratedImageCleaner`, 1시간마다): `imageType = generated`이고 만든 지 24시간 이상이고 어떤 `productRevision.mainProductImageId`·`product.mainProductImageId`도 가리키지 않는 이미지를, 이미지마다 짧은 트랜잭션에서 **행을 먼저 지우고**(대상 조건을 그 `delete` 문장에서 다시 평가) 지운 행이 있을 때만 저장소 파일을 지웁니다. 커밋 전인 수정본 저장이 그 이미지를 가리키고 있으면 삭제가 그 트랜잭션을 기다리다 외래 키에 막혀 건너뛰고(WARN) 파일은 그대로 둡니다(파일을 먼저 지우면 파일만 없는 이미지를 수정본이 가리키게 됩니다). 저장소 삭제가 실패하면 행을 남기고 ERROR 로그(이미지 ID만)를 쓴 뒤 다음 실행에서 다시 시도합니다. 업로드·운영 제작 이미지는 대상이 아닙니다. 생성 기록은 지우지 않고 `productImageId`만 NULL이 됩니다(횟수·입력 지문 유지). `productImage`를 가리키는 표는 `product`·`productRevision`·`productImageGeneration`뿐입니다(`productDraft`는 가리키지 않음). 수정본 저장이 이미지를 확인한 뒤 저장하기 전에 정리 작업이 그 이미지를 지워 외래 키(`productRevision_mainProductImageId_fkey`)에 걸리면 500이 아니라 400 `INVALID_INPUT`(`mainProductImageId`)입니다.
