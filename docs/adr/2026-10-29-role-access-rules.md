@@ -28,13 +28,14 @@ API 명세서 §3 [초안]은 영역별로 비회원·소비자·기업·운영�
   | `/operator/**` | 19~22 | 운영자 | `FORBIDDEN` |
   | `/company/**` | 23·24·31·32 | 기업 | `FORBIDDEN` |
   | `/products/**` | 25·26 | 소비자·운영자 | `FORBIDDEN` |
-  | `/virtual-orders/**`, `/events/**`, `/world-cups/**`(월드컵 조회·결과 저장, ROC-288·289) | 27~30 | 소비자 | `CONSUMER_ONLY` |
+  | `/virtual-orders/**`, `/events/**` | 27~30 | 소비자 | `CONSUMER_ONLY` |
+  | `/world-cups/**`(월드컵 조회·결과 저장, ROC-288·289) | - (명세 번호 없음) | 소비자 | `CONSUMER_ONLY` |
   | `/ai-jobs/**` | 33 | 기업 | `FORBIDDEN` |
   | 그 밖의 경로 | - | 로그인한 모든 역할(인증만 확인) | - |
 
   - 샘플 API(`/hello/**`)와 `GET /actuator/health/**`는 ROC-109 그대로 공개다. `GET /actuator/prometheus`도 공개다(Prometheus가 토큰 없이 수집, ROC-105·공통 ADR-046 결정 7).
   - 소셜 로그인(#1)·사업자등록번호 확인(#4)은 아직 구현 전이지만 명세 호출자(비회원)대로 공개 경로에 미리 넣었다. 역할 표에 따른 경로 규칙을 한곳(이 Task)에서 정의하기 위해서이고, 핸들러가 없는 동안에는 404라 열어 둬도 노출되는 것이 없다.
-- 403 코드 선택: 역할이 맞지 않으면 공통 `FORBIDDEN`. 단 가상 주문·행동 이벤트 경로는 명세 오류 표대로 `CONSUMER_ONLY`. `AccessDeniedHandler`가 요청 경로로 고르고(`RoleAccessRules.deniedCode`), 이 경로 목록은 역할 규칙과 같은 상수(`CONSUMER_ONLY_PATHS`)를 써서 둘이 어긋나지 않게 한다. 비회원은 ROC-109대로 401 `UNAUTHORIZED`. 모두 공통 오류 형식과 같은 `requestId`로 응답한다.
+- 403 코드 선택: 역할이 맞지 않으면 공통 `FORBIDDEN`. 단 가상 주문·행동 이벤트 경로는 명세 오류 표대로, 월드컵 경로(`/world-cups/**`)는 같은 소비자 전용 규칙으로 `CONSUMER_ONLY`. `AccessDeniedHandler`가 요청 경로로 고르고(`RoleAccessRules.deniedCode`), 이 경로 목록은 역할 규칙과 같은 상수(`CONSUMER_ONLY_PATHS`)를 써서 둘이 어긋나지 않게 한다. 비회원은 ROC-109대로 401 `UNAUTHORIZED`. 모두 공통 오류 형식과 같은 `requestId`로 응답한다.
 - 소유 확인(`Ownership`, 정적 메서드):
   - `requireCompany(account)` → 기업 ID(= 기업 계정 ID). 기업이 아니면 403 `FORBIDDEN`.
   - `requireOwnedBy(account, resourceCompanyId)` → 다른 기업이면 403 `FORBIDDEN_COMPANY`. 소유 기업이 `null`인 자원도 거부한다.

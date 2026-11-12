@@ -26,8 +26,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 기업 월드컵 API 테스트(ROC-287)가 함께 쓰는 요청·검증 도우미와 테스트 데이터 만들기. 이 API를 다루는 QA TC·{@code .feature}는 아직
- * 없어 일반 통합 테스트로 쓴다(bdd-test "시나리오가 없을 때").
+ * 기업 월드컵 API 테스트(ROC-287)와 소비자 월드컵 조회·우승 결과 저장 테스트(ROC-288·289)가 함께 쓰는 요청·검증 도우미와 테스트 데이터
+ * 만들기. 이 API들을 다루는 QA TC·{@code .feature}는 아직 없어 일반 통합 테스트로 쓴다(bdd-test "시나리오가 없을 때").
  *
  * <p>
  * 테스트 컨텍스트와 DB를 다른 테스트와 함께 쓰므로 기업·카테고리·상품은 테스트마다 새로 만들고 고유한 이름을 쓴다. 다른 테스트가 넣은

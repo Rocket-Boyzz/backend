@@ -288,8 +288,8 @@ class ConsumerWorldCupApiTests extends WorldCupApiTestBase {
 		this.jdbc.update("update \"worldCup\" set description = '최고의 간식을 골라 주세요' where id = ?", cupId);
 		List<UUID> upcoming = new ArrayList<>(addEightCandidates(company, cupId).subList(0, 6));
 		// 후보 8개 중 둘은 기존 상품으로 바꿔 두 종류가 한 대진에 섞이게 한다.
-		this.jdbc.update("delete from \"worldCupCandidate\" where \"worldCupId\" = ? and \"productId\" in (?, ?)", cupId,
-				upcomingId(cupId, 6), upcomingId(cupId, 7));
+		this.jdbc.update("delete from \"worldCupCandidate\" where \"worldCupId\" = ? and \"productId\" in (?, ?)",
+				cupId, upcomingId(cupId, 6), upcomingId(cupId, 7));
 		UUID existingA = existing("기존-A-" + UUID.randomUUID(), 0);
 		UUID existingB = existing("기존-B-" + UUID.randomUUID(), 1);
 		addCandidate(cupId, existingA);

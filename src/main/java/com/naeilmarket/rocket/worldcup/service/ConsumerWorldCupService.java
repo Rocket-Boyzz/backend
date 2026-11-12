@@ -100,24 +100,13 @@ public class ConsumerWorldCupService {
 	 */
 	@Transactional(readOnly = true)
 	public ConsumerWorldCupDetail detail(String worldCupId) {
-		UUID id = parseWorldCupId(worldCupId);
+		UUID id = WorldCupIds.requireWorldCupId(worldCupId);
 		ConsumerWorldCupItem item = this.query.findOpen(id)
 			.orElseThrow(() -> new BusinessException(ErrorCode.WORLD_CUP_NOT_FOUND));
 		// 저장소가 준 목록은 바꿀 수 없는 목록일 수 있어 복사본을 섞는다.
 		List<ConsumerWorldCupCandidate> candidates = new ArrayList<>(this.query.findCandidates(id));
 		Collections.shuffle(candidates, this.random);
 		return ConsumerWorldCupDetail.of(item, candidates);
-	}
-
-	/**
-	 * uuid 8-4-4-4-12 형식만 받는다(대소문자 무관). {@link UUID#fromString}은 "1-1-1-1-1" 같은 줄인 형식도 받아 주므로 자리를 직접
-	 * 확인한다.
-	 */
-	static UUID parseWorldCupId(String value) {
-		if (value == null || !WorldCupCreateRequest.isUuid(value)) {
-			throw invalidInput(List.of(field("worldCupId", "월드컵 ID 형식이 올바르지 않습니다.")));
-		}
-		return UUID.fromString(value);
 	}
 
 	private static BusinessException invalidInput(List<Map<String, String>> fields) {

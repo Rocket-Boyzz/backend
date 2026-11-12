@@ -88,9 +88,9 @@ final class WorldCupResultRequest {
 		return (value != null && value.isString()) ? value.stringValue() : null;
 	}
 
-	// UUID.fromString은 "1-1-1-1-1"처럼 자리수가 모자란 값도 받아 다른 id로 바꾸므로 자리를 직접 확인한다.
+	// 자리수가 모자란 uuid("1-1-1-1-1")도 거르는 공용 검사(WorldCupIds).
 	private static UUID uuid(String value) {
-		return (value != null && WorldCupCreateRequest.isUuid(value)) ? UUID.fromString(value) : null;
+		return WorldCupIds.uuidOrNull(value);
 	}
 
 	// 시간대가 없는 시각(2026-11-12T05:58:10)은 어느 시각인지 정할 수 없어 거부한다. 연도는 UTC로 바꾼 뒤 본다.

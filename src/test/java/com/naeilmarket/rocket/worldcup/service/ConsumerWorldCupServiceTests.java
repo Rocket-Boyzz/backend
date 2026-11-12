@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,9 @@ import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -36,10 +39,12 @@ class ConsumerWorldCupServiceTests {
 
 	private static final UUID WORLD_CUP_ID = UUID.randomUUID();
 
-	private static final List<ConsumerWorldCupCandidate> CANDIDATES = java.util.stream.IntStream.range(0, 8)
+	private static final List<ConsumerWorldCupCandidate> CANDIDATES = IntStream.range(0, 8)
 		.mapToObj((i) -> new ConsumerWorldCupCandidate(UUID.randomUUID(), "후보" + i, 1000 + i, "100g",
 				"/product-images/" + i + ".png"))
 		.toList();
+
+	private static final List<UUID> CANDIDATE_IDS = CANDIDATES.stream().map(ConsumerWorldCupCandidate::id).toList();
 
 	private final ConsumerWorldCupQuery query = mock(ConsumerWorldCupQuery.class);
 
@@ -56,7 +61,7 @@ class ConsumerWorldCupServiceTests {
 		assertThat(seed1).isEqualTo(seed1Again);
 		assertThat(seed1).isNotEqualTo(seed2);
 		for (List<UUID> order : List.of(seed1, seed2)) {
-			assertThat(order).containsExactlyInAnyOrderElementsOf(CANDIDATES.stream().map(ConsumerWorldCupCandidate::id).toList());
+			assertThat(order).containsExactlyInAnyOrderElementsOf(CANDIDATE_IDS);
 		}
 	}
 
@@ -96,15 +101,16 @@ class ConsumerWorldCupServiceTests {
 		when(this.query.findOpen(WORLD_CUP_ID)).thenReturn(Optional.empty());
 		ConsumerWorldCupService service = new ConsumerWorldCupService(this.query, new Random());
 
-		assertThatThrownBy(() -> service.detail(WORLD_CUP_ID.toString())).isInstanceOfSatisfying(BusinessException.class,
+		assertThatThrownBy(() -> service.detail(WORLD_CUP_ID.toString()))
+			.isInstanceOfSatisfying(BusinessException.class,
 				(ex) -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.WORLD_CUP_NOT_FOUND));
-		verify(this.query, org.mockito.Mockito.never()).findCandidates(any());
+		verify(this.query, never()).findCandidates(any());
 	}
 
 	@Test
 	@DisplayName("ROC-288: 진행 중 월드컵이 없으면 목록은 빈 배열이고 nextCursor는 null이다")
 	void emptyPage() {
-		when(this.query.findOpenPage(any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
+		when(this.query.findOpenPage(any(), anyInt())).thenReturn(List.of());
 
 		ConsumerWorldCupService.WorldCupPage page = new ConsumerWorldCupService(this.query, new Random()).list(null,
 				null);
