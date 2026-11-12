@@ -58,7 +58,7 @@
    - 설정: `rocket.image-generation.cleanup.enabled`(기본 true), `.interval`(1h), `.min-age`(24h), `.initial-delay`(1m). `SchedulingConfigurer`로 등록하고, `enabled=false`면 등록하지 않는다(테스트는 false).
 9. **수정본 저장과 정리가 겹칠 때**: 수정본 저장에서 `productRevision_mainProductImageId_fkey` 위반만 400 `INVALID_INPUT`(`mainProductImageId`, "없는 이미지입니다.")으로 바꾼다. 다른 제약 위반은 그대로 올라간다.
 10. **스키마**
-    - 마이그레이션은 `V15__product_image_generation.sql`이다(develop의 월드컵 V13·V14 뒤).
+    - 마이그레이션은 `V16__product_image_generation.sql`이다(develop의 월드컵 V13·V14·V15 뒤).
     - ADR의 인덱스 2개에 `("aiJobId")`(작업 조회가 기록을 찾음)와 `("productImageId")`(이미지 삭제 시 set null)를 더한다.
 
 ## 고려한 대안
@@ -74,7 +74,7 @@
   - `AiServerClient`·`AiJobProgressHandler`·`AiJobService`(호출별 응답 상한)
   - `ProductDraftService`(FK 위반 400)
   - `ProductImage`(`generated`), `ImageFormat.detect(byte[])`
-  - `ErrorCode` 4개, `RoleAccessRules`, V15
+  - `ErrorCode` 4개, `RoleAccessRules`, V16
 - 수정해야 할 문서: 백엔드 API 명세서 §6·§12, 데이터 스키마(`productImage.imageType`, `productImageGeneration`). 조승현 담당(ROC-300).
 - 후속 작업: ROC-302와 실제 연동할 때 WebP 실측 크기·응답 상한 확인, ROC-304 시나리오 연결
 

@@ -167,9 +167,9 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V15</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V16</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>), V11(ROC-227, 카테고리 네이버 코드 <code>category.naverCategoryCode</code> NOT NULL·UNIQUE·공백 금지), V12(ROC-228, 카테고리 49개 시드, 표·컬럼 변화 없음), V13(ROC-286, 상품 월드컵 표 3개 <code>worldCup</code>·<code>worldCupCandidate</code>·<code>worldCupResult</code>, 공통 ADR-070 제안), V15(ROC-303, 대표 이미지 생성 기록 <code>productImageGeneration</code>·<code>productImage.imageType</code>에 <code>generated</code> 추가)를 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>), V11(ROC-227, 카테고리 네이버 코드 <code>category.naverCategoryCode</code> NOT NULL·UNIQUE·공백 금지), V12(ROC-228, 카테고리 49개 시드, 표·컬럼 변화 없음), V13(ROC-286, 상품 월드컵 표 3개 <code>worldCup</code>·<code>worldCupCandidate</code>·<code>worldCupResult</code>, 공통 ADR-070 제안), V15(ROC-316, 월드컵은 기업만 만든다: 주최자 종류 컬럼을 없애고 <code>worldCup.companyId</code> NOT NULL), V16(ROC-303, 대표 이미지 생성 기록 <code>productImageGeneration</code>·<code>productImage.imageType</code>에 <code>generated</code> 추가)를 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -383,7 +383,6 @@ erDiagram
     uuid id PK
     text title
     text description
-    text organizerType
     uuid companyId FK
     text status
     timestamptz createdAt
@@ -432,7 +431,7 @@ erDiagram
   virtualOrder |o--o{ behaviorEvent : "구매 주문"
   company ||--o{ aiInsight : "인사이트 결과"
   product ||--o{ aiInsight : "인사이트 결과"
-  company |o--o{ worldCup : "기업 월드컵 주최"
+  company ||--o{ worldCup : "기업 월드컵 주최"
   worldCup ||--o{ worldCupCandidate : "후보"
   product ||--o{ worldCupCandidate : "후보 상품"
   consumer ||--o{ worldCupResult : "우승 결과"
@@ -455,7 +454,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032), <code>V13__world_cup.sql</code>(ROC-286, 월드컵 표 3개, 공통 ADR-070), <code>V14__idempotency_world_cup_create.sql</code>(ROC-287, 멱등 요청 종류에 기업 월드컵 등록 추가), <code>V15__product_image_generation.sql</code>(ROC-303, <code>productImageGeneration</code>·<code>imageType</code> generated, 공통 ADR-072 제안).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032), <code>V13__world_cup.sql</code>(ROC-286, 월드컵 표 3개, 공통 ADR-070), <code>V14__idempotency_world_cup_create.sql</code>(ROC-287, 멱등 요청 종류에 기업 월드컵 등록 추가), <code>V15__world_cup_company_only.sql</code>(ROC-316, 월드컵은 기업만: 주최자 종류 컬럼 제거, <code>companyId</code> NOT NULL), <code>V16__product_image_generation.sql</code>(ROC-303, <code>productImageGeneration</code>·<code>imageType</code> generated, 공통 ADR-072 제안).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -550,7 +549,7 @@ const DOMAINS = [
     { n: "productImage", ko: "상품 이미지", d: "상품 이미지 파일. 파일은 오브젝트 저장소에 두고 DB에는 경로와 메타데이터만 둔다. 기업은 정해진 크기(px)로 올리므로 가로·세로는 저장하지 않는다.", cols: [
       ID("파일 ID"),
       { n: "companyId", t: "uuid", fk: "company", d: "올린 기업. 운영자 제작 이미지는 NULL" },
-      { n: "imageType", t: "text", nn: 1, vals: ["upload","internal","generated"], d: "기업 업로드(upload) / 운영 제작(internal) / AI 생성(generated). generated는 기업이 상품 정보로 만든 이미지(companyId = 요청 기업)이고, 수정본·상품이 가리키지 않으면 만든 지 24시간 뒤 정리 작업이 지운다 (V15)" },
+      { n: "imageType", t: "text", nn: 1, vals: ["upload","internal","generated"], d: "기업 업로드(upload) / 운영 제작(internal) / AI 생성(generated). generated는 기업이 상품 정보로 만든 이미지(companyId = 요청 기업)이고, 수정본·상품이 가리키지 않으면 만든 지 24시간 뒤 정리 작업이 지운다 (V16)" },
       { n: "storageKey", t: "text", nn: 1, uq: 1, d: "오브젝트 저장소 경로. 구현: product-images/{imageId}.{jpg|png|webp} (기업 ID 미포함)" },
       { n: "mimeType", t: "text", nn: 1, vals: ["image/jpeg","image/png","image/webp"], d: "허용 형식(파일 내용으로 판정)" },
       { n: "byteSize", t: "integer", nn: 1, ck: "> 0", d: "크기. 최대값은 설정으로 검사(기본 5MB)" },
@@ -603,7 +602,7 @@ const DOMAINS = [
     ], checks: ["rejected면 reason이 있어야 한다", "pending일 때만 reviewedAt이 NULL"],
        uniques: ["productReviewOnePending: (productDraftId) where status = 'pending'"],
        indexes: ["(status, submittedAt)", "productRevisionId", "operatorId"] },
-    { n: "productImageGeneration", ko: "대표 이미지 생성 기록", v: "V15", d: "AI로 대표 이미지를 만든 요청 한 번(ROC-303, 공통 ADR-072 제안). 그룹당 최대 3회(failed와 10분 지난 requested는 세지 않음)·입력이 바뀌어야 재시도·진행 중 중복 방지의 근거이고, 기업 하루 상한은 failed·10분 지난 requested를 포함한 요청 전체를 센다(공통 ADR-072 결정 5). 요청 사실(횟수·입력 지문)과 저장된 파일 연결만 두고 AI가 만든 글·자동 검사 결과(check)는 저장하지 않는다(ADR-007).", cols: [
+    { n: "productImageGeneration", ko: "대표 이미지 생성 기록", v: "V16", d: "AI로 대표 이미지를 만든 요청 한 번(ROC-303, 공통 ADR-072 제안). 그룹당 최대 3회(failed와 10분 지난 requested는 세지 않음)·입력이 바뀌어야 재시도·진행 중 중복 방지의 근거이고, 기업 하루 상한은 failed·10분 지난 requested를 포함한 요청 전체를 센다(공통 ADR-072 결정 5). 요청 사실(횟수·입력 지문)과 저장된 파일 연결만 두고 AI가 만든 글·자동 검사 결과(check)는 저장하지 않는다(ADR-007).", cols: [
       ID("생성 기록 ID"),
       { n: "companyId", t: "uuid", nn: 1, fk: "company", d: "요청 기업(토큰의 계정 ID). 생성된 이미지의 companyId도 같다" },
       { n: "generationGroupId", t: "uuid", nn: 1, d: "생성 그룹. 상품 페이지 작성 한 번을 묶는 값으로 프론트가 만든 uuid다. 횟수를 세는 단위(등록 건은 첫 생성 때 아직 없다)" },
@@ -678,17 +677,16 @@ const DOMAINS = [
       { n: "completedAt", t: "timestamptz", nn: 1, d: "backend가 완료를 처음 본(저장한) 시각" },
     ], checks: ["fromDate ≤ toDate"], uniques: ["(companyId, productId, fromDate, toDate, requestedDate)"], indexes: ["productId"] },
   ]},
-  { key: "worldcup", name: "상품 월드컵", note: "운영자·기업이 후보 상품 8개로 월드컵을 열고, 소비자가 고른 우승 상품만 남깁니다(공통 ADR-070, 제안). 대결 과정은 저장하지 않습니다.", tables: [
-    { n: "worldCup", ko: "월드컵", v: "V13", d: "운영자 월드컵과 기업 월드컵이 한 표를 쓴다. 후보 상품은 worldCupCandidate에 8개를 둔다. 기업 월드컵의 후보가 자사 상품인지는 서비스가 확인한다(ROC-286).", cols: [
+  { key: "worldcup", name: "상품 월드컵", note: "기업이 후보 상품 8개로 월드컵을 열고, 소비자가 고른 우승 상품만 남깁니다(공통 ADR-070, 제안). 대결 과정은 저장하지 않습니다.", tables: [
+    { n: "worldCup", ko: "월드컵", v: "V13·V15", d: "월드컵은 기업만 만든다. 후보 상품은 worldCupCandidate에 8개를 둔다. 후보가 자사 상품인지는 서비스가 확인한다(ROC-286·316).", cols: [
       ID("월드컵 ID"),
       { n: "title", t: "text", nn: 1, ck: "1~30자", d: "제목. 앞뒤 공백을 뺀 1~30자(공백만 있는 제목은 서비스가 막는다)" },
       { n: "description", t: "text", ck: "40자 이하", d: "설명. 없거나 40자 이하" },
-      { n: "organizerType", t: "text", nn: 1, vals: ["operator","company"], d: "주최자 종류: 운영자 / 기업" },
-      { n: "companyId", t: "uuid", fk: "company", d: "주최 기업. 기업 월드컵이면 필수, 운영자 월드컵이면 NULL" },
+      { n: "companyId", t: "uuid", nn: 1, fk: "company", d: "주최 기업(필수). 월드컵은 기업만 만든다" },
       { n: "status", t: "text", nn: 1, df: "'open'", vals: ["open","closed"], d: "진행 중 / 닫힘" },
       CREATED("만든 시각"),
       { n: "closedAt", t: "timestamptz", d: "닫은 시각. 진행 중이면 NULL, 닫혔으면 필수" },
-    ], checks: ["company면 companyId가 있고 operator면 없다", "open이면 closedAt이 NULL이고 closed면 값이 있다"],
+    ], checks: ["open이면 closedAt이 NULL이고 closed면 값이 있다"],
        indexes: ["(status, createdAt desc, id desc)", "(companyId, createdAt desc, id desc)"] },
     { n: "worldCupCandidate", ko: "월드컵 후보 상품", v: "V13", d: "월드컵 하나에 후보 정확히 8개(서비스가 검사, DB는 강제하지 않음). 후보의 순서는 저장하지 않는다. 기본 키는 (월드컵, 상품) 쌍이다.", cols: [
       { n: "worldCupId", t: "uuid", pk: 1, nn: 1, fk: "worldCup", d: "월드컵" },

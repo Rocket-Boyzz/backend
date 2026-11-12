@@ -130,24 +130,24 @@ class WorldCupAutoCloseApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-299: 후보 상품을 내리면 다른 기업·운영자가 연 월드컵도 닫히고, 그 상품이 없는 같은 기업의 월드컵은 열려 있다")
-	void closesWorldCupsOfOtherOrganizers() throws Exception {
+	@DisplayName("ROC-299: 후보 상품을 내리면 다른 기업이 연 월드컵도 닫히고, 그 상품이 없는 같은 기업의 월드컵은 열려 있다")
+	void closesWorldCupsOfOtherCompanies() throws Exception {
 		Company owner = company();
 		Company other = company();
+		Company third = company();
 		UUID product = upcoming(owner, "공유 후보-" + UUID.randomUUID(), 0);
 		UUID ownerCup = cupContaining(owner, product);
 		UUID otherCompanyCup = cupContaining(other, product);
-		UUID operatorCup = operatorWorldCup("운영자 월드컵", 5);
-		addCandidate(operatorCup, product);
+		UUID thirdCompanyCup = cupContaining(third, product);
 		UUID untouchedCup = cup(owner).id();
 
 		hide(owner.id(), product).andExpect(status().isOk());
 
 		assertThat(worldCupStatus(ownerCup)).isEqualTo("closed");
 		assertThat(worldCupStatus(otherCompanyCup)).isEqualTo("closed");
-		assertThat(worldCupStatus(operatorCup)).isEqualTo("closed");
+		assertThat(worldCupStatus(thirdCompanyCup)).isEqualTo("closed");
 		assertThat(closedAt(otherCompanyCup)).isNotNull();
-		assertThat(closedAt(operatorCup)).isNotNull();
+		assertThat(closedAt(thirdCompanyCup)).isNotNull();
 		assertThat(worldCupStatus(untouchedCup)).isEqualTo("open");
 	}
 
@@ -592,16 +592,17 @@ class WorldCupAutoCloseApiTests extends WorldCupApiTestBase {
 	// ===== 자동 닫기 서비스 =====
 
 	@Test
-	@DisplayName("ROC-299: 기존 상품(기업과 연결되지 않음)이 든 기업·운영자 월드컵도 모두 닫는다. 기존 상품을 내리는 API는 아직 없어 서비스를 직접 부른다")
-	void closesAllOrganizersForSharedExistingProduct() {
+	@DisplayName("ROC-299: 기존 상품(기업과 연결되지 않음)이 든 여러 기업의 월드컵도 모두 닫는다. 기존 상품을 내리는 API는 아직 없어 서비스를 직접 부른다")
+	void closesAllCompaniesWorldCupsForSharedExistingProduct() {
 		Company first = company();
 		Company second = company();
+		Company third = company();
 		UUID product = existing("공유 기존 상품-" + UUID.randomUUID(), 0);
 		UUID firstCup = worldCup(first, "첫째 기업 월드컵", 1);
 		UUID secondCup = worldCup(second, "둘째 기업 월드컵", 2);
-		UUID operatorCup = operatorWorldCup("운영자 월드컵", 3);
+		UUID thirdCup = worldCup(third, "셋째 기업 월드컵", 3);
 		UUID unrelated = worldCup(first, "상관없는 월드컵", 4);
-		for (UUID cup : List.of(firstCup, secondCup, operatorCup)) {
+		for (UUID cup : List.of(firstCup, secondCup, thirdCup)) {
 			addCandidate(cup, product);
 		}
 
@@ -609,7 +610,7 @@ class WorldCupAutoCloseApiTests extends WorldCupApiTestBase {
 			.execute((status) -> this.autoClose.closeOpenContaining(product));
 
 		assertThat(closed).isEqualTo(3);
-		for (UUID cup : List.of(firstCup, secondCup, operatorCup)) {
+		for (UUID cup : List.of(firstCup, secondCup, thirdCup)) {
 			assertThat(worldCupStatus(cup)).isEqualTo("closed");
 			assertThat(closedAt(cup)).isNotNull();
 		}

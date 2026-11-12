@@ -1,6 +1,7 @@
 package com.naeilmarket.rocket.worldcup.entity;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -12,19 +13,15 @@ import jakarta.persistence.Table;
 import org.hibernate.annotations.Generated;
 
 /**
- * 상품 월드컵("worldCup", ROC-286, 공통 ADR-070). 운영자 월드컵과 기업 월드컵이 한 표를 쓴다.
+ * 상품 월드컵("worldCup", ROC-286, 공통 ADR-070). 월드컵은 기업만 만든다(ROC-316, V15).
  *
  * <p>
- * 제목의 앞뒤 공백 정리와 1~30자·설명 40자 검사, 후보 8개 검사, 기업 월드컵 후보가 자사 상품인지 확인은 만드는 서비스가 한다.
- * DB는 길이와 (주최자 종류, 기업)·(상태, 닫은 시각) 짝만 막는다(V13).
+ * 제목의 앞뒤 공백 정리와 1~30자·설명 40자 검사, 후보 8개 검사, 후보가 자사 상품인지 확인은 만드는 서비스가 한다.
+ * DB는 길이, 기업 필수(NOT NULL·외래 키), (상태, 닫은 시각) 짝만 막는다(V13·V15).
  */
 @Entity
 @Table(name = "worldCup")
 public class WorldCup {
-
-	public static final String ORGANIZER_OPERATOR = "operator";
-
-	public static final String ORGANIZER_COMPANY = "company";
 
 	public static final String STATUS_OPEN = "open";
 
@@ -40,10 +37,6 @@ public class WorldCup {
 	private String description;
 
 	@Column(nullable = false, updatable = false)
-	private String organizerType;
-
-	// 기업 월드컵만. 운영자 월드컵은 NULL
-	@Column(updatable = false)
 	private UUID companyId;
 
 	@Column(nullable = false)
@@ -60,22 +53,16 @@ public class WorldCup {
 	protected WorldCup() {
 	}
 
-	private WorldCup(String title, String description, String organizerType, UUID companyId) {
+	private WorldCup(String title, String description, UUID companyId) {
 		this.title = title;
 		this.description = description;
-		this.organizerType = organizerType;
-		this.companyId = companyId;
+		this.companyId = Objects.requireNonNull(companyId, "월드컵은 기업만 만든다: companyId가 필요하다");
 		this.status = STATUS_OPEN;
-	}
-
-	/** 운영자 월드컵. 기업 ID는 없다. */
-	public static WorldCup byOperator(String title, String description) {
-		return new WorldCup(title, description, ORGANIZER_OPERATOR, null);
 	}
 
 	/** 기업 월드컵. 토큰의 기업 ID로 만든다. */
 	public static WorldCup byCompany(String title, String description, UUID companyId) {
-		return new WorldCup(title, description, ORGANIZER_COMPANY, companyId);
+		return new WorldCup(title, description, companyId);
 	}
 
 	public UUID getId() {
@@ -88,10 +75,6 @@ public class WorldCup {
 
 	public String getDescription() {
 		return this.description;
-	}
-
-	public String getOrganizerType() {
-		return this.organizerType;
 	}
 
 	public UUID getCompanyId() {

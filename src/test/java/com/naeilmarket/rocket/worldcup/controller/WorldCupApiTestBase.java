@@ -190,16 +190,11 @@ abstract class WorldCupApiTestBase {
 		return insertWorldCup(company.id(), title, "closed", BASE_TIME.plusSeconds(secondsAfterBase), closedAt);
 	}
 
-	/** 운영자 월드컵(기업 없음). */
-	protected UUID operatorWorldCup(String title, int secondsAfterBase) {
-		return insertWorldCup(null, title, "open", BASE_TIME.plusSeconds(secondsAfterBase), null);
-	}
-
 	private UUID insertWorldCup(UUID companyId, String title, String status, Instant createdAt, Instant closedAt) {
 		return this.jdbc.queryForObject("""
-				insert into "worldCup" (title, "organizerType", "companyId", status, "createdAt", "closedAt")
-				values (?, ?, ?, ?, ?, ?) returning id
-				""", UUID.class, title, (companyId != null) ? "company" : "operator", companyId, status,
+				insert into "worldCup" (title, "companyId", status, "createdAt", "closedAt")
+				values (?, ?, ?, ?, ?) returning id
+				""", UUID.class, title, companyId, status,
 				OffsetDateTime.ofInstant(createdAt, ZoneOffset.UTC),
 				(closedAt != null) ? OffsetDateTime.ofInstant(closedAt, ZoneOffset.UTC) : null);
 	}

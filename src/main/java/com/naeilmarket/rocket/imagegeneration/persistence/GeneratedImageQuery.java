@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
  * 대상 = {@code imageType = 'generated'} 이고 {@code createdAt}이 기준 시각 이전(같은 시각 포함)이며, 어떤
  * {@code "productRevision"."mainProductImageId"}·{@code product."mainProductImageId"}도 가리키지 않는 이미지. 두 표 외에
  * {@code "productImage"}를 가리키는 곳은 {@code "productImageGeneration"}뿐이고 그쪽은 {@code on delete set null}이라 막지 않는다(스키마의
- * 외래 키로 확인: V1 {@code product}·{@code productRevision}, V15 생성 기록).
+ * 외래 키로 확인: V1 {@code product}·{@code productRevision}, V16 생성 기록).
  */
 @Component
 public class GeneratedImageQuery {
