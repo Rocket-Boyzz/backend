@@ -21,8 +21,8 @@
 {
   "completedCount": 8,
   "items": [
-    { "rank": 1, "product": { "id": "…", "name": "바삭 김부각", "imageUrl": "https://…/product-images/….png" }, "winCount": 3, "winRate": 37.5 },
-    { "rank": 2, "product": { "id": "…", "name": "고소 누룽지칩", "imageUrl": "…" }, "winCount": 3, "winRate": 37.5 },
+    { "rank": 1, "product": { "id": "…", "name": "고소 누룽지칩", "imageUrl": "https://…/product-images/….png" }, "winCount": 3, "winRate": 37.5 },
+    { "rank": 2, "product": { "id": "…", "name": "바삭 김부각", "imageUrl": "…" }, "winCount": 3, "winRate": 37.5 },
     { "rank": 3, "product": { "id": "…", "name": "달콤 고구마말랭이", "imageUrl": "…" }, "winCount": 1, "winRate": 12.5 },
     { "rank": 4, "product": { "id": "…", "name": "쫄깃 육포", "imageUrl": "…" }, "winCount": 1, "winRate": 12.5 },
     { "rank": 5, "product": { "id": "…", "name": "담백 쌀과자", "imageUrl": "…" }, "winCount": 0, "winRate": 0.0 }
@@ -87,3 +87,4 @@
 - 운영자는 소비자 랭킹을 볼 수 없다(403 `CONSUMER_ONLY`). 기업 랭킹도 운영자가 열 수 없다(403 `FORBIDDEN`). 운영자 월드컵 API(ROC-298·299)가 운영자 랭킹을 만들지는 그 작업에서 정한다.
 - 조회는 소비자 상태(탈퇴)를 보지 않는다. 탈퇴한 소비자가 남은 토큰으로 랭킹을 볼 수 있다(대진 조회와 같다).
 - 이름 순이 문자 코드 순이라 영문 대소문자·기호가 섞인 이름은 사전순과 다르게 보일 수 있다. 팀이 가나다·대소문자 무시 순서를 원하면 정렬을 자바(`Collator`)로 옮기거나 정규화한 이름 컬럼이 필요하다.
+- 상품 이름이 NFC(조합형 한글)라고 가정한다. NFD(자모 분리)·호환 자모 이름은 문자 코드 순이 가나다 순과 달라지지만, 이름 입력은 정규화하지 않는다(랭킹은 저장된 이름을 그대로 비교한다).

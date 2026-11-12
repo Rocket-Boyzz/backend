@@ -12,7 +12,7 @@ import com.naeilmarket.rocket.worldcup.dto.WorldCupRankingProduct;
 
 /**
  * 월드컵 후보별 우승 수를 SQL 한 번으로 집계한다(ROC-290). 후보를 기준으로 우승 결과를 left join하므로 우승이 한 번도 없는 후보도
- * 0으로 나오고, 후보마다 따로 세지 않는다(N+1 없음). 주최자·기업 정보는 읽지도 않는다(BR-003).
+ * 0으로 나오고, 후보마다 따로 세지 않는다(N+1 없음). 주최자·기업 정보는 응답에 싣지 않는다(BR-003).
  */
 @Repository
 public class WorldCupRankingQuery {

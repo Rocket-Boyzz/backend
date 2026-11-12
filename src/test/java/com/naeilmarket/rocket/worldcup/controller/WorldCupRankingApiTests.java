@@ -149,18 +149,20 @@ class WorldCupRankingApiTests extends WorldCupApiTestBase {
 	@DisplayName("ROC-290: 이름 순서는 DB 언어 설정과 무관한 문자 코드 순이고, 이름까지 같으면 상품 id 오름차순이다")
 	void nameOrderIsCodeOrderAndIdBreaksFinalTie() throws Exception {
 		Company company = company();
-		Cup cup = cup(company, "open", "나상품", "가상품", "a상품", "A상품", "1상품", "같은이름", "같은이름", "다상품");
+		// 이름이 같은 두 후보(5번·6번)의 id를 고정하고 큰 id를 먼저 insert한다. p.id 정렬이 없으면 insert 순서(큰 id 먼저)로
+		// 나와 아래 단언이 실패한다. uuid는 부호 없는 바이트 순으로 비교한다(ffffffff… > 11111111…).
+		UUID larger = UUID.fromString("ffffffff-ffff-4fff-8fff-ffffffffffff");
+		UUID smaller = UUID.fromString("11111111-1111-4111-8111-111111111111");
+		List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+				UUID.randomUUID(), larger, smaller, UUID.randomUUID());
+		Cup cup = cup(company, "open", ids, "나상품", "가상품", "a상품", "A상품", "1상품", "같은이름", "같은이름", "다상품");
 
 		String body = body(consumerRanking(cup.id().toString()).andExpect(status().isOk()).andReturn());
 
 		assertThat((List<String>) JsonPath.read(body, "$.items[*].product.name")).containsExactly("1상품", "A상품", "a상품",
 				"가상품", "같은이름", "같은이름", "나상품", "다상품");
-		// DB의 uuid 순서는 부호 없는 바이트 순이다. UUID.compareTo는 부호 있는 비교라 소문자 16진 문자열로 비교한다.
-		List<String> sameName = new ArrayList<>(
-				List.of(cup.products().get(5).toString(), cup.products().get(6).toString()));
-		sameName.sort(null);
-		assertThat(JsonPath.<String>read(body, "$.items[4].product.id")).isEqualTo(sameName.get(0));
-		assertThat(JsonPath.<String>read(body, "$.items[5].product.id")).isEqualTo(sameName.get(1));
+		assertThat(JsonPath.<String>read(body, "$.items[4].product.id")).isEqualTo(smaller.toString());
+		assertThat(JsonPath.<String>read(body, "$.items[5].product.id")).isEqualTo(larger.toString());
 	}
 
 	@Test
@@ -530,6 +532,21 @@ class WorldCupRankingApiTests extends WorldCupApiTestBase {
 	 * 순서(0~7)대로 붙고 {@link Cup#win}의 인덱스도 같은 순서다.
 	 */
 	private Cup cup(Company company, String status, String... names) {
+		return cup(company, status, null, names);
+	}
+
+	/**
+	 * {@link #cup(Company, String, String...)}와 같고 상품 id를 후보 순서대로 지정한다(후보 순서가 곧 insert 순서다).
+	 * @param ids 후보 8개의 상품 id. {@code null}이면 무작위
+	 * @throws IllegalArgumentException 이름이 0개(기본 이름)도 8개도 아니거나 id가 8개가 아닐 때
+	 */
+	private Cup cup(Company company, String status, List<UUID> ids, String... names) {
+		if (names.length != 0 && names.length != 8) {
+			throw new IllegalArgumentException("후보 이름은 8개여야 합니다: " + names.length);
+		}
+		if (ids != null && ids.size() != 8) {
+			throw new IllegalArgumentException("후보 id는 8개여야 합니다: " + ids.size());
+		}
 		List<String> candidateNames = new ArrayList<>();
 		for (int i = 0; i < 8; i++) {
 			candidateNames.add((names.length == 8) ? names[i] : "후보-" + i + "-" + UUID.randomUUID());
@@ -538,7 +555,8 @@ class WorldCupRankingApiTests extends WorldCupApiTestBase {
 				: worldCup(company, "진행 중 월드컵", 0);
 		List<UUID> products = new ArrayList<>();
 		for (int i = 0; i < 8; i++) {
-			UUID productId = upcoming(company, candidateNames.get(i), i);
+			UUID productId = upcomingWithId(company, (ids != null) ? ids.get(i) : UUID.randomUUID(),
+					candidateNames.get(i), i);
 			addCandidate(cupId, productId);
 			products.add(productId);
 		}
