@@ -88,6 +88,16 @@ public enum ImageFormat {
 		return Arrays.stream(values()).filter((format) -> format.matches(head, tail, length)).findFirst();
 	}
 
+	/**
+	 * 이미 메모리에 있는 전체 내용을 같은 규칙으로 판정한다. 파일을 스트림으로 받는 업로드와 달리 AI 서버가 base64로 보낸 생성 이미지처럼
+	 * 내용이 전부 메모리에 있을 때 쓴다(ROC-303).
+	 */
+	public static Optional<ImageFormat> detect(byte[] content) {
+		byte[] head = Arrays.copyOf(content, Math.min(content.length, HEAD_BYTES));
+		byte[] tail = Arrays.copyOfRange(content, Math.max(0, content.length - TAIL_BYTES), content.length);
+		return detect(head, tail, content.length);
+	}
+
 	private static boolean startsWith(byte[] content, int offset, int... expected) {
 		if (content.length < offset + expected.length) {
 			return false;
