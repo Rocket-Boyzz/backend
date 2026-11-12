@@ -147,7 +147,7 @@ class ConsumerWorldCupApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-288: 후보 상품이 내려가(hidden) 있어도 월드컵은 목록에 그대로 나온다(ROC-299 전까지)")
+	@DisplayName("ROC-288: 후보 상품이 내려가(hidden) 있어도 월드컵은 목록에 그대로 나온다(조회는 상품 상태를 보지 않는다. 내릴 때 닫는 것은 ROC-299)")
 	void worldCupWithHiddenCandidateIsStillListed() throws Exception {
 		Company company = company();
 		UUID cupId = worldCup(company, "후보가 내려간 월드컵", 0);
@@ -368,7 +368,7 @@ class ConsumerWorldCupApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-288: 후보 상품이 내려가(hidden) 있어도 8개를 그대로 준다(ROC-299가 월드컵을 닫아 해결한다)")
+	@DisplayName("ROC-288: 후보 상품이 내려가(hidden) 있어도 8개를 그대로 준다(내릴 때 월드컵을 닫는 것은 ROC-299이고 조회는 상품 상태를 보지 않는다)")
 	void hiddenCandidateIsStillShown() throws Exception {
 		Company company = company();
 		UUID cupId = worldCup(company, "후보가 내려간 월드컵", 0);

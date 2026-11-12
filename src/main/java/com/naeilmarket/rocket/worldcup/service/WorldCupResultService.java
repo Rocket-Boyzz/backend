@@ -42,8 +42,8 @@ import com.naeilmarket.rocket.worldcup.service.WorldCupResultRequest.Validated;
  *
  * <p>
  * 소비자·연령대·성별은 토큰의 소비자 계정에서 채우고 받은 시각({@code receivedAt})은 DB 기본값이다. 클라이언트가 같은 이름의 값을
- * 보내도 읽지 않는다. 후보 상품이 내려가(hidden) 있어도 월드컵이 열려 있고 후보이면 받는다. {@code behaviorEvent}는 건드리지
- * 않는다(BR-012).
+ * 보내도 읽지 않는다. 후보 상품이 내려가(hidden) 있어도 월드컵이 열려 있고 후보이면 받는다(상품을 내릴 때 그 월드컵을 닫으므로 보통은 생기지
+ * 않는 상태다, {@link WorldCupAutoClose}). {@code behaviorEvent}는 건드리지 않는다(BR-012).
  */
 @Service
 public class WorldCupResultService {

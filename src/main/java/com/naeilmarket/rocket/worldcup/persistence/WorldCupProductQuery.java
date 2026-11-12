@@ -78,6 +78,13 @@ public class WorldCupProductQuery {
 
 	/**
 	 * 후보 검증에 쓸 상품 행. 없는 ID는 결과에 없다. 상태(listed·hidden)와 상관없이 읽는다.
+	 *
+	 * <p>
+	 * <b>상품 행을 {@code FOR SHARE}로 잠그고 id 순으로 읽는다</b>(ROC-299). 상품을 내리는 요청은 상품 행을 {@code FOR NO KEY UPDATE}로
+	 * 잠그므로, 이 읽기가 "진열 중"이라고 본 상품은 이 트랜잭션이 끝나기 전에는 내려가지 않는다. 내리는 요청이 먼저였다면 그 커밋을
+	 * 기다렸다가 내려간 상태를 읽어 후보로 쓰지 못한다. 잠그지 않으면 월드컵을 만드는 중에 상품이 내려가, 내리는 요청이 아직 보이지 않는
+	 * 새 후보를 닫지 못한 채 내려간 상품이 든 열린 월드컵이 커밋된다. 잠금 순서는 상품 행 → (새로 만드는 월드컵·후보 행)이고, 상품 행끼리는
+	 * id 오름차순이다. 반드시 트랜잭션 안에서 불러야 한다.
 	 */
 	public Map<UUID, ProductRow> findProducts(Collection<UUID> ids) {
 		if (ids.isEmpty()) {
@@ -85,7 +92,8 @@ public class WorldCupProductQuery {
 		}
 		List<ProductRow> rows = this.jdbc.query("""
 				select id, "productType", "companyId", status from product where id in (:ids)
-				""", new MapSqlParameterSource("ids", ids),
+				order by id
+				for share""", new MapSqlParameterSource("ids", ids),
 				(rs, rowNum) -> new ProductRow(rs.getObject("id", UUID.class), rs.getString("productType"),
 						rs.getObject("companyId", UUID.class), rs.getString("status")));
 		Map<UUID, ProductRow> byId = new HashMap<>();

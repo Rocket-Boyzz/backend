@@ -119,8 +119,10 @@ public class CompanyWorldCupService {
 
 	/**
 	 * 본문·후보를 검사하고 월드컵과 후보 8행을 저장한 뒤 월드컵 ID를 돌려준다. {@link IdempotencyService#execute}의 action이라
-	 * 기존 행을 잠그지 않는다(상품은 잠금 없는 SELECT로 읽는다, 잠금 순서 규칙). 상품이 이 검사와 저장 사이에 내려가도 허용한다: 진열 상태는
-	 * 읽은 시점 기준이고 내려간 상품이 든 월드컵은 ROC-299가 다룬다.
+	 * 기존 행을 새로 잠그지 않는 규칙에서 후보 상품 행의 {@code FOR SHARE} 읽기만 예외다(ROC-299): 상품 행을 잠근 채 같은 키의 멱등
+	 * 잠금을 기다리는 요청이 없어(상품 행을 잠그는 곳은 멱등 키를 쓰지 않는 상품 내리기뿐) 교착이 되지 않는다. 이 읽기 덕분에 만드는 중에 상품이 내려가는 일이 없다. 내리는 요청이
+	 * 먼저면 그 커밋을 기다려 내려간 상품을 거절하고, 만드는 요청이 먼저면 내리는 요청이 이 커밋을 기다려 새 월드컵도 닫는다
+	 * ({@link WorldCupAutoClose}).
 	 */
 	private UUID createWorldCup(UUID companyId, JsonNode body) {
 		WorldCupCreateRequest.Validated request = WorldCupCreateRequest.validate(body);

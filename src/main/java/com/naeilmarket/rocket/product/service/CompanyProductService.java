@@ -19,6 +19,7 @@ import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
 import com.naeilmarket.rocket.productdraft.entity.ProductDraft;
 import com.naeilmarket.rocket.productdraft.persistence.ProductDraftRepository;
+import com.naeilmarket.rocket.worldcup.service.WorldCupAutoClose;
 
 /**
  * 기업의 자사 상품 내리기(API 명세서 §7, FR-048, ADR-006, ADR 2026-11-02-product-hide). 기업은 진열 중인 자사 상품을 승인 없이 내릴
@@ -34,6 +35,9 @@ import com.naeilmarket.rocket.productdraft.persistence.ProductDraftRepository;
  * <li>행을 지우지 않는다. 내리기 전에 쌓인 행동 이벤트·가상 주문·지표는 그대로 남는다. 내린 뒤의 공개 조회·행동 이벤트·가상 주문은
  * 각 API가 {@code status = 'listed'}로 거른다(ShoppingProductQuery·BehaviorEventService·VirtualOrderStore).</li>
  * <li>다시 진열(hidden → listed)하지 않는다. 등록 건은 approved로 남아 수정본 저장·진열 요청도 계속 409 {@code PRODUCT_LISTED}다.</li>
+ * <li>그 상품이 후보인 진행 중 월드컵은 같은 트랜잭션에서 닫는다({@link WorldCupAutoClose}, ROC-299). 모인 우승 결과는 남는다. 이미 내린
+ * 상품을 다시 내려도 부르므로 열려 있는 채 남은 월드컵이 있으면 이때 닫힌다. 응답은 바뀌지 않는다. 상품을 내리는 새 경로를 만들면 그
+ * 경로도 같은 트랜잭션에서 이 서비스를 불러야 한다.</li>
  * </ul>
  */
 @Service
@@ -47,10 +51,14 @@ public class CompanyProductService {
 
 	private final JdbcTemplate jdbc;
 
-	public CompanyProductService(ProductRepository products, ProductDraftRepository drafts, JdbcTemplate jdbc) {
+	private final WorldCupAutoClose worldCupAutoClose;
+
+	public CompanyProductService(ProductRepository products, ProductDraftRepository drafts, JdbcTemplate jdbc,
+			WorldCupAutoClose worldCupAutoClose) {
 		this.products = products;
 		this.drafts = drafts;
 		this.jdbc = jdbc;
+		this.worldCupAutoClose = worldCupAutoClose;
 	}
 
 	/**
@@ -70,6 +78,8 @@ public class CompanyProductService {
 		if (!Product.STATUS_HIDDEN.equals(product.getStatus())) {
 			product.hide(databaseNow());
 		}
+		// 상품 행을 잠근 뒤 월드컵 행을 잠근다(잠금 순서). 이미 내린 상품이어도 부른다.
+		this.worldCupAutoClose.closeOpenContaining(product.getId());
 		UUID productDraftId = this.drafts.findByProductId(product.getId()).map(ProductDraft::getId).orElse(null);
 		return new HiddenProduct(product, productDraftId);
 	}
