@@ -112,6 +112,11 @@ class RoleAccessApiTests {
 				rule(HttpMethod.GET, "/api/v1/virtual-orders", CONSUMER, ErrorCode.CONSUMER_ONLY),
 				rule(HttpMethod.GET, "/api/v1/virtual-orders/" + ORDER_OF_B, CONSUMER, ErrorCode.CONSUMER_ONLY),
 				rule(HttpMethod.POST, "/api/v1/events", CONSUMER, ErrorCode.CONSUMER_ONLY),
+				rule(HttpMethod.GET, "/api/v1/world-cups", CONSUMER, ErrorCode.CONSUMER_ONLY),
+				rule(HttpMethod.GET, "/api/v1/world-cups/" + ID, CONSUMER, ErrorCode.CONSUMER_ONLY),
+				rule(HttpMethod.POST, "/api/v1/world-cups/" + ID + "/results", CONSUMER, ErrorCode.CONSUMER_ONLY),
+				rule(HttpMethod.POST, "/api/v1/company/world-cups", COMPANY),
+				rule(HttpMethod.POST, "/api/v1/company/world-cups/" + ID + "/close", COMPANY),
 				rule(HttpMethod.GET, "/api/v1/company/products/" + PRODUCT_OF_B + "/metrics", COMPANY),
 				rule(HttpMethod.POST, "/api/v1/company/products/" + ID + "/insights", COMPANY),
 				rule(HttpMethod.GET, "/api/v1/ai-jobs/" + ID, COMPANY),
@@ -357,6 +362,8 @@ class RoleAccessApiTests {
 				"/api/v1/operator/product-reviews/{id}/reject", "/api/v1/company/products",
 				"/api/v1/company/products/{id}", "/api/v1/company/products/{id}/insights", "/api/v1/products",
 				"/api/v1/products/{id}", "/api/v1/virtual-orders", "/api/v1/events", "/api/v1/ai-jobs/{jobId}",
+				"/api/v1/world-cups", "/api/v1/world-cups/{id}", "/api/v1/world-cups/{id}/results",
+				"/api/v1/company/world-cups", "/api/v1/company/world-cups/{id}/close",
 				"/api/v1/unlisted" })
 		Map<String, String> stub(HttpServletRequest request) {
 			return Map.of("stub", "ok", "path", request.getRequestURI());
