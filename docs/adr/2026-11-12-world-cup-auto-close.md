@@ -13,7 +13,7 @@
 ## 결정
 1. **구현 위치는 한 곳**: `com.naeilmarket.rocket.worldcup.service.WorldCupAutoClose.closeOpenContaining(productId)`. 상품을 내리는 쪽이 상품 상태를 바꾼 같은 트랜잭션 안에서 **명시적으로** 부른다. `@Transactional(propagation = MANDATORY)`라 트랜잭션 밖에서 부르면 오류이고(`IllegalTransactionStateException`), 내리기가 롤백되면 월드컵 닫기도 함께 롤백된다.
 2. **상품을 내리는 경로는 지금 하나**다: 기업의 자사 상품 내리기 `PATCH /company/products/{productId}` `{ "status": "hidden" }`(`CompanyProductService.hide` → `Product.hide`). 이 서비스가 `closeOpenContaining`을 부른다. 코드 전체를 찾은 결과(아래 "경로 조사")는 다른 경로가 없다. 새 경로(운영자 진열 중단, 기업 정지 시 일괄 내림, 배치 등)를 만들면 그 경로도 같은 트랜잭션에서 같은 서비스를 불러야 한다(`CompanyProductService`·`Product.hide`의 주석에 적었다).
-3. **닫는 방식**: 후보 행으로 이 상품이 후보인 **진행 중(`open`) 월드컵 전부**를 찾아(주최자 기업·다른 기업·운영자 모두, V13 `worldCupCandidate_productId_idx`) `status = 'closed'`, `closedAt = now()`를 **함께** 바꾼다(`worldCup_closedAt_check`). 월드컵 내리기(`CompanyWorldCupQuery.close`)와 같은 조건·값이다. 이미 닫힌 월드컵은 건드리지 않아 `closedAt`이 처음 값 그대로다. 같은 상품이 여러 월드컵의 후보이면 모두 닫는다.
+3. **닫는 방식**: 후보 행으로 이 상품이 후보인 **진행 중(`open`) 월드컵 전부**를 찾아(주최자 기업·다른 기업·운영자 모두, V13 `worldCupCandidate_productId_idx`) `status = 'closed'`, `closedAt = clock_timestamp()`를 **함께** 바꾼다(`worldCup_closedAt_check`). 닫는 조건은 월드컵 내리기(`CompanyWorldCupQuery.close`)와 같고, 닫은 시각만 다르다: 내리기의 `now()`는 트랜잭션 시작 시각이지만 여기서는 상품 `hiddenAt`(`clock_timestamp()`)과 같은 시계로 잠금을 기다린 뒤의 실제 닫은 시각을 기록해 `closedAt >= hiddenAt`이다. 이미 닫힌 월드컵은 건드리지 않아 `closedAt`이 처음 값 그대로다. 같은 상품이 여러 월드컵의 후보이면 모두 닫는다.
 4. **닫는 쿼리**: ① `select w.id … where w.status = 'open' and w.id in (후보 행) order by w.id for no key update of w`로 월드컵 행을 id 오름차순으로 잠그고 ② 잠근 id를 `update … where id in (…) and status = 'open'`으로 닫는다. 한 문장 `UPDATE … where id in (select …)`로 하지 않은 이유는 아래 "잠금 순서".
 5. **이미 내린 상품을 다시 내려도 부른다.** 상품 상태는 바뀌지 않지만(`hiddenAt`도 처음 값 그대로) 그 상품이 든 채 열려 있는 월드컵이 남아 있으면 이때 닫힌다. 남아 있는 월드컵이 없으면 쿼리 한 번이 0건으로 끝난다. 요청을 다시 보내면 "내린 상품이 든 열린 월드컵이 없다"는 상태로 수렴한다.
 6. **모인 결과는 보관하고 랭킹은 계속 보인다.** 후보 행·우승 결과는 지우지 않는다. 닫힌 월드컵의 랭킹은 소비자·기업 모두 200이다(ROC-290). 내려간 상품의 이름·이미지를 랭킹에서 가리지 않는다(랭킹은 후보 8개를 모두 보여 주고, 월드컵이 닫혀 있어 소비자 목록·대진에는 나오지 않는다).
@@ -36,10 +36,11 @@
 | 월드컵 내리기(기업) | 월드컵 행 1개(조건부 UPDATE) |
 
 - **월드컵 행을 쥔 채 상품 행을 잠그는 요청이 없다.** 결과 저장은 후보 행에 `KEY SHARE`만 걸고 후보 행은 상품 행을 갱신하지 않는다. 그래서 잠금 순서가 항상 상품 → 월드컵이고 교착 사이클이 생기지 않는다.
-- **결과 저장 ↔ 내리기**: `FOR SHARE`와 `FOR NO KEY UPDATE`는 서로 막는다. 저장 중인 월드컵은 내리기가 저장이 끝나기를 기다렸다가 닫고(저장이 먼저 커밋되어 `receivedAt`이 `closedAt`보다 앞선다), 내리는 중인 월드컵에 들어온 저장은 내리기가 끝나기를 기다린 뒤 닫힌 상태를 읽어 409 `WORLD_CUP_CLOSED`이고 저장되지 않는다. 결과 저장끼리는 공유 잠금이라 기다리지 않는다.
+- **결과 저장 ↔ 내리기**: `FOR SHARE`와 `FOR NO KEY UPDATE`는 서로 막는다. 저장 중인 월드컵은 내리기가 저장이 끝나기를 기다렸다가 닫고(저장이 먼저 커밋되고 `closedAt`은 기다린 뒤의 실제 시각(`clock_timestamp()`)이라 `receivedAt`이 `closedAt`보다 앞선다), 내리는 중인 월드컵에 들어온 저장은 내리기가 끝나기를 기다린 뒤 닫힌 상태를 읽어 409 `WORLD_CUP_CLOSED`이고 저장되지 않는다. 결과 저장끼리는 공유 잠금이라 기다리지 않는다.
 - **두 내리기가 같은 월드컵 여러 개에 걸릴 때**: 상품 A·B를 동시에 내리는 두 요청이 같은 월드컵 W1·W2를 서로 다른 순서로 잡으면 교착이 된다. 월드컵 행을 `order by id`로 잠가 두 요청이 같은 순서로 잡게 했다(단일 UPDATE는 행을 잠그는 순서가 계획에 달려 있다). 잠금이 풀린 뒤에는 `status = 'open'` 조건을 다시 보므로 다른 요청이 먼저 닫은 월드컵은 건너뛴다.
 - **등록 ↔ 내리기(경쟁)**: 등록이 후보 상품을 잠금 없이 읽으면 "진열 중"을 읽은 뒤 상품이 내려가고, 내리는 요청은 아직 커밋되지 않은 새 후보를 보지 못해 닫지 못한 채 **내려간 상품이 든 열린 월드컵**이 커밋된다(ROC-287 ADR이 ROC-299로 미룬 경합). 그래서 등록이 후보 상품 행을 `FOR SHARE`로 id 순으로 읽는다(`WorldCupProductQuery.findProducts`). 내리는 요청이 먼저면 등록이 그 커밋을 기다려 내려간 상품을 `PRODUCT_NOT_AVAILABLE`로 거절하고, 등록이 먼저면 내리는 요청이 등록 커밋을 기다린 뒤 새 월드컵도 닫는다. 두 방향을 모두 테스트가 고정한다.
 - **멱등 잠금 규칙과의 관계**: 멱등 서비스는 "action 안에서 기존 행을 새로 잠그지 않는다"를 요구한다(업무 행을 먼저 잡고 같은 키의 advisory lock을 기다리는 요청과의 교착 때문). 등록의 후보 상품 `FOR SHARE`는 action 안이지만, 상품 행을 advisory lock 전에 잠그고 같은 키를 기다리는 요청이 없다(상품 행을 잠그는 곳은 상품 내리기뿐이고 그것은 멱등 키를 쓰지 않는다). 그래서 이 규칙의 예외로 둔다.
+- 등록의 `FOR SHARE`는 기존 상품(`existing`) 행에도 걸린다. 지금 기존 상품을 갱신하는 경로는 없지만 생기면(예: 운영자 진열 중단) 그 갱신과 월드컵 등록이 같은 상품 행에서 서로 기다린다. 그 경로는 상품 행 → 월드컵 행 순서를 지키고 `WorldCupAutoClose`를 불러야 한다.
 - 등록이 `FOR SHARE`를 잡는 동안 같은 상품을 내리는 요청이 기다리는 시간은 등록 트랜잭션 한 번(수 ms)이다. 반대로 내리기가 커밋하기 전에 그 상품으로 등록하는 요청도 그만큼 기다린다.
 
 ## 고려한 대안
