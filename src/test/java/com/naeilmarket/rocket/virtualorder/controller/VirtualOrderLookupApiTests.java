@@ -91,7 +91,7 @@ class VirtualOrderLookupApiTests {
 		assertThat(JsonPath.<Map<String, Object>>read(json, "$")).containsOnlyKeys("id", "orderNo", "purchasePath",
 				"totalAmount", "payLabel", "items", "createdAt");
 		assertThat(JsonPath.<Map<String, Object>>read(json, "$.items[0]")).containsOnlyKeys("productId",
-				"productName", "presentedPrice", "quantity");
+				"productName", "presentedPrice", "quantity", "imageUrl", "productStatus");
 		assertThat((String) JsonPath.read(json, "$.id")).isEqualTo(orderId);
 		assertThat((String) JsonPath.read(json, "$.purchasePath")).isEqualTo("cart");
 		assertThat((Integer) JsonPath.read(json, "$.totalAmount")).isEqualTo(4_500 * 2 + 6_900);
@@ -361,7 +361,7 @@ class VirtualOrderLookupApiTests {
 	// ===== 스냅샷 유지 =====
 
 	@Test
-	@DisplayName("ROC-128: 주문 뒤 상품 이름·가격을 바꾸고 내려도(hidden) 상세·목록은 주문 당시 상품명·가격·수량 그대로다")
+	@DisplayName("ROC-128: 주문 뒤 상품 이름·가격을 바꾸고 내려도(hidden) 상세·목록은 주문 당시 상품명·가격·수량 그대로다(productStatus만 hidden, ROC-309)")
 	void snapshotSurvivesProductChanges() throws Exception {
 		UUID consumerId = insertConsumer("active");
 		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
@@ -373,13 +373,15 @@ class VirtualOrderLookupApiTests {
 				"update product set name = '보리차 리뉴얼', price = 9900, status = 'hidden', \"hiddenAt\" = now() where id = ?",
 				productId);
 
+		// 진열 상태(productStatus, ROC-309)만 지금 상품 값을 따른다.
+		String expected = placed.replace("\"productStatus\":\"listed\"", "\"productStatus\":\"hidden\"");
 		MvcResult detail = detail(consumerId, orderId);
-		assertThat(body(detail)).isEqualTo(placed);
+		assertThat(body(detail)).isEqualTo(expected);
 		assertThat((String) JsonPath.read(body(detail), "$.items[0].productName")).isEqualTo("보리차");
 		assertThat((Integer) JsonPath.read(body(detail), "$.items[0].presentedPrice")).isEqualTo(1_200);
 		assertThat((Integer) JsonPath.read(body(detail), "$.items[0].quantity")).isEqualTo(4);
 		assertThat((Integer) JsonPath.read(body(detail), "$.totalAmount")).isEqualTo(4_800);
-		Map<String, Object> placedOrder = JsonPath.read(placed, "$");
+		Map<String, Object> placedOrder = JsonPath.read(expected, "$");
 		assertThat(JsonPath.<List<Map<String, Object>>>read(body(list(consumerId, Map.of())), "$.items"))
 			.containsExactly(placedOrder);
 	}
