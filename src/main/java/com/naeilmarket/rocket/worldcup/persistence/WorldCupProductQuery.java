@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import com.naeilmarket.rocket.productimage.storage.ImageStorage;
+import com.naeilmarket.rocket.shopping.persistence.CategorySubtreeCondition;
 import com.naeilmarket.rocket.shopping.persistence.ShoppingProductCursor;
 import com.naeilmarket.rocket.shopping.search.SearchText;
 import com.naeilmarket.rocket.worldcup.dto.WorldCupCandidateItem;
@@ -39,13 +40,16 @@ public class WorldCupProductQuery {
 	 * 후보로 고를 수 있는 진열 중 상품을 listedAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset).
 	 * @param companyId 토큰의 기업 ID. {@code upcoming}이면 이 기업의 테스트 상품만, {@code existing}이면 쓰지 않는다
 	 * @param type {@code upcoming} 또는 {@code existing}(product.productType 값)
+	 * @param categoryId 이 카테고리와 그 아래 모든 하위 카테고리의 상품만(장보기 목록과 같은 규칙, {@link CategorySubtreeCondition}).
+	 * 없는 카테고리면 빈 목록. {@code null}이면 카테고리와 상관없이 전체
 	 * @param keyword {@link SearchText#normalize}를 거친 검색어. 상품명을 같은 규칙으로 바꾼 값에 부분 일치. {@code null}이면 전체
 	 * @param after 이 위치 다음부터. {@code null}이면 처음부터
 	 * @param limit 최대 행 수
 	 */
-	public List<Row> find(UUID companyId, String type, String keyword, ShoppingProductCursor after, int limit) {
+	public List<Row> find(UUID companyId, String type, Integer categoryId, String keyword,
+			ShoppingProductCursor after, int limit) {
 		StringBuilder sql = new StringBuilder("""
-				select p.id, p.name, p.price, p."unitLabel", p."productType", p."listedAt", i."storageKey"
+				select p.id, p.name, p.price, p."unitLabel", p."productType", p."categoryId", p."listedAt", i."storageKey"
 				from product p join "productImage" i on i.id = p."mainProductImageId"
 				where p.status = 'listed' and p."productType" = :type""");
 		MapSqlParameterSource params = new MapSqlParameterSource("type", type);
@@ -53,6 +57,9 @@ public class WorldCupProductQuery {
 			// 테스트 상품은 자사 것만. 기존 상품은 회사와 무관하다.
 			sql.append(" and p.\"companyId\" = :companyId");
 			params.addValue("companyId", companyId);
+		}
+		if (categoryId != null) {
+			CategorySubtreeCondition.append(sql, params, categoryId);
 		}
 		if (keyword != null) {
 			// 장보기 검색(ROC-284)의 이름 정규화와 같은 규칙(소문자, 공백 제거)으로 비교한다. 동의어·오타 교정은 쓰지 않는다.
@@ -72,7 +79,8 @@ public class WorldCupProductQuery {
 				(rs, rowNum) -> new Row(
 						new WorldCupCandidateItem(rs.getObject("id", UUID.class), rs.getString("name"),
 								rs.getInt("price"), rs.getString("unitLabel"),
-								this.imageStorage.publicUrl(rs.getString("storageKey")), rs.getString("productType")),
+								this.imageStorage.publicUrl(rs.getString("storageKey")), rs.getString("productType"),
+								rs.getInt("categoryId")),
 						rs.getObject("listedAt", OffsetDateTime.class).toInstant()));
 	}
 

@@ -27,6 +27,9 @@ import com.naeilmarket.rocket.worldcup.persistence.WorldCupProductQuery.Row;
  * 제한 없음)이다. 둘을 섞어 주지 않는다. 다른 기업의 테스트 상품은 어떤 경우에도 나오지 않는다.</li>
  * <li>확인 순서는 자사 상품 목록과 같다: 기업 아님 403 → 기업 계정 없음 401 → 정지 기업 403 {@code ACCOUNT_SUSPENDED} → 입력 오류 400
  * {@code INVALID_INPUT}(틀린 항목을 모두 {@code details.fields}에).</li>
+ * <li>{@code categoryId}(ROC-312)는 선택이다. 장보기 목록의 {@code categoryId}와 같은 규칙이다: 그 카테고리와 모든 하위
+ * 카테고리의 상품, 형식이 맞는데 없는 카테고리면 오류가 아니라 빈 목록, 빈 문자열은 생략과 같다. {@code type}·{@code keyword}와
+ * AND다.</li>
  * <li>정렬은 {@code listedAt} 내림차순, 같으면 {@code id} 내림차순이고 커서는 장보기 목록의 {@link ShoppingProductCursor}를 그대로
  * 쓴다(같은 키).</li>
  * </ul>
@@ -59,20 +62,30 @@ public class CompanyWorldCupCandidateService {
 	/**
 	 * 후보 목록. 쿼리 파라미터는 문자열 그대로 받아 여기서 검사한다.
 	 * @param type {@code upcoming} 또는 {@code existing}. 없거나 다른 값이면 오류
+	 * @param categoryId 정수(int 범위). 이 카테고리와 그 아래 모든 하위 카테고리의 상품만(장보기 목록과 같은 규칙). 없는 카테고리면
+	 * 빈 목록(장보기와 같다). 비어 있으면 전체
 	 * @param keyword 상품명 부분 일치(대소문자·띄어쓰기 무시). 앞뒤 공백을 지우고 비면 전체. NUL 문자가 있거나 50자(코드 포인트)를
-	 * 넘으면 오류
-	 * @param cursor 이전 응답의 nextCursor. 비어 있으면 처음부터
+	 * 넘으면 오류. {@code categoryId}와 AND
+	 * @param cursor 이전 응답의 nextCursor. 비어 있으면 처음부터. 필터를 바꾸면 처음부터 다시 조회해야 한다
 	 * @param size 1~100 정수. 비어 있으면 20
 	 * @throws BusinessException 401 {@code UNAUTHORIZED}, 403 {@code FORBIDDEN}, 403 {@code ACCOUNT_SUSPENDED}, 400
 	 * {@code INVALID_INPUT}
 	 */
 	@Transactional(readOnly = true)
-	public CandidatePage list(AuthenticatedAccount account, String type, String keyword, String cursor, String size) {
+	public CandidatePage list(AuthenticatedAccount account, String type, String categoryId, String keyword,
+			String cursor, String size) {
 		UUID companyId = this.guard.requireActive(account);
 
 		List<Map<String, String>> invalid = new ArrayList<>();
 		if (!TYPE_UPCOMING.equals(type) && !TYPE_EXISTING.equals(type)) {
 			invalid.add(field("type", "type은 upcoming 또는 existing으로 입력해 주세요."));
+		}
+		Integer categoryFilter = null;
+		if (!isBlank(categoryId)) {
+			categoryFilter = parseInt(categoryId.strip());
+			if (categoryFilter == null) {
+				invalid.add(field("categoryId", "categoryId는 정수로 입력해 주세요."));
+			}
 		}
 		String keywordFilter = isBlank(keyword) ? null : keyword.strip();
 		// PostgreSQL 문자열은 NUL(0x00)을 담을 수 없어 그대로 넘기면 DB 오류(500)가 난다. 입력 오류로 거부한다.
@@ -107,8 +120,8 @@ public class CompanyWorldCupCandidateService {
 		// 공백 문자뿐인 검색어(앞뒤 strip이 지우지 못하는 NBSP 등)는 검색어가 없는 것과 같다(장보기 검색과 같음).
 		String normalized = (keywordFilter != null) ? SearchText.normalize(keywordFilter) : "";
 		// 한 행 더 읽어 다음 페이지가 있는지 본다.
-		List<Row> rows = this.query.find(companyId, type, normalized.isEmpty() ? null : normalized, after,
-				pageSize + 1);
+		List<Row> rows = this.query.find(companyId, type, categoryFilter, normalized.isEmpty() ? null : normalized,
+				after, pageSize + 1);
 		if (rows.size() <= pageSize) {
 			return new CandidatePage(rows.stream().map(Row::item).toList(), null);
 		}

@@ -52,13 +52,7 @@ public class ShoppingProductQuery {
 				where p.status = 'listed'""");
 		MapSqlParameterSource params = new MapSqlParameterSource();
 		if (categoryId != null) {
-			// 스키마가 트리 깊이·상품의 카테고리 depth를 강제하지 않아 3단계 조인 대신 재귀로 하위를 모은다.
-			// union(중복 제거)이라 잘못된 순환 데이터가 있어도 끝난다. 없는 카테고리면 빈 집합이다.
-			sql.append(" and p.\"categoryId\" in (with recursive subtree(id) as ("
-					+ "select id from category where id = :categoryId"
-					+ " union select c.id from category c join subtree s on c.\"parentCategoryId\" = s.id)"
-					+ " select id from subtree)");
-			params.addValue("categoryId", categoryId);
+			CategorySubtreeCondition.append(sql, params, categoryId);
 		}
 		if (terms != null) {
 			appendSearchCondition(sql, params, terms);
