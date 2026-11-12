@@ -56,7 +56,7 @@
    ./gradlew bootRun
    ```
 
-배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 소셜 로그인 키·`OAUTH_ALLOWED_REDIRECT_URIS`, 이미지 저장소는 `STORAGE_TYPE=s3`·`S3_BUCKET`·`S3_REGION`·`IMAGE_PUBLIC_BASE_URL`)를 넣습니다. 소셜 로그인 키는 없어도 기동하고, 키가 없는 제공자만 쓸 수 없습니다. S3 자격 증명은 IAM 역할을 권장합니다. `s3`인데 버킷·리전·공개 주소가 비어 있으면 기동하지 않습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
+배포 환경에서는 `.env` 대신 같은 이름의 환경변수(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 소셜 로그인 키·`OAUTH_ALLOWED_REDIRECT_URIS`, 이미지 저장소는 `STORAGE_TYPE=s3`·`S3_BUCKET`·`S3_REGION`·`IMAGE_PUBLIC_BASE_URL`)를 넣습니다. 소셜 로그인 키는 없어도 기동하고, 키가 없는 제공자만 쓸 수 없습니다. S3 자격 증명은 IAM 역할을 권장합니다. `s3`인데 버킷·리전·공개 주소가 비어 있으면 기동하지 않습니다. 접속 정보에는 기본값이 없어서 값이 없으면 기동하지 않습니다(`'url' must start with "jdbc"` 오류). DB 연결 풀(Hikari) 최대 크기는 환경변수가 아니라 `application.properties`의 `spring.datasource.hikari.maximum-pool-size=20`입니다(ROC-319, 기본값 10으로는 dev 부하 테스트에서 연결 대기가 쌓였고, RDS `max_connections` 79에 지금 약 19개를 쓰므로 20으로 올려도 여유가 있습니다). `JWT_SECRET`이 없거나 32바이트보다 짧아도 기동하지 않습니다.
 AI 서버 설정(`AI_BASE_URL`·`AI_SERVICE_TOKEN`)은 없어도 기동합니다. 주소가 있는데 http(s) 주소가 아니거나 토큰에 공백·제어 문자가 있으면 기동하지 않습니다.
 AI 작업 보관 설정(`rocket.ai.jobs.ttl`=24h, `rocket.ai.jobs.max-entries`=2000)은 환경변수가 아니라 `application.properties`의 임시값입니다(ROC-186, 공통 ADR-043 미정). 보관 기간이 0 이하이거나 최대 수가 1보다 작으면 기동하지 않습니다.
 
