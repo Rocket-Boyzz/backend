@@ -83,6 +83,40 @@ public class ConsumerWorldCupQuery {
 						this.imageStorage.publicUrl(rs.getString("storageKey"))));
 	}
 
+	/** 같은 id의 우승 결과가 이미 저장되어 있는지(월드컵·소비자·우승 상품과 상관없이 id만 본다, 공통 ADR-026). */
+	public boolean resultExists(UUID resultId) {
+		return Boolean.TRUE.equals(this.jdbc.queryForObject(
+				"select exists (select 1 from \"worldCupResult\" where id = :id)",
+				new MapSqlParameterSource("id", resultId), Boolean.class));
+	}
+
+	/**
+	 * 우승 결과를 저장하기 전에 볼 월드컵 상태와 우승 상품이 그 월드컵의 후보인지를 한 번에 읽는다(ROC-289). 월드컵이 없으면 빈 값이고,
+	 * 닫혔는지는 호출한 쪽이 {@link ResultTarget#open()}으로 본다. 후보 상품의 진열 상태는 보지 않는다.
+	 */
+	public Optional<ResultTarget> findResultTarget(UUID worldCupId, UUID winnerProductId) {
+		return this.jdbc.query("""
+				select w.status,
+				       exists (select 1 from "worldCupCandidate" c
+				               where c."worldCupId" = w.id and c."productId" = :winnerProductId) as "winnerIsCandidate"
+				from "worldCup" w where w.id = :worldCupId""",
+				new MapSqlParameterSource("worldCupId", worldCupId).addValue("winnerProductId", winnerProductId),
+				(rs, rowNum) -> new ResultTarget(rs.getString("status"), rs.getBoolean("winnerIsCandidate")))
+			.stream()
+			.findFirst();
+	}
+
+	/**
+	 * 월드컵 상태({@code open}·{@code closed})와 우승 상품이 그 월드컵의 후보인지.
+	 */
+	public record ResultTarget(String status, boolean winnerIsCandidate) {
+
+		public boolean open() {
+			return "open".equals(this.status);
+		}
+
+	}
+
 	/** 목록 항목과 커서를 만들 생성 시각. 생성 시각은 응답에 넣지 않는다. */
 	public record Row(ConsumerWorldCupItem item, Instant createdAt) {
 
