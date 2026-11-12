@@ -28,7 +28,7 @@ API 명세서 §3 [초안]은 영역별로 비회원·소비자·기업·운영�
   | `/operator/**` | 19~22 | 운영자 | `FORBIDDEN` |
   | `/company/**` | 23·24·31·32 | 기업 | `FORBIDDEN` |
   | `/products/**` | 25·26 | 소비자·운영자 | `FORBIDDEN` |
-  | `/virtual-orders/**`, `/events/**` | 27~30 | 소비자 | `CONSUMER_ONLY` |
+  | `/virtual-orders/**`, `/events/**`, `/world-cups/**`(월드컵 조회·결과 저장, ROC-288·289) | 27~30 | 소비자 | `CONSUMER_ONLY` |
   | `/ai-jobs/**` | 33 | 기업 | `FORBIDDEN` |
   | 그 밖의 경로 | - | 로그인한 모든 역할(인증만 확인) | - |
 
