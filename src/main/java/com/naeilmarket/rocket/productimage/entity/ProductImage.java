@@ -16,7 +16,7 @@ import org.springframework.data.domain.Persistable;
 
 /**
  * 상품 이미지("productImage"). 파일은 오브젝트 저장소에 두고 DB에는 경로·형식·크기만 둔다(ADR-020).
- * 기업 업로드는 {@link com.naeilmarket.rocket.productimage.service.ProductImageService}가 만든다. 한 번 저장한 행은 고치지 않는다(모든 컬럼 updatable=false).
+ * 기업 업로드는 {@link com.naeilmarket.rocket.productimage.service.ProductImageService}가, AI 생성 이미지(generated)는 대표 이미지 생성의 작업 조회 후처리({@code imagegeneration.service.ImageDraftResultHandler})가 만든다. 한 번 저장한 행은 고치지 않는다(모든 컬럼 updatable=false).
  * {@code @Immutable}(읽기 전용 엔티티)이면 INSERT 뒤 DB가 매긴 createdAt을 읽어 오지 못해(Hibernate 잠금 오류) 쓰지 않는다.
  *
  * <p>
@@ -29,6 +29,9 @@ public class ProductImage implements Persistable<UUID> {
 
 	/** 기업이 올린 이미지. 운영 제작 이미지는 {@code internal}(companyId NULL). */
 	static final String TYPE_UPLOAD = "upload";
+
+	/** 기업이 상품 정보로 AI에게 만들게 한 이미지(ROC-303). companyId는 요청 기업이다. */
+	static final String TYPE_GENERATED = "generated";
 
 	@Id
 	private UUID id;
@@ -69,6 +72,13 @@ public class ProductImage implements Persistable<UUID> {
 		image.mimeType = mimeType;
 		image.byteSize = byteSize;
 		image.isNew = true;
+		return image;
+	}
+
+	/** AI가 만든 이미지(대표 이미지 생성, ROC-303). 요청 기업의 자산이라 기존 소유 검사를 그대로 통과한다. */
+	public static ProductImage generated(UUID id, UUID companyId, String storageKey, String mimeType, int byteSize) {
+		ProductImage image = upload(id, companyId, storageKey, mimeType, byteSize);
+		image.imageType = TYPE_GENERATED;
 		return image;
 	}
 
