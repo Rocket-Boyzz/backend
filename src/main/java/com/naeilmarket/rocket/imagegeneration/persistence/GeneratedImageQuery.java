@@ -1,0 +1,67 @@
+package com.naeilmarket.rocket.imagegeneration.persistence;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+/**
+ * 적용하지 않은 생성 이미지 정리 대상의 조회·삭제(ROC-303, ai ADR 2026-11-12 대표 이미지 생성 §5).
+ *
+ * <p>
+ * 대상 = {@code imageType = 'generated'} 이고 {@code createdAt}이 기준 시각 이전(같은 시각 포함)이며, 어떤
+ * {@code "productRevision"."mainProductImageId"}·{@code product."mainProductImageId"}도 가리키지 않는 이미지. 두 표 외에
+ * {@code "productImage"}를 가리키는 곳은 {@code "productImageGeneration"}뿐이고 그쪽은 {@code on delete set null}이라 막지 않는다(스키마의
+ * 외래 키로 확인: V1 {@code product}·{@code productRevision}, V13 생성 기록).
+ */
+@Component
+public class GeneratedImageQuery {
+
+	/** 대상 조건. 후보 조회와 삭제 직전 확인이 같은 조건을 쓴다. */
+	private static final String TARGET = "i.\"imageType\" = 'generated' and i.\"createdAt\" <= ? "
+			+ "and not exists (select 1 from \"productRevision\" r where r.\"mainProductImageId\" = i.id) "
+			+ "and not exists (select 1 from product p where p.\"mainProductImageId\" = i.id)";
+
+	private final JdbcTemplate jdbc;
+
+	public GeneratedImageQuery(JdbcTemplate jdbc) {
+		this.jdbc = jdbc;
+	}
+
+	/** 정리 대상 이미지 ID(오래된 순). */
+	public List<UUID> findTargetIds(Instant createdAtOrBefore, int limit) {
+		return this.jdbc.queryForList("select i.id from \"productImage\" i where " + TARGET
+				+ " order by i.\"createdAt\", i.id limit ?", UUID.class, utc(createdAtOrBefore), limit);
+	}
+
+	/**
+	 * 이 이미지가 지금도 정리 대상이면 행을 잠그고({@code for update}) 저장소 경로를 돌려준다. 잠겨 있는 동안 다른 트랜잭션이 이 이미지를
+	 * 수정본·상품에서 가리키려 하면(외래 키 확인이 행 잠금을 요구한다) 이 트랜잭션이 끝날 때까지 기다린다. 그래서 파일을 지운 뒤에 다른 곳이 이
+	 * 이미지를 가리키게 되는 일이 없다. 반드시 트랜잭션 안에서 부른다.
+	 * @return 저장소 경로. 대상이 아니거나 이미 없으면 비어 있다
+	 */
+	public Optional<String> lockTarget(UUID imageId, Instant createdAtOrBefore) {
+		return this.jdbc
+			.queryForList("select i.\"storageKey\" from \"productImage\" i where i.id = ? and " + TARGET
+					+ " for update of i", String.class, imageId, utc(createdAtOrBefore))
+			.stream()
+			.findFirst();
+	}
+
+	/** 이미지 행을 지운다. 생성 기록의 {@code productImageId}는 DB가 NULL로 만든다. */
+	public int deleteImage(UUID imageId) {
+		return this.jdbc.update("delete from \"productImage\" where id = ?", imageId);
+	}
+
+	/** timestamptz 정밀도(마이크로초)로 자른 UTC 시각. */
+	private static OffsetDateTime utc(Instant instant) {
+		return OffsetDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
+	}
+
+}
