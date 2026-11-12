@@ -629,6 +629,29 @@ class AiServerClientTests {
 		assertThat(client(TOKEN).getJob(JOB_ID, REQUEST_ID).result().stringValue()).hasSize(512 * 1024);
 	}
 
+	@Test
+	@DisplayName("ROC-303: 호출마다 응답 상한을 넘겨 올릴 수 있다. 기본(1MiB)보다 큰 응답을 그 상한 안에서 읽고, 상한을 넘으면 503이며 WARN 로그에는 상한만 남기고 본문은 남기지 않는다")
+	void perCallResponseLimit(CapturedOutput output) {
+		String head = "{\"jobId\":\"" + JOB_ID + "\",\"type\":\"image_draft\",\"status\":\"COMPLETED\",\"result\":\"";
+		int limit = 4 * 1024 * 1024;
+		this.ai.respond("GET", JOB_PATH, 200, head + "x".repeat(2 * 1024 * 1024) + "\"}");
+		assertThat(client(TOKEN).getJob(JOB_ID, REQUEST_ID, limit).result().stringValue()).hasSize(2 * 1024 * 1024);
+		// 호출마다 상한을 주지 않으면 지금까지처럼 1MiB다.
+		expectUnavailable(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID));
+
+		this.ai.respond("GET", JOB_PATH, 200, head + "SECRETBODY" + "x".repeat(limit) + "\"}");
+		expectUnavailable(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID, limit));
+		assertThat(output.getAll()).contains("operation=getJob").contains("limitBytes=" + limit).doesNotContain("SECRETBODY");
+	}
+
+	@Test
+	@DisplayName("ROC-303: 호출마다 주는 응답 상한은 1 이상이어야 한다")
+	void perCallResponseLimitMustBePositive() {
+		org.assertj.core.api.Assertions
+			.assertThatThrownBy(() -> client(TOKEN).getJob(JOB_ID, REQUEST_ID, 0))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
 	// ---- 전달하는 오류의 message·details 제한 ----
 
 	@Test

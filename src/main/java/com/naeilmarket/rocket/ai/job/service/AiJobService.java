@@ -159,9 +159,13 @@ public class AiJobService {
 	 * @throws ForwardedErrorException AI가 공통 오류 형식으로 준 오류(404 {@code JOB_NOT_FOUND} 제외)
 	 */
 	public StoredAiJob refresh(StoredAiJob job, String requestId) {
+		AiJobProgressHandler handler = this.handlers.get(job.type());
+		// 종류마다 응답 본문 상한이 다를 수 있다(이미지 base64를 주는 종류는 더 크다). 핸들러가 없으면 기본 상한이다.
+		int maxResponseBytes = (handler != null) ? handler.maxResponseBytes()
+				: AiServerClient.DEFAULT_MAX_RESPONSE_BYTES;
 		AiJob ai;
 		try {
-			ai = this.client.getJob(job.jobId(), requestId);
+			ai = this.client.getJob(job.jobId(), requestId, maxResponseBytes);
 		}
 		catch (ForwardedErrorException ex) {
 			if (ex.getStatus().value() == 404 && AI_JOB_NOT_FOUND.equals(ex.getCode())) {
@@ -173,7 +177,6 @@ public class AiJobService {
 			}
 			throw ex;
 		}
-		AiJobProgressHandler handler = this.handlers.get(job.type());
 		AiJob toStore = (handler != null) ? handler.beforeStore(job, ai) : ai;
 		Update update = this.store.apply(job.jobId(), toStore).orElseThrow(AiJobService::notFound);
 		AiJobLog.updatedIfChanged(update.previousStatus(), update.previousTraceId(), update.job(),

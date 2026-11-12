@@ -304,6 +304,80 @@ class ImageDraftCompletionApiTests extends ImageGenerationApiTestBase {
 		assertThat(generationRow(jobId).get("status")).isEqualTo("requested");
 	}
 
+	// ===== 큰 응답 =====
+
+	@Test
+	@DisplayName("ROC-303: AI 응답이 기본 상한(1MiB)을 넘는 큰 이미지(base64 약 1.6MB)도 image_draft 작업 조회에서 정상 저장한다")
+	void largeImageOverDefaultResponseLimitIsStored() throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		byte[] image = TestImages.webp(1_200_000);
+		String base64 = Base64.getEncoder().encodeToString(image);
+		assertThat(base64.length()).isGreaterThan(1024 * 1024);
+		aiCompleted(jobId, base64, "package", "{\"result\":\"pass\",\"reasons\":[]}");
+
+		MvcResult result = poll(f.companyId(), jobId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("COMPLETED"))
+			.andReturn();
+
+		String body = result.getResponse().getContentAsString();
+		assertThat(body).doesNotContain("base64");
+		UUID imageId = UUID.fromString(JsonPath.read(body, "$.result.image.id"));
+		assertThat(this.storage.files.get("product-images/" + imageId + ".webp")).isEqualTo(image);
+		assertThat(this.jdbc.queryForObject("select \"byteSize\" from \"productImage\" where id = ?", Integer.class,
+				imageId))
+			.isEqualTo(image.length);
+	}
+
+	@Test
+	@DisplayName("ROC-303: 업로드 최대 크기(5MB)보다 조금 큰 이미지는 응답은 읽되 저장하지 않고 FAILED(UPLOAD_FAILED)로 보인다")
+	void imageOverMaxBytesButWithinResponseLimitFails() throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		byte[] image = TestImages.webp(5 * 1024 * 1024 + 1024);
+		aiCompleted(jobId, Base64.getEncoder().encodeToString(image), "package", "{\"result\":\"pass\",\"reasons\":[]}");
+
+		poll(f.companyId(), jobId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("FAILED"))
+			.andExpect(jsonPath("$.error.code").value("UPLOAD_FAILED"));
+
+		assertThat(this.storage.putKeys).isEmpty();
+		assertThat(generationRow(jobId).get("status")).isEqualTo("failed");
+	}
+
+	@Test
+	@DisplayName("ROC-303: 응답이 image_draft의 상한(5MB의 base64 + 여유)도 넘으면 503 AI_UNAVAILABLE이고 크기만 담은 WARN을 남기며 작업은 진행 중으로 남는다")
+	void responseOverImageLimitIsUnavailable(CapturedOutput output) throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		byte[] image = TestImages.webp(6 * 1024 * 1024);
+		String base64 = Base64.getEncoder().encodeToString(image);
+		aiCompleted(jobId, base64, "package", "{\"result\":\"pass\",\"reasons\":[]}");
+
+		poll(f.companyId(), jobId).andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.error.code").value("AI_UNAVAILABLE"));
+
+		assertThat(output.getAll()).contains("operation=getJob").contains("limitBytes=").doesNotContain(base64.substring(0, 200));
+		assertThat(this.storage.putKeys).isEmpty();
+		assertThat(generationRow(jobId).get("status")).isEqualTo("requested");
+		assertThat(this.aiJobStore.find(jobId).orElseThrow().isActive()).isTrue();
+	}
+
+	@Test
+	@DisplayName("ROC-303: 다른 작업 종류(설명 초안)의 응답 상한은 그대로 1MiB다")
+	void otherTypesKeepOneMebibyteLimit() throws Exception {
+		UUID companyId = insertCompany();
+		String jobId = "ai-intro-" + UUID.randomUUID();
+		this.aiJobStore.add(jobId, "intro_draft", companyId, "intro_draft:" + jobId,
+				com.naeilmarket.rocket.ai.client.AiJobStatus.CREATED);
+		this.ai.respond("GET", "/ai/v1/jobs/" + jobId, 200, "{\"jobId\":\"" + jobId
+				+ "\",\"type\":\"intro_draft\",\"status\":\"COMPLETED\",\"result\":{\"description\":\""
+				+ "x".repeat(1_200_000) + "\"}}");
+
+		poll(companyId, jobId).andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.error.code").value("AI_UNAVAILABLE"));
+	}
+
 	// ===== 저장 실패 =====
 
 	@Test

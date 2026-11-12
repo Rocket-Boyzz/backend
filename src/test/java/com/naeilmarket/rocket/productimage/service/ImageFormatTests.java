@@ -97,6 +97,16 @@ class ImageFormatTests {
 		assertThat(ImageFormat.detect(TestImages.png(4096))).contains(ImageFormat.PNG);
 	}
 
+	@Test
+	@DisplayName("ROC-303: 크기를 맞춘 테스트용 WebP(JUNK 청크로 채움)도 WebP로 판정한다")
+	void sizedWebpIsValid() {
+		byte[] webp = TestImages.webp(2 * 1024 * 1024);
+
+		assertThat(webp).hasSize(2 * 1024 * 1024);
+		assertThat(ImageFormat.detect(webp)).contains(ImageFormat.WEBP);
+		assertThat(detect(webp)).contains(ImageFormat.WEBP);
+	}
+
 	// 서비스와 같이 앞·끝부분만 넘긴다.
 	private static Optional<ImageFormat> detect(byte[] file) {
 		byte[] head = Arrays.copyOf(file, Math.min(file.length, ImageFormat.HEAD_BYTES));

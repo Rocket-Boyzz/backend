@@ -77,6 +77,9 @@ class ImageDraftResultHandler implements AiJobProgressHandler {
 	/** AI 계약의 {@code check.reasons}: 브랜드 흔적·제목 밖 글자·제목 불일치·소품. */
 	private static final Set<String> CHECK_REASONS = Set.of("brand_trace", "extra_text", "title_mismatch", "props");
 
+	/** 이미지 값을 뺀 작업 응답 JSON(상태·추적 ID·style·check 등)에 주는 여유. */
+	static final int RESPONSE_OVERHEAD_BYTES = 64 * 1024;
+
 	private static final int LOCK_STRIPES = 64;
 
 	/** 보관소에 반영되기 전 처리 결과를 기억하는 수의 상한. 넘으면 가장 오래된 것부터 잊는다(이 경우에도 DB 기록으로 같은 결과를 만든다). */
@@ -123,6 +126,21 @@ class ImageDraftResultHandler implements AiJobProgressHandler {
 	@Override
 	public String type() {
 		return ImageGenerationService.TYPE;
+	}
+
+	/**
+	 * 작업 조회 응답에서 읽을 수 있는 최대 크기. 업로드 최대 크기({@code rocket.product-image.max-bytes})를 base64로 바꾼 길이에 JSON 여유
+	 * ({@value #RESPONSE_OVERHEAD_BYTES}바이트)를 더한 값이다. 이보다 크면 503 {@code AI_UNAVAILABLE}이고, 그 안이지만 최대 크기를 넘는
+	 * 이미지는 읽은 뒤 저장하지 않고 {@code UPLOAD_FAILED}로 실패시킨다.
+	 */
+	@Override
+	public int maxResponseBytes() {
+		return Math.toIntExact(base64Length(this.maxImageBytes) + RESPONSE_OVERHEAD_BYTES);
+	}
+
+	/** 바이트 수를 base64(패딩 포함, 3바이트 → 4글자)로 바꾼 길이. */
+	private static long base64Length(long bytes) {
+		return (bytes + 2) / 3 * 4;
 	}
 
 	@Override
@@ -299,7 +317,7 @@ class ImageDraftResultHandler implements AiJobProgressHandler {
 		}
 		String text = base64.stringValue();
 		// 최대 크기를 넘는 값은 풀지 않는다(메모리). base64는 3바이트를 4글자로 쓴다.
-		if (text.length() > (this.maxImageBytes / 3 + 1) * 4) {
+		if (text.length() > base64Length(this.maxImageBytes)) {
 			return Optional.empty();
 		}
 		byte[] bytes;

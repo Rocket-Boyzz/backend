@@ -37,6 +37,22 @@ public final class TestImages {
 	}
 
 	/**
+	 * 정확히 totalSize바이트(짝수)인 유효 구조 WebP. 1×1 VP8L 청크 뒤에 JUNK 청크를 덧붙이고 RIFF 길이를 맞춘다(ROC-303, 큰 생성 이미지 응답 확인용).
+	 */
+	public static byte[] webp(int totalSize) {
+		if (totalSize % 2 != 0 || totalSize < WEBP_1X1.length + 8) {
+			throw new IllegalArgumentException("size must be even and at least " + (WEBP_1X1.length + 8));
+		}
+		int junkPayload = totalSize - WEBP_1X1.length - 8;
+		ByteBuffer out = ByteBuffer.allocate(totalSize).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		out.put(WEBP_1X1);
+		out.putInt(4, totalSize - 8);
+		out.position(WEBP_1X1.length);
+		out.put("JUNK".getBytes(StandardCharsets.US_ASCII)).putInt(junkPayload);
+		return out.array();
+	}
+
+	/**
 	 * 정확히 size바이트인 유효 구조 PNG. IEND 앞에 tEXt 청크(CRC 포함)를 넣어 크기를 맞춘다.
 	 */
 	public static byte[] png(int size) {

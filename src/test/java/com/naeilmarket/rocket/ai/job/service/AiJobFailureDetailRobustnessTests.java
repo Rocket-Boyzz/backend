@@ -61,7 +61,7 @@ class AiJobFailureDetailRobustnessTests {
 				new AiProperties("http://127.0.0.1:1", "", Duration.ofSeconds(1), Duration.ofSeconds(1))) {
 
 			@Override
-			public AiJob getJob(String jobId, String requestId) {
+			public AiJob getJob(String jobId, String requestId, int maxResponseBytes) {
 				// 최상위 traceId·attempts가 있어 알림 줄은 details를 읽지 않는다. 원인 로그만 details를 읽다 예외가 난다.
 				return new AiJob(jobId, InsightFailureMapper.TYPE, AiJobStatus.FAILED, "run-9", 3, null,
 						new AiJobError("AI_UNAVAILABLE", "x", new ExplodingDetails()));
