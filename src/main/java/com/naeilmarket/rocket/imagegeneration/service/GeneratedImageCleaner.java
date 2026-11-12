@@ -9,6 +9,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,9 +24,10 @@ import com.naeilmarket.rocket.productimage.storage.ImageStorage;
  * <ul>
  * <li>대상: {@code imageType = generated}, 만든 지 24시간({@code rocket.image-generation.cleanup.min-age}) 이상, 어떤 수정본·상품의
  * {@code mainProductImageId}도 가리키지 않음({@link GeneratedImageQuery}). 업로드·운영 제작 이미지는 대상이 아니다.</li>
- * <li>순서: 저장소 파일을 지운 뒤 행을 지운다. 이미지마다 짧은 트랜잭션을 열어 행을 {@code for update}로 잠근 채 지워, 그 사이 다른 곳이 이 이미지를
- * 가리키게 되는 일을 막는다(막지 않으면 파일만 없어지고 행이 남는 이미지가 생긴다). 잠금을 잡은 채 저장소 삭제(S3 호출 상한 30초)를 기다린다. 한 시간에
- * 한 번 도는 작업이라 감수한다.</li>
+ * <li>순서: <b>행을 먼저 지우고</b>(같은 트랜잭션, 대상 조건을 그 문장에서 다시 평가) 지운 행이 있을 때만 저장소 파일을 지운다. 아직 커밋하지 않은 수정본 저장이
+ * 이미지를 가리키고 있으면 삭제는 그 트랜잭션을 기다리다 외래 키에 막히고(WARN, 건너뜀) 파일은 그대로다. 먼저 파일을 지우고 행을 지우면 이 경우 파일만
+ * 사라진 이미지를 수정본이 가리키게 된다. 파일 삭제가 실패하면 트랜잭션을 되돌려 행을 남긴다. 파일 삭제 뒤 커밋이 실패하면 파일만 없는 행이 남지만 가리키는
+ * 곳이 없는 이미지라 다음 실행이 다시 지운다. 저장소 삭제(S3 호출 상한 30초) 동안 DB 연결을 잡고 있다.</li>
  * <li>저장소 삭제가 실패하면 그 이미지의 행을 남기고(트랜잭션을 되돌린다) ERROR 로그를 남긴 뒤 다음 이미지로 넘어간다. 다음 실행이 다시 시도한다. 한 이미지의
  * 실패가 다른 이미지를 막지 않는다.</li>
  * <li>한 번에 {@value #BATCH_LIMIT}개까지만 본다(오래된 순). 남은 것은 다음 실행이 맡는다.</li>
@@ -73,6 +75,11 @@ public class GeneratedImageCleaner {
 					removed++;
 				}
 			}
+			catch (DataIntegrityViolationException ex) {
+				// 후보를 고른 뒤 수정본·상품이 이 이미지를 가리키게 됐다(외래 키가 막았다). 트랜잭션이 되돌려져 행과 파일이 그대로다.
+				logger.warn("A generated product image became referenced while being cleaned up; skipped it: imageId={}",
+						imageId);
+			}
 			catch (RuntimeException ex) {
 				// 행을 남기고(트랜잭션이 되돌려진다) 다음 실행에서 다시 시도한다.
 				logger.error("Failed to delete a generated product image; keeping the row to retry on the next run: imageId={}",
@@ -87,13 +94,14 @@ public class GeneratedImageCleaner {
 
 	private boolean removeOne(UUID imageId, Instant cutoff) {
 		return Boolean.TRUE.equals(this.transaction.execute((status) -> {
-			Optional<String> storageKey = this.query.lockTarget(imageId, cutoff);
+			// 행을 먼저 지운다. 대상 조건을 이 문장에서 다시 보고, 수정본이 가리키면 외래 키가 막는다.
+			Optional<String> storageKey = this.query.deleteIfTarget(imageId, cutoff);
 			if (storageKey.isEmpty()) {
-				// 후보를 고른 뒤 수정본·상품이 가리키게 됐거나 다른 실행이 먼저 지웠다.
+				// 후보를 고른 뒤 수정본·상품이 가리키게 됐거나 다른 실행이 먼저 지웠다. 저장소는 건드리지 않는다.
 				return false;
 			}
+			// 지운 행이 있을 때만 파일을 지운다. 실패하면 예외로 트랜잭션이 되돌려져 행이 남고 다음 실행이 다시 시도한다.
 			this.storage.delete(storageKey.get());
-			this.query.deleteImage(imageId);
 			return true;
 		}));
 	}

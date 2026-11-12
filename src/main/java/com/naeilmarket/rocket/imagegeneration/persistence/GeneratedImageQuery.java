@@ -41,22 +41,22 @@ public class GeneratedImageQuery {
 	}
 
 	/**
-	 * 이 이미지가 지금도 정리 대상이면 행을 잠그고({@code for update}) 저장소 경로를 돌려준다. 잠겨 있는 동안 다른 트랜잭션이 이 이미지를
-	 * 수정본·상품에서 가리키려 하면(외래 키 확인이 행 잠금을 요구한다) 이 트랜잭션이 끝날 때까지 기다린다. 그래서 파일을 지운 뒤에 다른 곳이 이
-	 * 이미지를 가리키게 되는 일이 없다. 반드시 트랜잭션 안에서 부른다.
-	 * @return 저장소 경로. 대상이 아니거나 이미 없으면 비어 있다
+	 * 이 이미지가 지금도 정리 대상이면 <b>행을 지우고</b> 저장소 경로를 돌려준다(반드시 트랜잭션 안에서 부른다). 대상 조건(수정본·상품이
+	 * 가리키지 않음)을 지우는 문장 안에서 다시 평가하므로 후보를 고른 뒤에 생긴 참조를 새 스냅샷으로 본다.
+	 *
+	 * <p>
+	 * 행을 먼저 지우고 저장소 파일은 그 뒤에 지운다(호출하는 쪽). 아직 커밋하지 않은 수정본 저장이 이 이미지를 가리키려고 행 잠금을 잡고 있으면 이
+	 * 문장은 그 트랜잭션이 끝날 때까지 기다린다. 그 수정본이 커밋되면 이 삭제가 외래 키 위반({@code DataIntegrityViolationException})으로
+	 * 실패하고, 호출하는 쪽이 트랜잭션을 되돌려 이미지를 남긴다. 외래 키가 마지막 방어선이라 파일만 지워지고 수정본이 그 이미지를 가리키는 일이
+	 * 없다. ({@code select … for update}로 먼저 잠그면 기다리는 동안 {@code not exists}를 다시 평가하지 않아 대상으로 잡힌 채 파일이 지워진다.)
+	 * @return 지운 행의 저장소 경로. 대상이 아니거나 이미 없으면 비어 있다
 	 */
-	public Optional<String> lockTarget(UUID imageId, Instant createdAtOrBefore) {
+	public Optional<String> deleteIfTarget(UUID imageId, Instant createdAtOrBefore) {
 		return this.jdbc
-			.queryForList("select i.\"storageKey\" from \"productImage\" i where i.id = ? and " + TARGET
-					+ " for update of i", String.class, imageId, utc(createdAtOrBefore))
+			.queryForList("delete from \"productImage\" i where i.id = ? and " + TARGET + " returning i.\"storageKey\"",
+					String.class, imageId, utc(createdAtOrBefore))
 			.stream()
 			.findFirst();
-	}
-
-	/** 이미지 행을 지운다. 생성 기록의 {@code productImageId}는 DB가 NULL로 만든다. */
-	public int deleteImage(UUID imageId) {
-		return this.jdbc.update("delete from \"productImage\" where id = ?", imageId);
 	}
 
 	/** timestamptz 정밀도(마이크로초)로 자른 UTC 시각. */
