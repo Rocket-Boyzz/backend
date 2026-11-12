@@ -29,6 +29,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * V13 월드컵 표 3개를 엔티티·저장소로 저장하고 읽는다(ROC-286). 엔티티 매핑이 마이그레이션과 맞는지는 컨텍스트가 뜰 때
  * Hibernate 검사(ddl-auto=validate)도 확인한다. 트랜잭션 없이(호출마다 자동 커밋) 실행해 저장한 값을 새로 읽는다.
+ * 자동 커밋이라 행이 공용 스키마(public)에 남는다. 월드컵·소비자·기업·상품·카테고리의 고유값(닉네임·사업자등록번호·로그인 ID·네이버 코드·저장 경로)을
+ * 매번 UUID나 난수로 만들고 서로 다른 테스트의 행을 읽지 않으므로 다른 테스트와 충돌하지 않는다.
  *
  * <p>
  * TC 시나리오 없음: ROC-286 — 월드컵 표 추가. 이 클래스는 .feature가 아직 없는 동안의 단위 테스트다.
@@ -129,6 +131,36 @@ class WorldCupPersistenceTests {
 				notCandidate, AgeGroup.TWENTIES, Gender.FEMALE, OCCURRED_AT)))
 			.isInstanceOf(DataIntegrityViolationException.class)
 			.hasMessageContaining("worldCupResult_worldCupId_winnerProductId_fkey");
+	}
+
+	@Test
+	@DisplayName("ROC-286: 우승 결과의 occurredAt은 DB 정밀도인 마이크로초까지만 잘라 저장한다")
+	void storesOccurredAtTruncatedToMicroseconds() {
+		UUID cup = insertWorldCup();
+		UUID winner = insertProduct();
+		insertCandidate(cup, winner);
+		UUID resultId = UUID.randomUUID();
+
+		this.results.insertIfAbsent(new NewWorldCupResult(resultId, cup, insertConsumer(), winner, AgeGroup.TWENTIES,
+				Gender.FEMALE, Instant.parse("2026-11-12T01:02:03.123456789Z")));
+
+		// 반올림하면 .123457이 되므로, 잘라서 .123456이 저장되는지 본다.
+		assertThat(this.jdbc.queryForObject("""
+				select "occurredAt" from "worldCupResult" where id = ?
+				""", OffsetDateTime.class, resultId).toInstant()).isEqualTo(Instant.parse("2026-11-12T01:02:03.123456Z"));
+	}
+
+	@Test
+	@DisplayName("ROC-286: 같은 상품을 두 번 담아 후보를 saveAll해도 오류 없이 1행만 남는다(서비스가 distinct로 8개를 검사해야 하는 근거)")
+	void saveAllAbsorbsDuplicateCandidateIntoOneRow() {
+		UUID cup = this.worldCups.save(WorldCup.byOperator("간식 월드컵", null)).getId();
+		UUID product = insertProduct();
+
+		this.candidates.saveAll(List.of(new WorldCupCandidate(cup, product), new WorldCupCandidate(cup, product)));
+
+		assertThat(this.jdbc.queryForObject("""
+				select count(*) from "worldCupCandidate" where "worldCupId" = ?
+				""", Integer.class, cup)).isEqualTo(1);
 	}
 
 	private UUID insertWorldCup() {

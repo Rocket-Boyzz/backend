@@ -25,6 +25,7 @@
    - `WorldCup`·`WorldCupCandidate`(복합 키 `WorldCupCandidateId`)는 JPA 엔티티와 `JpaRepository`다. 기존 `Company` 등과 같은 방식이고, 컨텍스트가 뜰 때 `ddl-auto=validate`가 매핑을 마이그레이션과 맞춰 본다.
    - `worldCupResult`는 같은 id를 한 번만 저장해야 해서 `WorldCupResultRepository`가 JdbcTemplate으로 `insert ... on conflict (id) do nothing`을 쓴다(`behaviorEvent`·`aiInsight`와 같은 방식). 읽기·집계는 ROC-288에서 필요할 때 더한다.
 8. CHECK·외래 키·인덱스 이름은 V6처럼 `<표>_<컬럼>_check`·`_fkey`·`_idx`로 직접 붙인다. 짝 CHECK 두 개는 이름이 같은 컬럼 CHECK보다 먼저(이름순) 검사되므로, 알 수 없는 종류·상태는 짝 CHECK 이름으로 보고된다.
+9. 복합 외래 키 이름은 컬럼을 모두 이어 `<표>_<컬럼1>_<컬럼2>_fkey`로 붙인다(`worldCupResult_worldCupId_winnerProductId_fkey`). 단일 컬럼 외래 키는 `<표>_<컬럼>_fkey` 그대로다.
 
 ## 고려한 대안
 - **`worldCupId`·`winnerProductId` 단일 외래 키 둘 + 서비스 검사**: 우승 상품이 후보가 아니어도 DB가 받는다. 서비스 검사와 저장 사이에 후보가 바뀌는 경우도 막지 못한다.
@@ -38,6 +39,12 @@
 - 바뀌는 것: V13, `worldcup` 패키지(`entity` 클래스 4개, `persistence` 클래스 3개), 테스트 `WorldCupMigrationTests`(새)·`WorldCupPersistenceTests`(새)·`SchemaMigrationTests`(표 20개·컬럼 166개·외래 키 32개로 갱신), README의 DB 스키마 절, `docs/db-schema.html`.
 - 표 3개가 늘어 표 17개 → 20개, 컬럼 148개 → 166개(8+2+8), 외래 키 27개 → 32개(worldCup→company, 후보→월드컵·상품, 결과→소비자, 결과→후보 복합 1).
 - 옛 인스턴스는 이 표를 읽거나 쓰지 않아 함께 떠 있어도 실패하지 않는다.
+- **서비스·후속 작업이 지킬 점**
+  - (a) 월드컵을 닫을 때와 시드로 닫힌 월드컵을 넣을 때 `status`와 `closedAt`을 항상 함께 바꾼다(`worldCup_closedAt_check`, ROC-298·299).
+  - (b) 우승 결과가 한 건이라도 생긴 월드컵은 복합 외래 키 때문에 후보 삭제·교체와 월드컵 삭제가 DB에서 막힌다. 그래서 후보 수정·삭제 API는 두지 않는다.
+  - (c) 복합 외래 키는 월드컵이 열려 있는지(`status = open`)를 보지 않는다. 닫힌 월드컵에 결과를 제출하면 거부(409)하는 것은 서비스가 한다.
+  - (d) 후보 "정확히 8개"는 서비스가 상품 ID를 distinct로 만든 뒤 검사한다. 후보는 할당 복합 키라 `saveAll`이 같은 키를 merge로 흡수해 같은 상품을 두 번 담아도 오류 없이 1행만 남기 때문이다(`WorldCupPersistenceTests.saveAllAbsorbsDuplicateCandidateIntoOneRow`가 이 동작을 고정한다).
+  - (e) 제목·설명 길이 CHECK는 `char_length`(코드 포인트 수)다. 서비스는 UTF-16 길이(`String.length()`)가 아니라 `codePointCount`로 1~30자·40자를 맞춘다.
 - TC 시나리오 없음: ROC-286 — 월드컵 표 추가.
 - 수정해야 할 문서(다른 사람 문서라 목록만): Confluence 데이터 스키마(3538955)에 월드컵 표 3개 추가([2026-10-29-confluence-spec-gaps.md](2026-10-29-confluence-spec-gaps.md)에 행을 더했다). `docs/db-schema.html`을 게시한 페이지 다시 게시.
 - 후속 작업: ROC-287·288(API·서비스·랭킹 집계), ROC-299(상품이 내려갔을 때 월드컵 처리).
