@@ -167,7 +167,7 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
   <main>
     <header class="intro">
-      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V13</div>
+      <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V14</div>
       <h1>내일의 장 DB 스키마</h1>
       <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>), V11(ROC-227, 카테고리 네이버 코드 <code>category.naverCategoryCode</code> NOT NULL·UNIQUE·공백 금지), V12(ROC-228, 카테고리 49개 시드, 표·컬럼 변화 없음), V13(ROC-286, 상품 월드컵 표 3개 <code>worldCup</code>·<code>worldCupCandidate</code>·<code>worldCupResult</code>, 공통 ADR-070 제안)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
@@ -442,7 +442,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032), <code>V13__world_cup.sql</code>(ROC-286, 월드컵 표 3개, 공통 ADR-070).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032), <code>V13__world_cup.sql</code>(ROC-286, 월드컵 표 3개, 공통 ADR-070), <code>V14__idempotency_world_cup_create.sql</code>(ROC-287, 멱등 요청 종류에 기업 월드컵 등록 추가).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -628,14 +628,14 @@ const DOMAINS = [
        indexes: ["(productId, eventType, occurredAt)", "(categoryId, eventType, occurredAt)", "(consumerId, occurredAt)", "virtualOrderId"] },
   ]},
   { key: "common", name: "공통", note: "여러 기능이 함께 쓰는 표.", tables: [
-    { n: "idempotencyRecord", ko: "멱등 요청 기록", v: "V2", d: "Idempotency-Key 헤더를 받는 쓰기 요청(진열 요청·가상 주문)의 처리 결과. 같은 계정·종류·키의 재요청은 새로 실행하지 않고 resourceId로 처음 결과를 돌려준다. resourceId는 요청 종류마다 다른 표를 가리켜 외래 키가 없다.", cols: [
+    { n: "idempotencyRecord", ko: "멱등 요청 기록", v: "V2", d: "Idempotency-Key 헤더를 받는 쓰기 요청(진열 요청·가상 주문·기업 월드컵 등록)의 처리 결과. 같은 계정·종류·키의 재요청은 새로 실행하지 않고 resourceId로 처음 결과를 돌려준다. resourceId는 요청 종류마다 다른 표를 가리켜 외래 키가 없다.", cols: [
       ID("기록 ID"),
       { n: "accountId", t: "uuid", nn: 1, d: "요청한 계정(토큰의 계정 ID). 역할마다 다른 표라 외래 키 없음" },
       { n: "accountRole", t: "text", nn: 1, vals: ["consumer","company","operator"], d: "요청한 계정의 역할" },
-      { n: "requestType", t: "text", nn: 1, vals: ["product_submit","virtual_order"], d: "요청 종류: 진열 요청 / 가상 주문" },
+      { n: "requestType", t: "text", nn: 1, vals: ["product_submit","virtual_order","world_cup_create"], d: "요청 종류: 진열 요청 / 가상 주문 / 기업 월드컵 등록" },
       { n: "idempotencyKey", t: "text", nn: 1, ck: "1~255자", d: "클라이언트가 보낸 Idempotency-Key 헤더 값" },
       { n: "requestHash", t: "text", nn: 1, d: "요청 대상·본문의 SHA-256(hex). 같은 키로 다른 요청을 보내면 409" },
-      { n: "resourceId", t: "uuid", nn: 1, d: "처음 요청이 만든 자원. 진열 요청은 productReview.id, 가상 주문은 virtualOrder.id" },
+      { n: "resourceId", t: "uuid", nn: 1, d: "처음 요청이 만든 자원. 진열 요청은 productReview.id, 가상 주문은 virtualOrder.id, 기업 월드컵 등록은 worldCup.id" },
       CREATED("처음 처리한 시각"),
     ], uniques: ["(accountId, requestType, idempotencyKey)"] },
   ]},
