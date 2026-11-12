@@ -3,14 +3,17 @@ package com.naeilmarket.rocket.imagegeneration.service;
 import java.time.Clock;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import org.springframework.core.io.ByteArrayResource;
@@ -43,8 +46,8 @@ import com.naeilmarket.rocket.productimage.storage.ImageStorageException;
  * <li><b>AI가 COMPLETED를 처음 줄 때</b>({@link #beforeStore}, 보관소에 넣기 전): ① base64를 풀어 {@link ImageFormat}으로 WebP인지 내용으로 다시
  * 검사 → ② 저장소에 {@code product-images/{imageId}.webp}로 업로드(트랜잭션 밖) → ③ {@code productImage}(generated, companyId = 요청 기업)
  * 저장과 생성 기록 {@code completed}를 한 트랜잭션으로 → ④ 결과를 {@code { image: { id, url, mimeType }, style, check, attemptNo,
- * remainingRetries }}로 바꿔 보관소에 넣는다. <b>base64는 응답에도 보관소에도 남지 않는다</b>(보관소에 넣는 값이 변환된 결과다). {@code check}는 AI가 준
- * 대로 결과에만 싣고 DB에 저장하지 않는다.</li>
+ * remainingRetries }}로 바꿔 보관소에 넣는다. <b>base64는 응답에도 보관소에도 남지 않는다</b>(보관소에 넣는 값이 변환된 결과다). {@code style}·{@code check}는
+ * AI 계약 안의 값만 남기고({@link #convertCheck}) 결과에만 싣는다. {@code check}는 DB에 저장하지 않는다.</li>
  * <li><b>저장 실패</b>(base64·형식 오류, 업로드·DB 실패, 생성 기록 없음)는 작업을 {@code FAILED}({@code UPLOAD_FAILED})로 보인다. 기록은
  * {@code failed}로 둬 횟수에 넣지 않는다. 업로드 뒤 DB가 실패하면 올린 파일을 지운다(보상 삭제, 업로드 ADR과 같다).</li>
  * <li><b>AI가 FAILED</b>({@code IMAGE_GENERATION_FAILED}·{@code RESULT_EXPIRED})거나 작업을 모르면(404) 기록을 {@code failed}로 바꾼다.</li>
@@ -62,8 +65,17 @@ class ImageDraftResultHandler implements AiJobProgressHandler {
 
 	private static final String KEY_PREFIX = "product-images/";
 
-	/** 결과의 {@code check}를 AI가 주지 않았을 때(AI 계약에서는 늘 있다) 넣는 값. */
+	/** 검사하지 않은 것으로 보는 {@code check.result}. AI가 검사 호출에 실패했거나 계약 밖의 값을 줬을 때 쓴다. */
 	private static final String UNCHECKED = "unchecked";
+
+	/** AI 계약의 스타일(중분류 코드 → 구도). */
+	private static final Set<String> STYLES = Set.of("package", "combo");
+
+	/** AI 계약의 {@code check.result}. */
+	private static final Set<String> CHECK_RESULTS = Set.of("pass", "warn", UNCHECKED);
+
+	/** AI 계약의 {@code check.reasons}: 브랜드 흔적·제목 밖 글자·제목 불일치·소품. */
+	private static final Set<String> CHECK_REASONS = Set.of("brand_trace", "extra_text", "title_mismatch", "props");
 
 	private static final int LOCK_STRIPES = 64;
 
@@ -234,24 +246,45 @@ class ImageDraftResultHandler implements AiJobProgressHandler {
 		image.put("url", url);
 		image.put("mimeType", mimeType);
 		JsonNode style = (aiResult != null) ? aiResult.get("style") : null;
-		if (style != null && style.isString()) {
+		// 계약(AI ADR §2) 밖의 스타일은 FE가 모르는 값이라 null로 둔다. 이미지는 그대로 쓸 수 있다.
+		if (style != null && style.isString() && STYLES.contains(style.stringValue())) {
 			converted.put("style", style.stringValue());
 		}
 		else {
 			converted.putNull("style");
 		}
-		JsonNode check = (aiResult != null) ? aiResult.get("check") : null;
-		if (check != null && check.isObject()) {
-			converted.set("check", check.deepCopy());
-		}
-		else {
-			// 검사 호출이 없었거나 모양을 모르는 결과는 검사하지 않은 것으로 본다. 검사는 경고일 뿐 결과를 막지 않는다.
-			ObjectNode unchecked = converted.putObject("check");
-			unchecked.put("result", UNCHECKED);
-			unchecked.putArray("reasons");
-		}
+		converted.set("check", convertCheck((aiResult != null) ? aiResult.get("check") : null));
 		converted.put("attemptNo", attemptNo);
 		converted.put("remainingRetries", ImageGenerationService.remainingRetries(attemptNo));
+		return converted;
+	}
+
+	/**
+	 * AI가 준 {@code check}를 계약 안의 값으로만 거른다(AI ADR §2). {@code result}가 {@code pass}·{@code warn}·{@code unchecked}가
+	 * 아니거나 {@code check}가 객체가 아니면 검사하지 않은 것({@code unchecked}, 사유 없음)으로 본다. 검사는 경고일 뿐 결과를 막지 않는다.
+	 * {@code reasons}는 {@code brand_trace}·{@code extra_text}·{@code title_mismatch}·{@code props}만 남기고(중복은 한 번) 계약 밖 항목·문자열이
+	 * 아닌 항목만 버린다. 배열이 아니면 빈 목록이다. 나머지 필드(AI가 덧붙인 것)는 싣지 않는다.
+	 */
+	private JsonNode convertCheck(JsonNode check) {
+		ObjectNode converted = this.jsonMapper.createObjectNode();
+		JsonNode result = (check != null && check.isObject()) ? check.get("result") : null;
+		if (result == null || !result.isString() || !CHECK_RESULTS.contains(result.stringValue())) {
+			converted.put("result", UNCHECKED);
+			converted.putArray("reasons");
+			return converted;
+		}
+		converted.put("result", result.stringValue());
+		ArrayNode reasons = converted.putArray("reasons");
+		JsonNode given = check.get("reasons");
+		if (given != null && given.isArray()) {
+			Set<String> kept = new LinkedHashSet<>();
+			for (JsonNode reason : given) {
+				if (reason.isString() && CHECK_REASONS.contains(reason.stringValue())) {
+					kept.add(reason.stringValue());
+				}
+			}
+			kept.forEach(reasons::add);
+		}
 		return converted;
 	}
 

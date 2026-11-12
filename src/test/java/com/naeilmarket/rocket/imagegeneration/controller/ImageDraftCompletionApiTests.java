@@ -125,6 +125,86 @@ class ImageDraftCompletionApiTests extends ImageGenerationApiTestBase {
 				|| column.toLowerCase().contains("reason") || column.toLowerCase().contains("style"));
 	}
 
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "{\"result\":\"fail\",\"reasons\":[\"props\"]}", "{\"result\":\"PASS\",\"reasons\":[]}",
+			"{\"result\":1,\"reasons\":[]}", "{\"reasons\":[\"props\"]}", "\"warn\"", "[]" })
+	@DisplayName("ROC-303: check.result가 pass·warn·unchecked가 아니거나 check가 객체가 아니면 {result: unchecked, reasons: []}로 바꿔 준다")
+	void invalidCheckBecomesUnchecked(String checkJson) throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		aiCompleted(jobId, webpBase64(), "package", checkJson);
+
+		poll(f.companyId(), jobId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("COMPLETED"))
+			.andExpect(jsonPath("$.result.check.result").value("unchecked"))
+			.andExpect(jsonPath("$.result.check.reasons.length()").value(0))
+			.andExpect(jsonPath("$.result.check.length()").value(2));
+	}
+
+	@Test
+	@DisplayName("ROC-303: check.reasons는 brand_trace·extra_text·title_mismatch·props만 받고 계약 밖 항목·문자열이 아닌 항목만 버린다(result와 나머지 사유는 그대로)")
+	void unknownReasonsAreDropped() throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		aiCompleted(jobId, webpBase64(), "package",
+				"{\"result\":\"warn\",\"reasons\":[\"brand_trace\",\"<script>\",1,null,\"props\",\"brand_trace\",\"other\"]}");
+
+		poll(f.companyId(), jobId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.result.check.result").value("warn"))
+			.andExpect(jsonPath("$.result.check.reasons.length()").value(2))
+			.andExpect(jsonPath("$.result.check.reasons[0]").value("brand_trace"))
+			.andExpect(jsonPath("$.result.check.reasons[1]").value("props"));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "title_mismatch", "extra_text" })
+	@DisplayName("ROC-303: 계약에 있는 사유(title_mismatch·extra_text)는 그대로 준다")
+	void knownReasonsAreKept(String reason) throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		aiCompleted(jobId, webpBase64(), "package", "{\"result\":\"warn\",\"reasons\":[\"" + reason + "\"]}");
+
+		poll(f.companyId(), jobId).andExpect(jsonPath("$.result.check.reasons[0]").value(reason));
+	}
+
+	@Test
+	@DisplayName("ROC-303: reasons가 배열이 아니거나 없으면 빈 목록이다")
+	void reasonsNotAnArrayBecomeEmpty() throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		aiCompleted(jobId, webpBase64(), "package", "{\"result\":\"warn\",\"reasons\":\"props\"}");
+
+		poll(f.companyId(), jobId).andExpect(jsonPath("$.result.check.result").value("warn"))
+			.andExpect(jsonPath("$.result.check.reasons.length()").value(0));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "\"other\"", "\"Package\"", "1", "null", "\"\"" })
+	@DisplayName("ROC-303: style은 package·combo만 받고 그 밖의 값(없음 포함)은 null이다")
+	void unknownStyleBecomesNull(String styleJson) throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		this.ai.respond("GET", "/ai/v1/jobs/" + jobId, 200, "{\"jobId\":\"" + jobId
+				+ "\",\"type\":\"image_draft\",\"status\":\"COMPLETED\",\"result\":{\"style\":" + styleJson
+				+ ",\"image\":{\"mimeType\":\"image/webp\",\"base64\":\"" + webpBase64()
+				+ "\"},\"check\":{\"result\":\"pass\",\"reasons\":[]}}}");
+
+		poll(f.companyId(), jobId).andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("COMPLETED"))
+			.andExpect(jsonPath("$.result.style").value(org.hamcrest.Matchers.nullValue()))
+			.andExpect(jsonPath("$.result.image.id").isNotEmpty());
+	}
+
+	@Test
+	@DisplayName("ROC-303: style이 combo면 그대로 준다")
+	void comboStyleIsKept() throws Exception {
+		Fixture f = fixture();
+		String jobId = submit(f);
+		aiCompleted(jobId, webpBase64(), "combo", "{\"result\":\"pass\",\"reasons\":[]}");
+
+		poll(f.companyId(), jobId).andExpect(jsonPath("$.result.style").value("combo"));
+	}
+
 	@Test
 	@DisplayName("ROC-303: 완료 결과가 보관소(서버 메모리)에도 base64 없이 변환된 값으로만 남고, 다시 조회해도 같은 결과이며 저장소에 다시 올리지 않고 AI도 다시 부르지 않는다")
 	void convertedResultIsKeptWithoutBase64() throws Exception {
