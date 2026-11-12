@@ -77,7 +77,8 @@ class WorldCupCompanyOnlyMigrationTests {
 		assertThat(columns()).doesNotContain("organizerType");
 		assertThatThrownBy(() -> this.jdbc.update("""
 				insert into %s."worldCup" (title, "companyId") values ('간식 월드컵', null)
-				""".formatted(SCHEMA))).isInstanceOf(DataIntegrityViolationException.class);
+				""".formatted(SCHEMA))).isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("null value in column \"companyId\"");
 	}
 
 	@Test

@@ -79,16 +79,16 @@ class WorldCupMigrationTests {
 				insert into "worldCup" (title, "companyId") values ('간식 월드컵', null)
 				"""))
 			.isInstanceOf(DataIntegrityViolationException.class)
-			.hasMessageContaining("companyId");
+			.hasMessageContaining("null value in column \"companyId\"");
 		assertThatThrownBy(() -> this.jdbc.update("""
 				insert into "worldCup" (title) values ('간식 월드컵')
 				"""))
 			.isInstanceOf(DataIntegrityViolationException.class)
-			.hasMessageContaining("companyId");
+			.hasMessageContaining("null value in column \"companyId\"");
 		UUID cup = insertWorldCup();
 		assertThatThrownBy(() -> this.jdbc.update("update \"worldCup\" set \"companyId\" = null where id = ?", cup))
 			.isInstanceOf(DataIntegrityViolationException.class)
-			.hasMessageContaining("companyId");
+			.hasMessageContaining("null value in column \"companyId\"");
 		assertThatThrownBy(() -> insertWorldCup(UUID.randomUUID()))
 			.isInstanceOf(DataIntegrityViolationException.class)
 			.hasMessageContaining("worldCup_companyId_fkey");

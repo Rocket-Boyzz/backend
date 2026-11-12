@@ -11,10 +11,15 @@
 --   ("worldCupCandidate")와 우승 결과("worldCupResult", 복합 외래 키)가 매달려 있을 수 있어 자동 삭제는 소비자 결과를 지우는 일이 된다.
 --   그런 행이 있으면 사람이 보고 지운 뒤(결과 → 후보 → 월드컵 순) 다시 기동한다.
 --   찾기: select id, title, status, "createdAt" from "worldCup" where "companyId" is null;
--- 배포 주의: V15 뒤에는 옛(V13~V14) 코드의 월드컵 등록 insert가 "organizerType" 컬럼이 없어 실패한다. 목록·내리기·랭킹·소비자 쿼리는
---   이 컬럼을 읽지 않아 영향이 없다. 새 인스턴스와 옛 인스턴스가 함께 떠 있는 동안에는 월드컵 등록만 새 인스턴스로 가야 한다.
--- 제약 변경 동안 "worldCup"이 잠긴다(ACCESS EXCLUSIVE). 표가 작아 짧지만 잠금을 오래 기다리지 않도록 상한을 둔다(V9·V11과 같다).
+-- 배포 주의: V15 뒤에는 옛(V13~V14) 코드가 기동하지 못한다. 옛 코드의 WorldCup 엔티티가 "organizerType"을 매핑하고 ddl-auto=validate가
+--   기동 때 컬럼이 없다고 막기 때문이다(이미 떠 있는 옛 인스턴스는 월드컵 등록 insert만 실패하고 목록·내리기·랭킹·소비자 쿼리는
+--   이 컬럼을 읽지 않아 계속 동작한다). 배포 순서는 옛 인스턴스를 먼저 내리고 새 인스턴스를 올린다.
+--   V15는 되돌릴 수 없다(지운 컬럼과 값은 복구되지 않는다). 앱만 이전 버전으로 롤백하면 컬럼이 없어 기동하지 못하므로 롤백은
+--   V16으로 "organizerType" 컬럼을 다시 더하거나 DB를 복구해서 한다.
+-- 검사와 변경을 같은 잠금 안에서 하려고 "worldCup"을 ACCESS EXCLUSIVE로 먼저 잠근다. 검사 뒤 변경 전에 운영진 월드컵 행이 끼어드는 일이
+--   없다. 표가 작아 짧지만 잠금을 오래 기다리지 않도록 상한을 둔다(V9·V11과 같다).
 set local lock_timeout = '5s';
+lock table "worldCup" in access exclusive mode;
 
 do $$
 declare
