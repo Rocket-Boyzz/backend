@@ -4,7 +4,7 @@
 - 날짜: 2026-11-12
 - 범위: backend
 - 결정한 사람: 문주현
-- 관련: Jira ROC-314(후속 프론트 ROC-315), 요구사항 FR-028, 화면 SCR-012, BR-003, 공통 ADR-004·005·006·009·012, [2026-11-12-virtual-order-item-product.md](2026-11-12-virtual-order-item-product.md) · [2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md), QA TC-EVT-002(`event.feature`, `price_rating` 이벤트 거절)
+- 관련: 공통 [ADR-073](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/16482343)(같은 결정의 팀 공통 기록, 제안), Jira ROC-314(후속 프론트 ROC-315, 분포 집계 ROC-317), 요구사항 FR-028, 화면 SCR-012, BR-003, 공통 ADR-004·005·006·009·012, [2026-11-12-virtual-order-item-product.md](2026-11-12-virtual-order-item-product.md) · [2026-11-02-virtual-order-lookup.md](2026-11-02-virtual-order-lookup.md), QA TC-EVT-002(`event.feature`, `price_rating` 이벤트 거절)
 
 ## 배경
 마이페이지 주문 카드마다 도착한 테스트 상품(upcoming)의 가격 평가(FR-028, SCR-012)를 받는다. 소비자가 비싸다·적당하다·싸다 중 하나를 고르고, 한 번 제출한 평가는 다시 받지 않는다. develop에는 가격 평가를 저장하는 API도 표도 없다.
@@ -73,6 +73,6 @@ develop의 마이그레이션은 V15(ROC-316, 월드컵 기업 전용)와 V16(RO
 - 수정해야 할 문서
   - 백엔드 API 명세서 §8: 새 API(요청·응답·확인 순서·오류 3개), 주문 응답 품목의 `productType`·`priceRating`. §9: 가격 평가를 행동 이벤트로 받지 않는다는 점. §14: 결정 필요 항목 갱신. 데이터 스키마: `priceRating` 표.
   - 요구사항 FR-028의 "이벤트로 저장" 문구를 별도 표 저장으로 맞춘다.
-  - 공통 ADR 필요(다른 파트에 영향): 새 표, 주문 응답 필드, 두 번째 제출 409와 `details.rating`. 프론트(ROC-315)가 이 계약을 쓴다.
+  - 공통 ADR: 새 표, 주문 응답 필드, 두 번째 제출 409와 `details.rating`은 다른 파트에 영향을 주므로 공통 [ADR-073](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/16482343)(2026-11-12, 제안)으로 기록했다. 프론트(ROC-315)가 이 계약을 쓰고, 분포 집계(ROC-317)가 이 표를 읽는다.
   - 이 저장소의 `2026-10-29-confluence-spec-gaps.md`에 행을 더하고, `docs/db-schema.html`에 `priceRating` 표를 더했다(README 규칙: 마이그레이션을 추가하면 이 페이지도 함께 고친다).
 - 후속 작업: 프론트 ROC-315(평가한 상품 숨기기), QA의 FR-028 TC·`.feature` 추가(지금은 `PriceRatingApiTests`가 통합 테스트로 확인한다).
