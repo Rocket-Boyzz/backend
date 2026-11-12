@@ -28,13 +28,14 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CategoryBaselineCounts;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.PriceRatingCounts;
 import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
 
 /**
  * 상품·기간별 핵심 지표, 일·주 추이, 고객군, 소표본 여부, 서버 판정(API 명세서 §10, FR-032~036, BR-007~010, 지표 정의 초안 ROC-157, ADR
  * 2026-11-02-dashboard-core-metrics·2026-11-02-dashboard-trend·2026-11-02-dashboard-segments·2026-11-02-dashboard-small-sample·
- * 2026-11-03-dashboard-judgements).
+ * 2026-11-03-dashboard-judgements·2026-11-12-price-survey).
  *
  * <p>
  * 지킬 것:
@@ -63,9 +64,13 @@ import com.naeilmarket.rocket.product.persistence.ProductRepository;
  * ({@link TrendCells#cellRange})로 한 번 더 부른다. 칸이 2개 미만이면 부르지 않고 {@code previous}도 {@code null}이다.</li>
  * <li>카테고리 비교({@code proposed.categoryBaseline}, ROC-199)는 세부 카테고리 상품이고 고른 기간이 운영 기간과 겹칠 때 카테고리 비교 SQL을 한 번 부른다
  * ({@link ProductMetricsQuery#countCategoryBaseline}). 이 상품의 데이터가 없어도 부른다. 비교 상품의 이벤트는 같은 트랜잭션에서 읽고, 응답에는 합으로 만든 평균만 싣는다.</li>
- * <li>지표 SQL은 최대 8개다(상품·카테고리 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), 직전 칸 core(추이 칸 2개 이상),
- * segments, 수집 점검(고유 구매자가 있을 때), 카테고리 비교(세부 카테고리), 가격 통계 계산(테스트 상품에 중량이 있고 세부 카테고리·같은 단위일 때)). 대시보드 지표 API
- * 3초(NFR-010).</li>
+ * <li>가격 평가 분포({@code proposed.priceSurvey}, ROC-317, FR-039)는 고른 기간이 운영 기간과 겹칠 때 가격 평가 SQL을 한 번 부른다
+ * ({@link ProductMetricsQuery#countPriceRatings}). 이 상품의 이벤트가 없어도 부른다(평가는 주문 시각 기준이라 이벤트 유무와 관계없다). 겹치지 않으면 부르지 않고
+ * 응답 없음 모양(수 0·비율 {@code null}·소표본 {@code true})이다. 기간 기준은 평가 제출 시각이 아니라 주문 시각({@code virtualOrder."createdAt"})이고, 응답 단위는 평가 행
+ * 수다({@link PriceSurveyRule}). 판정 카드와 AI 입력에는 쓰지 않는다.</li>
+ * <li>지표 SQL은 최대 9개다(상품·카테고리 조회 제외: core, trend, 주 칸 trend(unit=day이고 데이터가 있을 때), 직전 칸 core(추이 칸 2개 이상),
+ * segments, 수집 점검(고유 구매자가 있을 때), 카테고리 비교(세부 카테고리), 가격 평가 분포(운영 기간과 겹칠 때), 가격 통계 계산(테스트 상품에 중량이 있고 세부 카테고리·같은
+ * 단위일 때)). 대시보드 지표 API 3초(NFR-010).</li>
  * </ul>
  */
 @Service
@@ -94,6 +99,8 @@ public class ProductMetricsService {
 
 	private final CategoryPriceStatQuery priceStats;
 
+	private final PriceSurveyRule priceSurvey;
+
 	/**
 	 * @param trendConversionWindow 추이의 전환 기간(초안 3.4절, 기본 7일). 칸 안 첫 조회 시각 이상, 첫 조회 + 이 기간 미만의 구매를 전환으로
 	 * 본다
@@ -102,11 +109,12 @@ public class ProductMetricsService {
 	 * @param collectionCheck 수집 점검 기준(ROC-138)
 	 * @param categories 테스트 상품 카테고리(가격 위치, ROC-138). 읽기만 한다
 	 * @param priceStats 카테고리 가격 통계 계산(ROC-123). 저장하지 않는 {@code compute}만 부른다
+	 * @param priceSurvey 가격 평가 분포(ROC-317). 기준값은 설정 {@code rocket.dashboard.small-sample-price-ratings}
 	 */
 	public ProductMetricsService(ProductRepository products, ProductMetricsQuery query, Clock clock,
 			@Value("${rocket.dashboard.trend-conversion-window}") Duration trendConversionWindow,
 			SmallSampleRule smallSample, ProposedMetricsBuilder proposed, CollectionCheckRule collectionCheck,
-			CategoryRepository categories, CategoryPriceStatQuery priceStats) {
+			CategoryRepository categories, CategoryPriceStatQuery priceStats, PriceSurveyRule priceSurvey) {
 		if (trendConversionWindow == null || trendConversionWindow.isNegative() || trendConversionWindow.isZero()) {
 			throw new IllegalArgumentException(
 					"rocket.dashboard.trend-conversion-window는 0보다 큰 기간이어야 한다: " + trendConversionWindow);
@@ -120,6 +128,7 @@ public class ProductMetricsService {
 		this.collectionCheck = collectionCheck;
 		this.categories = categories;
 		this.priceStats = priceStats;
+		this.priceSurvey = priceSurvey;
 	}
 
 	/**
@@ -162,6 +171,10 @@ public class ProductMetricsService {
 		// 카테고리 비교는 이 상품의 데이터와 관계없이 고른 기간이 운영 기간과 겹치면 낸다(데이터 없음이어도 기존 평균은 참고가 된다)
 		CategoryComparison comparison = counted.map((range) -> categoryComparison(product, category, range))
 			.orElse(null);
+		// 가격 평가 분포(ROC-317)도 이 상품의 데이터와 관계없이 고른 기간이 운영 기간과 겹치면 센다(평가는 주문 시각 기준이라 이벤트 유무를 보지 않는다)
+		PriceRatingCounts priceRatings = counted
+			.map((range) -> this.query.countPriceRatings(product.getId(), range.startInclusive(), range.endExclusive()))
+			.orElse(PriceRatingCounts.NONE);
 		Segments segments = withEvents.map((range) -> segments(product, range)).orElse(Segments.EMPTY);
 		withEvents.ifPresent((range) -> checkCollection(product, range, counts));
 		KstDateRange shown = counted.orElse(requested);
@@ -174,7 +187,7 @@ public class ProductMetricsService {
 						counts.uniqueBuyers(), this.smallSample.isSmallSample(counts.uniqueViewers())),
 				ConversionRate.of(counts.uniqueBuyers(), counts.uniqueViewers()), trend, segments,
 				this.proposed.build(counts, previousCounts, comparison, trend, weekTrend, segments,
-						priceReading(product, category)));
+						priceReading(product, category), this.priceSurvey.survey(priceRatings)));
 	}
 
 	private List<TrendPoint> trend(Product product, KstDateRange range, MetricsUnit unit) {

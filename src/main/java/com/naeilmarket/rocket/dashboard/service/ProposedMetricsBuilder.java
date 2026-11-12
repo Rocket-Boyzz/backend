@@ -16,6 +16,7 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.KeyTargetGap;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Previous;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PriceSurvey;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Sample;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.SegmentPoint;
@@ -38,6 +39,7 @@ import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCoun
  * <li>표본 단계·핵심 타깃은 고른 기간(운영 기간과 겹친 부분)의 값으로 판정한다(ADR-039).</li>
  * <li>기간 추이 판정은 요청 {@code unit}과 관계없이 주 칸으로 한다. 주 칸은 부르는 쪽이 준다({@link ProductMetricsService}).</li>
  * <li>문구는 모두 {@link JudgementLabels}(임시)에서 만든다.</li>
+ * <li>가격 평가 분포({@code priceSurvey}, ROC-317)는 {@link PriceSurveyRule}이 만든 값을 그대로 싣는다. 판정에는 쓰지 않는다(가격 카드는 가격 위치와 카테고리 판정으로만 정한다).</li>
  * </ul>
  */
 @Component
@@ -101,9 +103,11 @@ public class ProposedMetricsBuilder {
 	 * @param weekTrend 같은 기간의 주 칸 추이(요청이 주 단위면 {@code trend}와 같다). 데이터 없음이면 빈 배열
 	 * @param segments 응답 {@code segments}. 데이터 없음이면 {@link Segments#EMPTY}
 	 * @param price 가격 위치와 그 정확한 분수({@link PricePositionCalculator}). 조회 기간과 관계없이 가격 위치를 그대로 싣는다. 낼 수 없으면 {@code null}
+	 * @param priceSurvey 가격 평가 분포(ROC-317, {@link PriceSurveyRule}). 이미 만든 값을 그대로 싣고 판정 카드·표본 단계에는 쓰지 않는다
 	 */
 	public Proposed build(CoreCounts counts, CoreCounts previousCounts, CategoryComparison comparison,
-			List<TrendPoint> trend, List<TrendPoint> weekTrend, Segments segments, PriceReading price) {
+			List<TrendPoint> trend, List<TrendPoint> weekTrend, Segments segments, PriceReading price,
+			PriceSurvey priceSurvey) {
 		Interval conversionInterval = interval(WilsonInterval.of(counts.uniqueBuyers(), counts.uniqueViewers()));
 		SampleStage stage = this.sampleStage.stage(counts.uniqueViewers());
 		Judgement sampleJudgement = judgement(stage.code(), stage.tone(), JudgementLabels.sampleLabel(stage));
@@ -123,7 +127,8 @@ public class ProposedMetricsBuilder {
 
 		return new Proposed(conversionInterval, previous(trend, previousCounts), impression(counts),
 				(price != null) ? price.position() : null, categoryBaseline, sample, trendIntervals(trend),
-				segmentIntervals(segments), segmentRatios(counts, segments), keyTargetGroups, keyTargetGap, judgements);
+				segmentIntervals(segments), segmentRatios(counts, segments), keyTargetGroups, keyTargetGap, judgements,
+				priceSurvey);
 	}
 
 	/** 카테고리 대비 판정 코드. 카테고리 비교가 없으면 판정 보류다. */

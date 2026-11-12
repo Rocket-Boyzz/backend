@@ -114,7 +114,7 @@ class ProductJudgementsApiTests {
 
 		assertThat((Map<String, Object>) JsonPath.read(body, "$.proposed")).containsOnlyKeys("conversionInterval",
 				"previous", "impression", "pricePosition", "categoryBaseline", "sample", "trendIntervals", "segmentIntervals",
-				"segmentRatios", "keyTargetGroups", "keyTargetGap", "judgements");
+				"segmentRatios", "keyTargetGroups", "keyTargetGap", "judgements", "priceSurvey");
 		// 이 시나리오의 상품은 대분류 카테고리·중량 없음이라 가격 위치를 낼 수 없다(ProductPricePositionApiTests)
 		assertThat((Object) JsonPath.read(body, "$.proposed.pricePosition")).isNull();
 		// 전체 100/270

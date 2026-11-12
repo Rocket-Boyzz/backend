@@ -25,6 +25,7 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CategoryBaselineCounts;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.PriceRatingCounts;
 import com.naeilmarket.rocket.product.entity.Product;
 import com.naeilmarket.rocket.product.persistence.ProductRepository;
 
@@ -67,6 +68,8 @@ class ProductMetricsServiceTests {
 	@BeforeEach
 	void stubCoreWithNoEventsByDefault() {
 		when(this.query.countCore(any(), any(), any())).thenReturn(CoreCounts.NONE);
+		// 가격 평가 분포(ROC-317) SQL도 따로 정하지 않은 범위면 평가 0건이다. 목은 record를 null로 돌려주므로 기본값을 둔다
+		when(this.query.countPriceRatings(any(), any(), any())).thenReturn(PriceRatingCounts.NONE);
 	}
 
 	@ParameterizedTest(name = "[{index}] {0}")
@@ -75,7 +78,7 @@ class ProductMetricsServiceTests {
 	void rejectsNonPositiveConversionWindow(String window) {
 		assertThatIllegalArgumentException()
 			.isThrownBy(() -> new ProductMetricsService(null, null, Clock.systemUTC(), Duration.parse(window),
-					new SmallSampleRule(30), null, null, null, null));
+					new SmallSampleRule(30), null, null, null, null, null));
 	}
 
 	@Test
@@ -308,6 +311,46 @@ class ProductMetricsServiceTests {
 		assertThat(notLeaf.proposed().judgements().get(1).judgement().code()).isEqualTo("insufficient");
 	}
 
+	@Test
+	@DisplayName("ROC-317: 가격 평가 분포 SQL은 고른 기간(운영 기간과 겹친 부분)으로 한 번 부르고, 센 값으로 priceSurvey를 만든다")
+	void priceSurveyQueriesCountedRangeOnce() {
+		when(this.query.countCore(this.productId, RANGE_START, RANGE_END)).thenReturn(new CoreCounts(1, 0, 40, 10, 0, 0));
+		when(this.query.countTrend(any(), any(), any(), any(), any())).thenReturn(List.of());
+		when(this.query.countSegments(any(), any(), any())).thenReturn(List.of());
+		when(this.query.countPriceRatings(this.productId, RANGE_START, RANGE_END))
+			.thenReturn(new PriceRatingCounts(3, 5, 2));
+
+		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, "week");
+
+		verify(this.query, times(1)).countPriceRatings(any(), any(), any());
+		assertThat(response.proposed().priceSurvey().responses()).isEqualTo(10);
+		assertThat(response.proposed().priceSurvey().expensiveRate().toString()).isEqualTo("0.3");
+		assertThat(response.proposed().priceSurvey().smallSample()).isTrue();
+	}
+
+	@Test
+	@DisplayName("ROC-317: 데이터 없음(이 상품 조회·구매 0건)이어도 운영 기간과 겹치면 가격 평가 분포 SQL을 부른다(평가는 주문 시각으로 센다)")
+	void priceSurveyNoDataStillQueries() {
+		when(this.query.countPriceRatings(this.productId, RANGE_START, RANGE_END))
+			.thenReturn(new PriceRatingCounts(0, 1, 0));
+
+		ProductMetricsResponse response = service().metrics(owner(), this.productId, null, null, "week");
+
+		verify(this.query, times(1)).countPriceRatings(this.productId, RANGE_START, RANGE_END);
+		assertThat(response.proposed().priceSurvey().fairCount()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("ROC-317: 운영 기간과 겹치지 않으면 가격 평가 분포 SQL을 부르지 않고 priceSurvey는 응답 없음 모양이다")
+	void priceSurveyNoOverlapSkipsQuery() {
+		ProductMetricsResponse response = service().metrics(owner(), this.productId, "2026-10-01", "2026-10-20", null);
+
+		verify(this.query, never()).countPriceRatings(any(), any(), any());
+		assertThat(response.proposed().priceSurvey().responses()).isZero();
+		assertThat(response.proposed().priceSurvey().expensiveRate()).isNull();
+		assertThat(response.proposed().priceSurvey().smallSample()).isTrue();
+	}
+
 	private ProductMetricsService service() {
 		return service(null);
 	}
@@ -325,7 +368,8 @@ class ProductMetricsServiceTests {
 		return new ProductMetricsService(products, this.query, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofDays(7),
 				smallSample, new ProposedMetricsBuilder(smallSample, 100, new BigDecimal("1.2"), new BigDecimal("0.01"),
 						new BigDecimal("0.15")),
-				new CollectionCheckRule(new BigDecimal("0.1")), this.categories, this.priceStats);
+				new CollectionCheckRule(new BigDecimal("0.1")), this.categories, this.priceStats,
+				new PriceSurveyRule(30));
 	}
 
 	private AuthenticatedAccount owner() {

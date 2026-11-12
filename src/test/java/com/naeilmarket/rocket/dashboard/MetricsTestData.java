@@ -201,6 +201,54 @@ public class MetricsTestData {
 	}
 
 	/**
+	 * 가상 주문 1건(항목 1개, 수량 1)과 그 구매 이벤트 1건을 넣고 주문 ID를 돌려준다. 가격 평가(ROC-317)를 그 주문에 달 때 쓴다.
+	 * @param orderedAt 주문 시각 = 구매 이벤트 시각
+	 */
+	public UUID purchaseOrder(TestProduct product, UUID consumerId, Instant orderedAt) {
+		return purchases(product, List.of(consumerId), orderedAt, 1).get(0);
+	}
+
+	/** 구매 이벤트 없이 주문과 주문 항목만 넣고 주문 ID를 돌려준다(항목 1개, 수량 1). */
+	public UUID orderWithoutPurchaseEvent(TestProduct product, UUID consumerId, Instant orderedAt) {
+		return insertOrders(product, List.of(consumerId), orderedAt, 1, false).get(0);
+	}
+
+	/** 이미 있는 주문에 항목 하나를 더한다(수량 1). 같은 주문 안의 다른 상품 평가가 섞이지 않는지 볼 때 쓴다. */
+	public void addOrderItem(UUID orderId, TestProduct product, int position) {
+		this.jdbc.update("""
+				insert into "virtualOrderItem" ("virtualOrderId", "productId", quantity, "presentedPrice", "productName",
+				  "position")
+				values (?, ?, 1, ?, ?, ?)
+				""", orderId, product.id(), PRICE, product.name(), position);
+	}
+
+	/**
+	 * 주문 항목 한 건의 가격 평가(ROC-314 {@code priceRating})를 넣는다. 평가 제출 시각은 주문 시각과 따로 정한다.
+	 * @param rating {@code expensive}·{@code fair}·{@code cheap}
+	 * @param ratedAt 평가를 저장한 시각({@code priceRating."createdAt"})
+	 */
+	public void rate(UUID orderId, TestProduct product, String rating, Instant ratedAt) {
+		this.jdbc.update("""
+				insert into "priceRating" ("virtualOrderId", "productId", rating, "createdAt") values (?, ?, ?, ?)
+				""", orderId, product.id(), rating, utc(ratedAt));
+	}
+
+	/**
+	 * 새 소비자 {@code count}명이 각자 그 상품을 주문(구매 이벤트 포함)하고 같은 평가를 남긴다. 소표본 경계(29·30·31건)처럼 평가가 많이 필요한 테스트가
+	 * 쓰며, 소비자·주문·평가를 JDBC 배치로 넣는다.
+	 */
+	public void rateNewOrders(TestProduct product, String rating, int count, Instant orderedAt, Instant ratedAt) {
+		List<UUID> orderIds = purchases(product, insertConsumers(count), orderedAt, 1);
+		List<Object[]> rows = new ArrayList<>();
+		for (UUID orderId : orderIds) {
+			rows.add(new Object[] { orderId, product.id(), rating, utc(ratedAt) });
+		}
+		this.jdbc.batchUpdate("""
+				insert into "priceRating" ("virtualOrderId", "productId", rating, "createdAt") values (?, ?, ?, ?)
+				""", rows);
+	}
+
+	/**
 	 * 활동 중인 소비자 {@code count}명을 SQL 한 문장으로 넣는다. 수천 명 표본(TC-DASH-004 사사오입)을 한 명씩 넣으면 테스트가 느려서다. 돌려주는
 	 * ID의 순서는 정하지 않는다.
 	 */
@@ -220,13 +268,25 @@ public class MetricsTestData {
 	/**
 	 * 소비자마다 가상 주문 1건(항목 1개, 그 수량)과 그 구매 이벤트 1건. 표마다 JDBC 배치 한 번으로 넣으려고 주문 ID를 여기서 정한다(행마다
 	 * {@code returning id}를 받지 않는다).
+	 * @return 소비자 순서대로 만든 주문 ID
 	 */
-	private void purchases(TestProduct product, List<UUID> consumerIds, Instant occurredAt, int quantity) {
+	private List<UUID> purchases(TestProduct product, List<UUID> consumerIds, Instant occurredAt, int quantity) {
+		return insertOrders(product, consumerIds, occurredAt, quantity, true);
+	}
+
+	/**
+	 * @param withPurchaseEvent {@code false}이면 주문·주문 항목만 넣고 구매 이벤트는 넣지 않는다(가격 평가 SQL이 이벤트와 관계없이 주문 시각으로
+	 * 세는지 보려고 쓴다. 실제 가상 주문 API는 늘 구매 이벤트를 함께 남긴다)
+	 */
+	private List<UUID> insertOrders(TestProduct product, List<UUID> consumerIds, Instant occurredAt, int quantity,
+			boolean withPurchaseEvent) {
+		List<UUID> orderIds = new ArrayList<>();
 		List<Object[]> orders = new ArrayList<>();
 		List<Object[]> items = new ArrayList<>();
 		List<Object[]> events = new ArrayList<>();
 		for (UUID consumerId : consumerIds) {
 			UUID orderId = UUID.randomUUID();
+			orderIds.add(orderId);
 			orders.add(new Object[] { orderId, "T-" + UUID.randomUUID(), consumerId, (long) PRICE * quantity,
 					utc(occurredAt) });
 			items.add(new Object[] { orderId, product.id(), quantity, PRICE, product.name() });
@@ -242,11 +302,14 @@ public class MetricsTestData {
 				  "position")
 				values (?, ?, ?, ?, ?, 0)
 				""", items);
-		requireOneRowEach(this.jdbc.batchUpdate("""
-				insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
-				  "presentedPrice", quantity, "virtualOrderId", "occurredAt")
-				select ?, 'virtual_purchase', c.id, ?, ?, c."ageGroup", c.gender, ?, ?, ?, ? from consumer c where c.id = ?
-				""", events), consumerIds);
+		if (withPurchaseEvent) {
+			requireOneRowEach(this.jdbc.batchUpdate("""
+					insert into "behaviorEvent" (id, "eventType", "consumerId", "productId", "categoryId", "ageGroup", gender,
+					  "presentedPrice", quantity, "virtualOrderId", "occurredAt")
+					select ?, 'virtual_purchase', c.id, ?, ?, c."ageGroup", c.gender, ?, ?, ?, ? from consumer c where c.id = ?
+					""", events), consumerIds);
+		}
+		return orderIds;
 	}
 
 	private UUID insertConsumer(String status, AgeGroup ageGroup, Gender gender) {

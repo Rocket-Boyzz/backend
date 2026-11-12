@@ -18,11 +18,13 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.JudgementCard
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.KeyTargetGap;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PriceSurvey;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Segments;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TestProductsBaseline;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.TrendPoint;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.PriceRatingCounts;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.SegmentCounts;
 
 import static com.naeilmarket.rocket.dashboard.service.TrendJudgementTests.week;
@@ -45,6 +47,9 @@ class ProposedMetricsBuilderTests {
 
 	private static final LocalDate NOV_9 = LocalDate.of(2026, 11, 9);
 
+	/** 가격 평가 분포(ROC-317)는 이 테스트의 판정과 관계없다. 응답 없음 모양을 넘긴다. 분포 값은 PriceSurveyRuleTests·ProductPriceSurveyApiTests가 본다. */
+	private static final PriceSurvey NO_PRICE_SURVEY = new PriceSurveyRule(30).survey(PriceRatingCounts.NONE);
+
 	private final ProposedMetricsBuilder builder = new ProposedMetricsBuilder(SMALL_SAMPLE, 100,
 			new BigDecimal("1.2"), new BigDecimal("0.01"), new BigDecimal("0.15"));
 
@@ -64,7 +69,7 @@ class ProposedMetricsBuilderTests {
 	@Test
 	@DisplayName("ROC-138: 데이터가 있으면 구간·표본·핵심 타깃·직전 칸·노출·판정 카드 3장을 모두 채운다")
 	void fullProposed() {
-		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
 
 		// 150/400
 		assertThat(proposed.conversionInterval().lower().toString()).isEqualTo("0.329");
@@ -121,13 +126,13 @@ class ProposedMetricsBuilderTests {
 		PricePosition position = new PricePosition(new BigDecimal("0.118"), 1863, 1370, 1888, 2083, "g");
 		PriceReading reading = new PriceReading(position, new BigDecimal("500000"), new BigDecimal("447120"));
 
-		assertThat(this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, reading)
+		assertThat(this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, reading, NO_PRICE_SURVEY)
 			.pricePosition()).isSameAs(position);
 		assertThat(this.builder
 			.build(new CoreCounts(0, 0, 0, 0, 0, 0), CoreCounts.NONE, null, List.of(), List.of(), Segments.EMPTY,
-					reading)
+					reading, NO_PRICE_SURVEY)
 			.pricePosition()).isSameAs(position);
-		assertThat(this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null)
+		assertThat(this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY)
 			.pricePosition()).isNull();
 	}
 
@@ -135,7 +140,7 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-138: 데이터 없음이면 구간·직전 칸은 null, 배열은 비고, 세 판정은 모두 판정 보류다")
 	void noData() {
 		Proposed proposed = this.builder.build(new CoreCounts(0, 0, 0, 0, 0, 0), CoreCounts.NONE, null, List.of(), List.of(),
-				Segments.EMPTY, null);
+				Segments.EMPTY, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.conversionInterval()).isNull();
 		assertThat(proposed.previous()).isNull();
@@ -180,7 +185,7 @@ class ProposedMetricsBuilderTests {
 				new SegmentCounts(null, Gender.FEMALE, 400, 150),
 				new SegmentCounts(AgeGroup.TWENTIES, Gender.FEMALE, 400, 150)), SMALL_SAMPLE);
 
-		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, even, null);
+		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, even, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.keyTargetGroups()).isEmpty();
 		// ROC-212: 후보가 0개면 1·2위 차이가 없다
@@ -194,10 +199,10 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-138: 상품 전체가 소표본이면 핵심 타깃은 판정 보류다(고른 기간 기준, ADR-039). 표본은 30~99명이면 예비다")
 	void smallCoreAndPreliminarySample() {
 		Proposed small = this.builder.build(new CoreCounts(20, 5, 20, 5, 0, 0), CoreCounts.NONE, null, List.of(), List.of(),
-				SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
 		Proposed preliminary = this.builder.build(new CoreCounts(45, 5, 45, 5, 0, 0), CoreCounts.NONE, null, List.of(),
 				List.of(),
-				Segments.EMPTY, null);
+				Segments.EMPTY, null, NO_PRICE_SURVEY);
 
 		assertThat(small.judgements().get(3).judgement())
 			.isEqualTo(new Judgement("insufficient", "neutral", "판정 보류"));
@@ -212,27 +217,27 @@ class ProposedMetricsBuilderTests {
 	void impressionViewRate() {
 		// 조회자가 노출자보다 많아도(노출 없이 조회만 한 소비자) 분자는 노출·조회 모두 있는 소비자라 1을 넘지 않는다
 		Impression half = this.builder.build(new CoreCounts(150, 0, 150, 0, 100, 50), CoreCounts.NONE, null, List.of(),
-				List.of(), Segments.EMPTY, null)
+				List.of(), Segments.EMPTY, null, NO_PRICE_SURVEY)
 			.impression();
 		assertThat(half.uniqueImpressed()).isEqualTo(100);
 		assertThat(half.viewRate().toString()).isEqualTo("0.5");
 		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 3, 1), CoreCounts.NONE, null, List.of(), List.of(),
-				Segments.EMPTY, null)
+				Segments.EMPTY, null, NO_PRICE_SURVEY)
 			.impression()
 			.viewRate()
 			.toString()).isEqualTo("0.333");
 		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 3, 3), CoreCounts.NONE, null, List.of(), List.of(),
-				Segments.EMPTY, null)
+				Segments.EMPTY, null, NO_PRICE_SURVEY)
 			.impression()
 			.viewRate()
 			.toString()).isEqualTo("1");
 		assertThat(this.builder.build(new CoreCounts(0, 0, 0, 0, 3, 0), CoreCounts.NONE, null, List.of(), List.of(),
-				Segments.EMPTY, null)
+				Segments.EMPTY, null, NO_PRICE_SURVEY)
 			.impression()
 			.viewRate()
 			.toString()).isEqualTo("0");
 		assertThat(this.builder.build(new CoreCounts(150, 0, 150, 0, 0, 0), CoreCounts.NONE, null, List.of(), List.of(),
-				Segments.EMPTY, null)
+				Segments.EMPTY, null, NO_PRICE_SURVEY)
 			.impression()).isNull();
 	}
 
@@ -242,8 +247,8 @@ class ProposedMetricsBuilderTests {
 		TrendPoint emptyDay = new TrendPoint(OCT_26, 1, 0, 0, 0, 0, null, true);
 		TrendPoint day = week(OCT_26.plusDays(1), 1, 40, 10);
 
-		Proposed two = this.builder.build(CORE, CoreCounts.NONE, null, List.of(emptyDay, day), FOUR_WEEKS, SEGMENTS, null);
-		Proposed one = this.builder.build(CORE, CoreCounts.NONE, null, List.of(day), FOUR_WEEKS, SEGMENTS, null);
+		Proposed two = this.builder.build(CORE, CoreCounts.NONE, null, List.of(emptyDay, day), FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
+		Proposed one = this.builder.build(CORE, CoreCounts.NONE, null, List.of(day), FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
 
 		assertThat(two.previous().uniqueViewers()).isZero();
 		assertThat(two.previous().conversionRate()).isNull();
@@ -260,21 +265,21 @@ class ProposedMetricsBuilderTests {
 	void previousViewRateUsesSameFormulaAsImpression() {
 		CoreCounts previousCells = new CoreCounts(30, 0, 30, 0, 3, 1);
 
-		Proposed proposed = this.builder.build(CORE, previousCells, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+		Proposed proposed = this.builder.build(CORE, previousCells, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.previous().viewRate().toString()).isEqualTo("0.333");
 		assertThat(proposed.impression().viewRate().toString()).isEqualTo("0.5");
 		// 직전 칸의 다른 값은 trend 칸 그대로다
 		assertThat(proposed.previous().uniqueViewers()).isEqualTo(60);
-		assertThat(this.builder.build(CORE, new CoreCounts(0, 0, 0, 0, 8, 8), null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null)
+		assertThat(this.builder.build(CORE, new CoreCounts(0, 0, 0, 0, 8, 8), null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY)
 			.previous()
 			.viewRate()
 			.toString()).isEqualTo("1");
-		assertThat(this.builder.build(CORE, new CoreCounts(0, 0, 0, 0, 3, 0), null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null)
+		assertThat(this.builder.build(CORE, new CoreCounts(0, 0, 0, 0, 3, 0), null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY)
 			.previous()
 			.viewRate()
 			.toString()).isEqualTo("0");
-		assertThat(this.builder.build(CORE, new CoreCounts(5, 0, 5, 0, 0, 0), null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null)
+		assertThat(this.builder.build(CORE, new CoreCounts(5, 0, 5, 0, 0, 0), null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY)
 			.previous()
 			.viewRate()).isNull();
 	}
@@ -285,7 +290,7 @@ class ProposedMetricsBuilderTests {
 		TrendPoint day = week(OCT_26, 1, 40, 10);
 
 		Proposed proposed = this.builder.build(CORE, new CoreCounts(30, 0, 30, 0, 3, 1), null, List.of(day), FOUR_WEEKS,
-				SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.previous()).isNull();
 	}
@@ -305,7 +310,7 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-199: categoryBaseline은 기존 평균·조회자 합·소표본·ratio·판정을 싣고, 카테고리 카드는 같은 판정이다(높음). 상품 전체는 150/400=0.375, 기존 평균 20/100=0.2")
 	void categoryBaselineHigher() {
 		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, comparison(100, 20), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
 
 		CategoryBaseline baseline = proposed.categoryBaseline();
 		assertThat(baseline.categoryName()).isEqualTo("파이/케익");
@@ -324,9 +329,9 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-199: 구간 상한이 기존 평균보다 낮으면 낮음, 구간이 평균을 포함하면 비슷함이고 문장이 다르다")
 	void categoryBaselineLowerAndSimilar() {
 		Proposed lower = this.builder.build(CORE, CoreCounts.NONE, comparison(100, 60), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
 		Proposed similar = this.builder.build(CORE, CoreCounts.NONE, comparison(100, 35), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
 
 		// 0.375 ÷ 0.6 = 0.625 → 0.63(HALF_UP)
 		assertThat(lower.categoryBaseline().ratio().toString()).isEqualTo("0.63");
@@ -342,12 +347,12 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-199: 이 상품이 소표본이거나 기존 평균 조회자가 30명 미만이거나 카테고리 비교가 없으면 판정 보류이고 이유가 문장에 있다. 기존 평균 값은 소표본이어도 싣는다")
 	void categoryBaselineInsufficient() {
 		Proposed smallProduct = this.builder.build(new CoreCounts(20, 5, 20, 5, 0, 0), CoreCounts.NONE,
-				comparison(100, 20), List.of(), List.of(), Segments.EMPTY, null);
+				comparison(100, 20), List.of(), List.of(), Segments.EMPTY, null, NO_PRICE_SURVEY);
 		Proposed smallBaseline = this.builder.build(CORE, CoreCounts.NONE, comparison(29, 3), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, null);
-		Proposed none = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
+		Proposed none = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
 		Proposed noViewers = this.builder.build(CORE, CoreCounts.NONE, comparison(0, 0), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
 		Judgement hold = new Judgement("insufficient", "neutral", "판정 보류");
 
 		assertThat(smallProduct.judgements().get(1))
@@ -373,7 +378,7 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-199: 이 상품 조회자가 0명이면(데이터 없음) ratio는 null이고 판정 보류다")
 	void categoryBaselineWithoutProductViewers() {
 		Proposed proposed = this.builder.build(new CoreCounts(0, 0, 0, 0, 0, 0), CoreCounts.NONE, comparison(100, 20),
-				List.of(), List.of(), Segments.EMPTY, null);
+				List.of(), List.of(), Segments.EMPTY, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.categoryBaseline().ratio()).isNull();
 		assertThat(proposed.categoryBaseline().conversionRate().toString()).isEqualTo("0.2");
@@ -387,9 +392,9 @@ class ProposedMetricsBuilderTests {
 	@DisplayName("ROC-205: 평균 구간은 구매자 합이 조회자 합보다 많으면 조회자 합으로 잘라 계산하고(이 상품 구간과 같은 임시 규칙), 조회자 합이 0이면 null이다")
 	void categoryBaselineIntervalEdges() {
 		Proposed clamped = this.builder.build(CORE, CoreCounts.NONE, comparison(30, 40), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
 		Proposed empty = this.builder.build(CORE, CoreCounts.NONE, comparison(0, 0), FOUR_WEEKS, FOUR_WEEKS, SEGMENTS,
-				null);
+				null, NO_PRICE_SURVEY);
 
 		assertThat(clamped.categoryBaseline().conversionInterval())
 			.isEqualTo(new Interval(new BigDecimal("0.886"), BigDecimal.ONE));
@@ -406,10 +411,10 @@ class ProposedMetricsBuilderTests {
 				new CategoryComparison.Sums(50, 10));
 
 		TestProductsBaseline small = this.builder
-			.build(CORE, CoreCounts.NONE, with, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null)
+			.build(CORE, CoreCounts.NONE, with, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY)
 			.categoryBaseline()
 			.testProducts();
-		Proposed large = this.builder.build(CORE, CoreCounts.NONE, withLarge, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+		Proposed large = this.builder.build(CORE, CoreCounts.NONE, withLarge, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
 
 		assertThat(small.conversionRate().toString()).isEqualTo("0.345");
 		assertThat(small.uniqueViewers()).isEqualTo(29);
@@ -428,7 +433,7 @@ class ProposedMetricsBuilderTests {
 	void priceCardCheckPrice() {
 		// 이 상품 구간 상한 0.423 < 기존 평균 0.6 → 낮음
 		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, comparison(100, 60), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, reading("0.163", 520000, 447120));
+				SEGMENTS, reading("0.163", 520000, 447120), NO_PRICE_SURVEY);
 
 		assertThat(proposed.judgements().get(4)).isEqualTo(card("price", "가격 검토 방향",
 				new Judgement("check_price", "caution", "가격 먼저 점검"),
@@ -441,9 +446,9 @@ class ProposedMetricsBuilderTests {
 		Judgement none = new Judgement("no_signal", "neutral", "점검 신호 없음");
 
 		Proposed lowButCheap = this.builder.build(CORE, CoreCounts.NONE, comparison(100, 60), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, reading("0.118", 500000, 447120));
+				SEGMENTS, reading("0.118", 500000, 447120), NO_PRICE_SURVEY);
 		Proposed high = this.builder.build(CORE, CoreCounts.NONE, comparison(100, 20), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, reading("0.163", 520000, 447120));
+				SEGMENTS, reading("0.163", 520000, 447120), NO_PRICE_SURVEY);
 
 		assertThat(lowButCheap.judgements().get(4)).isEqualTo(card("price", "가격 검토 방향", none,
 				"카테고리 대비 반응은 낮지만 카테고리 중앙값 대비 가격 차이 11.8%가 점검 기준 15% 미만입니다."));
@@ -457,9 +462,9 @@ class ProposedMetricsBuilderTests {
 		Judgement hold = new Judgement("insufficient", "neutral", "판정 보류");
 
 		Proposed categoryHold = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS,
-				reading("0.163", 520000, 447120));
+				reading("0.163", 520000, 447120), NO_PRICE_SURVEY);
 		Proposed noPosition = this.builder.build(CORE, CoreCounts.NONE, comparison(100, 60), FOUR_WEEKS, FOUR_WEEKS,
-				SEGMENTS, null);
+				SEGMENTS, null, NO_PRICE_SURVEY);
 
 		assertThat(categoryHold.judgements().get(4)).isEqualTo(
 				card("price", "가격 검토 방향", hold, "카테고리 대비 반응을 판정하지 않아 가격 방향도 판정하지 않습니다."));
@@ -475,7 +480,7 @@ class ProposedMetricsBuilderTests {
 
 		// 가격 차이 16.3%는 기준 20% 미만이다
 		Proposed proposed = custom.build(CORE, CoreCounts.NONE, comparison(100, 60), FOUR_WEEKS, FOUR_WEEKS, SEGMENTS,
-				reading("0.163", 520000, 447120));
+				reading("0.163", 520000, 447120), NO_PRICE_SURVEY);
 
 		assertThat(proposed.judgements().get(4).judgement().code()).isEqualTo("no_signal");
 		assertThat(proposed.judgements().get(4).basis()).contains("점검 기준 20% 미만");
@@ -488,7 +493,7 @@ class ProposedMetricsBuilderTests {
 				new BigDecimal("1.5"), new BigDecimal("0.01"), new BigDecimal("0.15"));
 
 		Proposed proposed = custom.build(new CoreCounts(45, 5, 45, 5, 0, 0), CoreCounts.NONE, null, List.of(), List.of(),
-				Segments.EMPTY, null);
+				Segments.EMPTY, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.sample().label()).isEqualTo("표본 예비 (10명 이상 50명 미만)");
 		assertThat(proposed.judgements().get(0).basis())
@@ -504,7 +509,7 @@ class ProposedMetricsBuilderTests {
 				List.of(week(OCT_19, 7, 120, 30), week(OCT_26, 1, 150, 40)), List.of(week(OCT_19, 7, 29, 10), week(OCT_26, 7, 150, 40)),
 				List.of(week(OCT_19, 2, 120, 30)));
 		for (List<TrendPoint> weeks : weekCases) {
-			List<JudgementCard> cards = this.builder.build(CORE, CoreCounts.NONE, null, weeks, weeks, SEGMENTS, null)
+			List<JudgementCard> cards = this.builder.build(CORE, CoreCounts.NONE, null, weeks, weeks, SEGMENTS, null, NO_PRICE_SURVEY)
 				.judgements();
 			for (JudgementCard card : cards) {
 				assertThat(card.basis()).as(card.basis()).doesNotContainPattern("\\d+일").doesNotContainPattern("(?<![\\d-])\\d{2}-\\d{2}")
@@ -512,7 +517,7 @@ class ProposedMetricsBuilderTests {
 			}
 		}
 		assertThat(this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS,
-				null).judgements().get(2).basis())
+				null, NO_PRICE_SURVEY).judgements().get(2).basis())
 			.contains("2026-10-19", "2026-11-09");
 	}
 
@@ -521,7 +526,7 @@ class ProposedMetricsBuilderTests {
 	@Test
 	@DisplayName("ROC-212: segmentRatios는 세 축 17칸(연령대 → 성별 → 교차)이고 값은 정확한 분수 한 번 반올림이다. 조회자 0명 칸은 null로 남긴다")
 	void segmentRatiosCoverAllSeventeenCells() {
-		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
 
 		// 손계산(전체 400명 중 150명 구매). 배수 = 고객군 구매자 × 400 ÷ (고객군 조회자 × 150)
 		// 20대 80/300: 32000 ÷ 45000 = 0.7111 → 0.71 / 30대 70/100: 28000 ÷ 15000 = 1.8667 → 1.87
@@ -539,7 +544,7 @@ class ProposedMetricsBuilderTests {
 				new SegmentCounts(AgeGroup.FORTIES, null, 1000, 201),
 				new SegmentCounts(AgeGroup.FIFTIES_AND_OVER, null, 10000, 2009)), SMALL_SAMPLE);
 
-		Proposed proposed = this.builder.build(overall, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, segments, null);
+		Proposed proposed = this.builder.build(overall, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, segments, null, NO_PRICE_SURVEY);
 
 		// 손계산(전체 6000/30000, 전환율 0.2). 10대 0/200: 0 ÷ (200 × 6000) = 0
 		// 40대 201/1000: 201 × 30000 ÷ (1000 × 6000) = 6,030,000 ÷ 6,000,000 = 1.005 → 1.01
@@ -553,7 +558,7 @@ class ProposedMetricsBuilderTests {
 	void segmentRatiosAreNullWhenOverallRateIsZero() {
 		CoreCounts noBuyers = new CoreCounts(50, 0, 50, 0, 0, 0);
 
-		Proposed proposed = this.builder.build(noBuyers, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+		Proposed proposed = this.builder.build(noBuyers, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.segmentRatios()).hasSize(17).allMatch((ratio) -> ratio.ratio() == null);
 	}
@@ -563,7 +568,7 @@ class ProposedMetricsBuilderTests {
 	void segmentRatiosStayWhenOverallIsSmallSample() {
 		CoreCounts small = new CoreCounts(20, 5, 20, 5, 0, 0);
 
-		Proposed proposed = this.builder.build(small, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null);
+		Proposed proposed = this.builder.build(small, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, SEGMENTS, null, NO_PRICE_SURVEY);
 
 		// 손계산(전체 5/20). 30대 70/100: 70 × 20 ÷ (100 × 5) = 1400 ÷ 500 = 2.8 / 20대 80/300: 1600 ÷ 1500 = 1.0667 → 1.07
 		// 여 150/400: 3000 ÷ 2000 = 1.5
@@ -582,7 +587,7 @@ class ProposedMetricsBuilderTests {
 				new SegmentCounts(AgeGroup.THIRTIES, Gender.FEMALE, 100, 50)), SMALL_SAMPLE);
 
 		Proposed proposed = this.builder.build(new CoreCounts(4000, 400, 4000, 400, 0, 0), CoreCounts.NONE, null,
-				FOUR_WEEKS, FOUR_WEEKS, segments, null);
+				FOUR_WEEKS, FOUR_WEEKS, segments, null, NO_PRICE_SURVEY);
 
 		// 손계산(보이는 전환율): 30대·여 50/100 = 0.5, 30대 200/500 = 0.4, 20대·여 200/500 = 0.4, 20대 300/1000 = 0.3,
 		// 여 600/2000 = 0.3. 같은 값은 연령대 → 성별 → 교차 순서(30대가 20대·여보다, 20대가 여보다 앞)
@@ -606,7 +611,7 @@ class ProposedMetricsBuilderTests {
 				new SegmentCounts(AgeGroup.THIRTIES, null, 1000, 541)), SMALL_SAMPLE);
 
 		Proposed proposed = this.builder.build(new CoreCounts(10000, 1000, 10000, 1000, 0, 0), CoreCounts.NONE, null,
-				FOUR_WEEKS, FOUR_WEEKS, segments, null);
+				FOUR_WEEKS, FOUR_WEEKS, segments, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.keyTargetGroups()).containsExactly("20대", "30대");
 		assertThat(proposed.keyTargetGap())
@@ -625,7 +630,7 @@ class ProposedMetricsBuilderTests {
 				new SegmentCounts(AgeGroup.THIRTIES, null, 5000, 2702)), SMALL_SAMPLE);
 
 		Proposed proposed = this.builder.build(new CoreCounts(20000, 2000, 20000, 2000, 0, 0), CoreCounts.NONE, null,
-				FOUR_WEEKS, FOUR_WEEKS, segments, null);
+				FOUR_WEEKS, FOUR_WEEKS, segments, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.keyTargetGap().first()).isEqualTo("20대");
 		assertThat(proposed.keyTargetGap().second()).isEqualTo("30대");
@@ -640,7 +645,7 @@ class ProposedMetricsBuilderTests {
 	void singleCandidateHasNoGap() {
 		Segments one = SegmentCells.fill(List.of(new SegmentCounts(AgeGroup.THIRTIES, null, 100, 70)), SMALL_SAMPLE);
 
-		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, one, null);
+		Proposed proposed = this.builder.build(CORE, CoreCounts.NONE, null, FOUR_WEEKS, FOUR_WEEKS, one, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.keyTargetGroups()).containsExactly("30대");
 		assertThat(proposed.keyTargetGap()).isNull();
@@ -659,7 +664,7 @@ class ProposedMetricsBuilderTests {
 				new SegmentCounts(AgeGroup.THIRTIES, null, 1000, 536)), SMALL_SAMPLE);
 
 		Proposed proposed = custom.build(new CoreCounts(10000, 1000, 10000, 1000, 0, 0), CoreCounts.NONE, null,
-				FOUR_WEEKS, FOUR_WEEKS, segments, null);
+				FOUR_WEEKS, FOUR_WEEKS, segments, null, NO_PRICE_SURVEY);
 
 		assertThat(proposed.keyTargetGap().diff().toString()).isEqualTo("0.014");
 		assertThat(proposed.keyTargetGap().code()).isEqualTo("close");
@@ -684,7 +689,7 @@ class ProposedMetricsBuilderTests {
 	}
 
 	private JudgementCard trendCard(List<TrendPoint> weeks) {
-		return this.builder.build(CORE, CoreCounts.NONE, null, weeks, weeks, SEGMENTS, null).judgements().get(2);
+		return this.builder.build(CORE, CoreCounts.NONE, null, weeks, weeks, SEGMENTS, null, NO_PRICE_SURVEY).judgements().get(2);
 	}
 
 	private static JudgementCard card(String key, String label, Judgement judgement, String basis) {

@@ -9,7 +9,7 @@ import java.util.UUID;
 /**
  * 상품 지표 응답(API 명세서 §10, 지표 정의 초안 ROC-157 7절). 핵심 지표(ROC-134), 일·주 추이 {@code trend}(ROC-135), 고객군
  * {@code segments}(ROC-136)를 싣고, 상품 전체·추이 칸·고객군 칸마다 소표본 여부 {@code smallSample}(ROC-137)을 싣는다. 서버 판정(윌슨 구간,
- * 표본 단계, 핵심 타깃, 기간 추이, 판정 카드)은 {@code proposed}(ROC-138)에 싣는다.
+ * 표본 단계, 핵심 타깃, 기간 추이, 판정 카드)은 {@code proposed}(ROC-138)에 싣고, 가격 평가 분포 {@code proposed.priceSurvey}(FR-039, ROC-317)도 같은 곳에 싣는다.
  *
  * <p>
  * 데이터 없음(기간 안 {@code product_view}·{@code virtual_purchase} 0건, 또는 운영 기간과 겹치지 않음, 초안 5.3절)이면 {@code core} 값은
@@ -121,12 +121,14 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * 없으면 빈 배열
 	 * @param keyTargetGap 핵심 타깃 1·2위 전환율 차이와 근소 판정(ROC-212). 후보가 2개 미만이면 {@code null}이고 키는 남는다
 	 * @param judgements 판정 카드. 늘 5장이고 순서는 sample → category → trend → target → price
+	 * @param priceSurvey 가격 평가 분포(FR-039, ROC-317). 판정 카드·AI 입력과 따로 보여 주기만 하는 값이다. 늘 객체이고 응답이 없거나 데이터 없음이어도 키·모양은 같다
+	 * ({@link PriceSurvey})
 	 */
 	public record Proposed(Interval conversionInterval, Previous previous, Impression impression,
 			PricePosition pricePosition, CategoryBaseline categoryBaseline, Sample sample,
 			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals,
 			List<SegmentRatio> segmentRatios, List<String> keyTargetGroups, KeyTargetGap keyTargetGap,
-			List<JudgementCard> judgements) {
+			List<JudgementCard> judgements, PriceSurvey priceSurvey) {
 	}
 
 	/**
