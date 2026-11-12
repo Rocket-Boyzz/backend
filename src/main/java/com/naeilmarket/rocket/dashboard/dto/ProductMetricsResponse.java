@@ -129,6 +129,25 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 			List<JudgementCard> judgements) {
 	}
 
+	/**
+	 * 가격 평가 분포(FR-039, 대시보드 SCR-023 "가격 평가 분포" 패널, ROC-317, ADR 2026-11-12-price-survey). 소비자가 주문한 이 테스트 상품의 가격을
+	 * 비싸다·적절하다·싸다로 평가한 결과(ROC-314 {@code priceRating})를 센 값이다. 기간 기준은 평가 제출 시각이 아니라 <b>주문 시각</b>이고, 응답 단위는
+	 * 평가 행 수(주문 품목 단위)다. 개인 단위 값(소비자·주문 ID)과 다른 상품·카테고리 평가는 넣지 않는다.
+	 * @param responses 세 수의 합
+	 * @param expensiveCount {@code expensive}(비싸다) 평가 수
+	 * @param fairCount {@code fair}(적절하다) 평가 수
+	 * @param cheapCount {@code cheap}(싸다) 평가 수
+	 * @param expensiveRate {@code expensiveCount} ÷ {@code responses}(0~1, {@link ProductMetricsResponse#conversionRate()}와 같은 반올림). 응답이
+	 * 없으면 {@code null}
+	 * @param fairRate {@code fairCount} ÷ {@code responses}. 응답이 없으면 {@code null}
+	 * @param cheapRate {@code cheapCount} ÷ {@code responses}. 응답이 없으면 {@code null}
+	 * @param smallSample {@code responses}가 소표본 기준(설정 {@code rocket.dashboard.small-sample-price-ratings}, 기본 30건) 미만이면
+	 * {@code true}. 응답 0건도 {@code true}. 고유 조회자 기준 소표본({@code core.smallSample})과 따로 판단한다
+	 */
+	public record PriceSurvey(long responses, long expensiveCount, long fairCount, long cheapCount,
+			BigDecimal expensiveRate, BigDecimal fairRate, BigDecimal cheapRate, boolean smallSample) {
+	}
+
 	/** 윌슨 95% 구간(0~1). */
 	public record Interval(BigDecimal lower, BigDecimal upper) {
 	}

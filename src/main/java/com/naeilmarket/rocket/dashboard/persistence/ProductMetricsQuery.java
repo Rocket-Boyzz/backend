@@ -408,6 +408,24 @@ public class ProductMetricsQuery {
 	}
 
 	/**
+	 * 가격 평가 분포의 답별 수(ROC-317). 기간 기준은 주문 시각이다. 소비자·주문 ID 같은 개인 단위 값은 없다.
+	 * @param expensive {@code rating = 'expensive'} 평가 수
+	 * @param fair {@code rating = 'fair'} 평가 수
+	 * @param cheap {@code rating = 'cheap'} 평가 수
+	 */
+	public record PriceRatingCounts(long expensive, long fair, long cheap) {
+
+		/** 계산할 기간이 없을 때(운영 기간과 겹치지 않음). */
+		public static final PriceRatingCounts NONE = new PriceRatingCounts(0, 0, 0);
+
+		/** 세 수의 합. */
+		public long responses() {
+			return this.expensive + this.fair + this.cheap;
+		}
+
+	}
+
+	/**
 	 * 추이 한 칸의 원값.
 	 * @param period 칸 시작 날짜(KST). 일 단위는 그 날짜, 주 단위는 월요일
 	 * @param views 칸 안 {@code product_view} 행 수
