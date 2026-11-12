@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * ROC-303: V13이 {@code "productImage"."imageType"}에 {@code generated}를 더하고 생성 기록 표 {@code "productImageGeneration"}을 만드는지
+ * ROC-303: V15가 {@code "productImage"."imageType"}에 {@code generated}를 더하고 생성 기록 표 {@code "productImageGeneration"}을 만드는지
  * 확인한다. 새 표·제약 추가라 기존 행을 옮길 일이 없어 공용 스키마(최신까지 적용됨)에서 확인한다.
  */
 @SpringBootTest

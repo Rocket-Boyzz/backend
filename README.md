@@ -227,7 +227,7 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 
 ## DB 스키마
 
-**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (V7 기준 표 16개, 컬럼 131개, 외래 키 25개. V8 뒤 컬럼 136개, V9 뒤 137개, V10 뒤 표 17개·컬럼 148개·외래 키 27개. V11·V12 뒤 같음(제약·시드만 추가). V13 뒤 표 20개·컬럼 166개·외래 키 32개(월드컵 표 3개). V15 뒤 표 21개·컬럼 175개·외래 키 34개(새 표 `productImageGeneration`). 저장소의 `docs/db-schema.html`은 V13 반영, 링크 페이지는 V9 기준이라 다시 게시가 필요합니다. ERD, 영역별 표 카드, 표·컬럼 검색)
+**[표·컬럼·관계 한눈에 보기 →](https://claude.ai/artifact/J8wEEWvnegcP7b6HeXWQ8U)** (V7 기준 표 16개, 컬럼 131개, 외래 키 25개. V8 뒤 컬럼 136개, V9 뒤 137개, V10 뒤 표 17개·컬럼 148개·외래 키 27개. V11·V12 뒤 같음(제약·시드만 추가). V13 뒤 표 20개·컬럼 166개·외래 키 32개(월드컵 표 3개). V15 뒤 표 21개·컬럼 175개·외래 키 34개(새 표 `productImageGeneration`). 저장소의 `docs/db-schema.html`은 V15 반영, 링크 페이지는 V9 기준이라 다시 게시가 필요합니다. ERD, 영역별 표 카드, 표·컬럼 검색)
 
 - 페이지 원본은 `docs/db-schema.html`입니다. 링크가 열리지 않으면 이 파일을 내려받아 브라우저로 열어도 됩니다(ERD 그림은 링크 페이지에서만 그려집니다).
 - 마이그레이션을 추가하면 `docs/db-schema.html`의 `DOMAINS` 데이터도 함께 고치고 페이지를 다시 게시합니다.
@@ -241,7 +241,7 @@ public Result create(AuthenticatedAccount account, UUID targetId, Supplier<Strin
 - V11은 기존 카테고리를 고치지 않습니다. 네이버 코드가 없거나(NULL·공백) 겹치는 카테고리가 하나라도 있으면 그 수를 알리며 실패하고 V10에 머물러 **앱이 기동하지 않습니다**. dev RDS 등에 배포하기 전에 V11 파일 주석의 SELECT 두 개로 확인하고, 있으면 올바른 코드를 채웁니다(`docs/adr/2026-11-06-category-naver-code-constraint.md`).
 - V12는 카테고리 49개(식품 → 5개 → 세부 43개)를 넣습니다. 새 DB는 CSV id(1–39, 50–59)로, 이미 같은 코드가 있으면 새로 넣지 않고 이름·상위·정렬·단위만 맞추며 id와 `isOpen`은 그대로 둡니다. 목록에 없는 카테고리는 건드리지 않습니다. 같은 상위 아래 같은 이름인데 코드가 다른 행이 있으면 실패하고 V11에 머뭅니다(`docs/adr/2026-11-06-category-seed.md`).
 - V13은 새 표 `worldCup`·`worldCupCandidate`·`worldCupResult`만 만들고 옛 인스턴스는 쓰지 않아 함께 떠 있어도 실패하지 않습니다. 후보 정확히 8개는 DB가 강제하지 않고 월드컵을 만드는 서비스가 검사하며, 우승 상품이 그 월드컵의 후보인지는 `(worldCupId, winnerProductId)` 복합 외래 키가 막습니다(`docs/adr/2026-11-12-world-cup-schema.md`, 공통 ADR-070 제안).
-- V15는 새 표 `productImageGeneration`을 만들고 `productImage.imageType` 제약에 `generated`를 더합니다(ROC-303). 제약을 바꾸는 동안 `productImage`가 잠깐 잠기지만(`lock_timeout` 5초) 옛 인스턴스는 새 표를 쓰지 않고 `imageType`도 `upload`로만 넣으므로 함께 떠 있어도 실패하지 않습니다. V13 뒤 표 18개·컬럼 157개·외래 키 29개입니다(`SchemaMigrationTests`가 같은 수를 확인).
+- V15는 새 표 `productImageGeneration`을 만들고 `productImage.imageType` 제약에 `generated`를 더합니다(ROC-303). 제약을 바꾸는 동안 `productImage`가 잠깐 잠기지만(`lock_timeout` 5초) 옛 인스턴스는 새 표를 쓰지 않고 `imageType`도 `upload`로만 넣으므로 함께 떠 있어도 실패하지 않습니다. V15 뒤 표 21개·컬럼 175개·외래 키 34개입니다(`SchemaMigrationTests`가 같은 수를 확인).
 - 표·컬럼 이름은 camelCase라 SQL에서 큰따옴표로 감쌉니다(`select "productId" from "behaviorEvent"`). JPA는 필드 이름을 그대로 큰따옴표로 쓰도록 설정했습니다(`application.properties`).
 - Hibernate는 스키마를 만들지 않고(`ddl-auto=validate`) 엔티티가 마이그레이션 결과와 맞는지만 검사합니다.
 - 엔티티를 만들 때는 표 이름과 연관 컬럼 이름을 직접 적습니다. 적지 않으면 클래스 `Consumer`가 표 `"Consumer"`로, 연관 필드가 `consumer_id`로 매핑되어 기동할 때 검사에 실패합니다.
@@ -545,7 +545,8 @@ src/main/resources/db/migration/
 ├── V11__category_naver_code_not_null_unique.sql  카테고리 네이버 코드 NOT NULL·UNIQUE·공백 CHECK(ADR-032). 코드 없음·중복이 있으면 고치지 않고 실패
 ├── V12__category_seed.sql                   카테고리 49개 시드(ADR-032 결정 2, category.csv). 코드 기준으로 맞춤, id·isOpen 유지, 시퀀스 뒤로
 ├── V13__world_cup.sql                       상품 월드컵 표 3개 "worldCup"·"worldCupCandidate"·"worldCupResult"(ADR-070). 우승 결과는 (월드컵, 우승 상품)이 후보 표를 가리키는 복합 외래 키, 후보 8개는 서비스가 검사
-└── V14__idempotency_world_cup_create.sql    멱등 요청 종류 CHECK에 world_cup_create(기업 월드컵 등록)를 더함(V2 원본은 고치지 않음)
+├── V14__idempotency_world_cup_create.sql    멱등 요청 종류 CHECK에 world_cup_create(기업 월드컵 등록)를 더함(V2 원본은 고치지 않음)
+└── V15__product_image_generation.sql        대표 이미지 생성 기록 표 "productImageGeneration" + "productImage".imageType에 generated(ROC-303). 그룹 3회·입력 지문·하루 상한(요청 전체)의 근거
 
 src/main/resources/content-check/
 └── banned-terms.txt                         문구 검사 금지어 예시 목록(팀 검토 필요)
