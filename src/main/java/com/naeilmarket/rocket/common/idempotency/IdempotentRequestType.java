@@ -10,7 +10,10 @@ public enum IdempotentRequestType {
 	PRODUCT_SUBMIT("product_submit"),
 
 	/** 가상 주문({@code POST /virtual-orders}). resourceId는 virtualOrder.id. */
-	VIRTUAL_ORDER("virtual_order");
+	VIRTUAL_ORDER("virtual_order"),
+
+	/** 기업 월드컵 등록({@code POST /company/world-cups}, ROC-287). resourceId는 worldCup.id. */
+	WORLD_CUP_CREATE("world_cup_create");
 
 	private final String code;
 
