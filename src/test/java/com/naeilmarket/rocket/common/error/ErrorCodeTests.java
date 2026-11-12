@@ -21,6 +21,18 @@ class ErrorCodeTests {
 	}
 
 	@Test
+	@DisplayName("ROC-287: 월드컵 오류 코드의 상태와 화면에 보일 문장: 없는 월드컵 404, 후보 개수·후보 규칙 400")
+	void worldCupCodes() {
+		assertThat(ErrorCode.WORLD_CUP_NOT_FOUND.status()).isEqualTo(HttpStatus.NOT_FOUND);
+		assertThat(ErrorCode.WORLD_CUP_CANDIDATE_COUNT.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(ErrorCode.WORLD_CUP_CANDIDATE_COUNT.message()).isEqualTo("후보를 8개 선택해 주세요.");
+		assertThat(ErrorCode.INVALID_WORLD_CUP_CANDIDATE.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+		// 새 기능별 코드가 같은 상태의 공통 코드를 가리지 않는다.
+		assertThat(ErrorCode.fromStatus(400)).isEqualTo(ErrorCode.INVALID_INPUT);
+		assertThat(ErrorCode.fromStatus(404)).isEqualTo(ErrorCode.NOT_FOUND);
+	}
+
+	@Test
 	@DisplayName("ROC-186: fromStatus(422)는 NO_DATA를 고르지 않고(Spring 예외의 422가 NO_DATA로 나가지 않게), 404는 공통 NOT_FOUND다")
 	void fromStatusSkipsNoData() {
 		assertThat(ErrorCode.fromStatus(422)).isNull();
