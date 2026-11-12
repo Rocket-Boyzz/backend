@@ -4,7 +4,7 @@
 - 날짜: 2026-11-12
 - 범위: backend
 - 결정한 사람: 문주현
-- 관련: Jira ROC-317(후속 프론트 ROC-201, 평가 저장 ROC-314), 요구사항 FR-039(2026-11-12 MVP 포함 결정), 화면 SCR-023 "가격 평가 분포" 패널, 공통 [ADR-073](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/16482343) 결정 5·확인 필요, 공통 ADR-040 2-4(frontend 제안 `proposed.priceSurvey.{responses,expensiveRate}`), NFR-010, [2026-11-12-price-rating.md](2026-11-12-price-rating.md) · [2026-11-02-dashboard-core-metrics.md](2026-11-02-dashboard-core-metrics.md) · [2026-11-02-dashboard-small-sample.md](2026-11-02-dashboard-small-sample.md) · [2026-11-03-dashboard-judgements.md](2026-11-03-dashboard-judgements.md)
+- 관련: Jira ROC-317(후속 프론트 ROC-201, 평가 저장 ROC-314), 요구사항 FR-039(2026-11-12 MVP 포함 결정), 화면 SCR-023 "가격 평가 분포" 패널, 공통 [ADR-073](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/16482343) 결정 5·확인 필요, 공통 [ADR-076](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/16777242)(이 결정의 공통 기록, 2026-11-12, 제안), 공통 ADR-040 2-4(frontend 제안 `proposed.priceSurvey.{responses,expensiveRate}`), NFR-010, [2026-11-12-price-rating.md](2026-11-12-price-rating.md) · [2026-11-02-dashboard-core-metrics.md](2026-11-02-dashboard-core-metrics.md) · [2026-11-02-dashboard-small-sample.md](2026-11-02-dashboard-small-sample.md) · [2026-11-03-dashboard-judgements.md](2026-11-03-dashboard-judgements.md)
 
 ## 배경
 ROC-314가 소비자의 가격 평가(비싸다·적절하다·싸다)를 새 표 `"priceRating"`에 저장한다. 공통 ADR-073 결정 5는 "분포 집계·응답률·판정·AI 입력은 ROC-317과 별도 결정으로 미룬다"고 했고, "확인 필요"에 "기준 시각·소표본 처리는 ROC-317에서 정한다"를 남겼다.
@@ -84,7 +84,7 @@ where i."productId" = ?
 - 이 결정은 AI 인사이트 입력에 영향이 없다(`AiInsightInputMapper` 불변). 이 값을 AI 입력에 넣을지는 별도 결정이다.
 
 ## 확인 필요
-- 공통 ADR 기록: 응답 계약(`proposed.priceSurvey`)·소표본 설정·기간 기준은 프론트(ROC-201)와 AI 입력 결정에 영향을 주므로 공통 ADR로 남길지 사용자가 정한다(공통 ADR-073 확인 필요 항목 "기준 시각·소표본 처리"를 이 결정이 닫는다).
+- ~~공통 ADR 기록~~ → 공통 [ADR-076](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/16777242)(2026-11-12, 제안)으로 기록했다. ADR-073 확인 필요 항목 "기준 시각·소표본 처리"를 닫는다고 ADR-073 상태에도 표시했다. 팀 확인 뒤 확정으로 바꾼다.
 - 백엔드 API 명세서 §10: `proposed.priceSurvey` 필드를 명세에 반영한다(`2026-10-29-confluence-spec-gaps.md`에 행을 더했다).
 - 프론트 ROC-201(강태훈)에 카테고리 비교 값이 없다는 점과 응답 없음 모양(수 0·비율 `null`·`smallSample` `true`)을 알린다.
-- FR-039를 MVP에 넣기로 한 2026-11-12 결정의 공통 ADR 기록이 아직 없다(Jira에만 있다).
+- ~~FR-039 MVP 포함 결정의 공통 ADR 기록이 없다~~ → 공통 [ADR-076](https://rocket-boyzz.atlassian.net/wiki/spaces/VZCMZ/pages/16777242) 결정 0으로 기록했다. 요구사항 정의서 FR-039(Should 표기)와 백엔드 API 명세서 §10은 아직 고치지 않았다.
