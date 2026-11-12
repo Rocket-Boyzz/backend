@@ -169,7 +169,7 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
     <header class="intro">
       <div class="eyebrow">Rocket-Boyzz/backend · PostgreSQL 17 · Flyway V1–V12</div>
       <h1>내일의 장 DB 스키마</h1>
-      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>)을 더한 기준입니다.</p>
+      <p class="lede">백엔드 마이그레이션(<code>src/main/resources/db/migration</code>)이 만드는 표 전체입니다. 컬럼 설명은 마이그레이션의 <code>comment on</code> 원문이고, 2026-10-30 develop(<code>4093bd5</code>)에 V4(ROC-165, 연령대 5구간), V5(ROC-128, 가상 주문 항목 순서 <code>virtualOrderItem.position</code>), V6(ROC-178, 상품 내린 시각 <code>product.hiddenAt</code>), V7(ROC-172, 수정본 핵심 특징 <code>productRevision.keyFeatures</code> 추가·<code>companyDescription</code> 삭제·<code>description</code> 필수), V8(ROC-180, 상품 전체 중량 <code>totalAmount</code>·<code>amountUnit</code>, 카테고리 단위 <code>category.amountUnit</code>), V9(ROC-123, 가격 통계 중앙값 <code>categoryPriceStat.medianPrice</code>, 가격 칸 100g(ml)당 기준), V10(ROC-203, AI 인사이트 완료 결과 <code>aiInsight</code>), V13(ROC-286, 상품 월드컵 표 3개 <code>worldCup</code>·<code>worldCupCandidate</code>·<code>worldCupResult</code>, 공통 ADR-070 제안)을 더한 기준입니다.</p>
       <div class="stats" id="stats"></div>
     </header>
 
@@ -182,7 +182,7 @@ footer.src { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(-
 
     <section class="block" id="erd">
       <h2>ERD</h2>
-      <p>표 17개의 컬럼과 키, 외래 키 27개를 까마귀발 표기로 그렸습니다. <code>PK</code> 기본 키, <code>FK</code> 외래 키, <code>UK</code> 중복 불가. 선 끝의 <code>||</code>는 정확히 하나, <code>o|</code>는 없거나 하나, <code>o{</code>는 0개 이상, <code>|{</code>는 1개 이상입니다. 그림이 크면 옆으로 밀어서 보세요.</p>
+      <p>표 20개의 컬럼과 키, 외래 키 32개를 까마귀발 표기로 그렸습니다. <code>PK</code> 기본 키, <code>FK</code> 외래 키, <code>UK</code> 중복 불가. 선 끝의 <code>||</code>는 정확히 하나, <code>o|</code>는 없거나 하나, <code>o{</code>는 0개 이상, <code>|{</code>는 1개 이상입니다. 그림이 크면 옆으로 밀어서 보세요.</p>
       <div class="diagram">
 <pre class="mermaid">
 erDiagram
@@ -368,6 +368,30 @@ erDiagram
     date requestedDate
     timestamptz completedAt
   }
+  worldCup {
+    uuid id PK
+    text title
+    text description
+    text organizerType
+    uuid companyId FK
+    text status
+    timestamptz createdAt
+    timestamptz closedAt
+  }
+  worldCupCandidate {
+    uuid worldCupId PK, FK
+    uuid productId PK, FK
+  }
+  worldCupResult {
+    uuid id PK
+    uuid worldCupId
+    uuid consumerId FK
+    uuid winnerProductId FK
+    text ageGroup
+    text gender
+    timestamptz occurredAt
+    timestamptz receivedAt
+  }
   consumer ||--o{ consumerIdentity : "로그인 수단"
   consumer ||--o{ virtualOrder : "주문"
   consumer ||--o{ behaviorEvent : "행동"
@@ -395,6 +419,11 @@ erDiagram
   virtualOrder |o--o{ behaviorEvent : "구매 주문"
   company ||--o{ aiInsight : "인사이트 결과"
   product ||--o{ aiInsight : "인사이트 결과"
+  company |o--o{ worldCup : "기업 월드컵 주최"
+  worldCup ||--o{ worldCupCandidate : "후보"
+  product ||--o{ worldCupCandidate : "후보 상품"
+  consumer ||--o{ worldCupResult : "우승 결과"
+  worldCupCandidate ||--o{ worldCupResult : "우승 후보(복합 외래 키)"
 </pre>
       </div>
       <p class="diagram-note"><code>idempotencyRecord</code>는 <code>resourceId</code>가 요청 종류마다 다른 표(<code>productReview</code>·<code>virtualOrder</code>)를 가리켜 외래 키가 없으므로 선 없이 따로 있습니다. 허용 값·CHECK·인덱스는 아래 표 카드에 있습니다.</p>
@@ -413,7 +442,7 @@ erDiagram
     <div id="domains"></div>
 
     <footer class="src">
-      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032).
+      근거: <code>V1__init_schema.sql</code>(Confluence 데이터 스키마 3538955 + tomorrow-market <code>docs/erd-schema-test</code> schema.sql의 제약), <code>V2__idempotency_record.sql</code>(ROC-114), <code>V3__virtual_order_total_amount_bigint.sql</code>(ROC-112 개선, <code>virtualOrder.totalAmount</code> integer → bigint), <code>V4__age_group_five_groups.sql</code>(ROC-165, 연령대 5구간·공통 ADR-027), <code>V5__virtual_order_item_position.sql</code>(ROC-128, <code>virtualOrderItem.position</code>), <code>V6__product_hidden_at.sql</code>(ROC-178, <code>product.hiddenAt</code>), <code>V7__product_revision_key_features.sql</code>(ROC-172, <code>productRevision.keyFeatures</code>·<code>companyDescription</code> 삭제, 공통 ADR-033), <code>V8__product_total_amount.sql</code>(ROC-180, <code>totalAmount</code>·<code>amountUnit</code>), <code>V9__category_price_stat_median.sql</code>(ROC-123, <code>categoryPriceStat.medianPrice</code>·100g(ml)당 기준), <code>V10__ai_insight.sql</code>(ROC-203, <code>aiInsight</code>, 공통 ADR-053), <code>V11__category_naver_code_not_null_unique.sql</code>(ROC-227, <code>category.naverCategoryCode</code> NOT NULL·UNIQUE, 공통 ADR-032), <code>V13__world_cup.sql</code>(ROC-286, 월드컵 표 3개, 공통 ADR-070).
       스키마를 바꾸면 마이그레이션과 이 페이지, 관련 명세를 함께 고칩니다.
     </footer>
   </main>
@@ -624,6 +653,33 @@ const DOMAINS = [
       { n: "requestedDate", t: "date", nn: 1, d: "requestedAt의 Asia/Seoul 날짜. 같은 날 재사용 기준" },
       { n: "completedAt", t: "timestamptz", nn: 1, d: "backend가 완료를 처음 본(저장한) 시각" },
     ], checks: ["fromDate ≤ toDate"], uniques: ["(companyId, productId, fromDate, toDate, requestedDate)"], indexes: ["productId"] },
+  ]},
+  { key: "worldcup", name: "상품 월드컵", note: "운영자·기업이 후보 상품 8개로 월드컵을 열고, 소비자가 고른 우승 상품만 남깁니다(공통 ADR-070, 제안). 대결 과정은 저장하지 않습니다.", tables: [
+    { n: "worldCup", ko: "월드컵", v: "V13", d: "운영자 월드컵과 기업 월드컵이 한 표를 쓴다. 후보 상품은 worldCupCandidate에 8개를 둔다. 기업 월드컵의 후보가 자사 상품인지는 서비스가 확인한다(ROC-286).", cols: [
+      ID("월드컵 ID"),
+      { n: "title", t: "text", nn: 1, ck: "1~30자", d: "제목. 앞뒤 공백을 뺀 1~30자(공백만 있는 제목은 서비스가 막는다)" },
+      { n: "description", t: "text", ck: "40자 이하", d: "설명. 없거나 40자 이하" },
+      { n: "organizerType", t: "text", nn: 1, vals: ["operator","company"], d: "주최자 종류: 운영자 / 기업" },
+      { n: "companyId", t: "uuid", fk: "company", d: "주최 기업. 기업 월드컵이면 필수, 운영자 월드컵이면 NULL" },
+      { n: "status", t: "text", nn: 1, df: "'open'", vals: ["open","closed"], d: "진행 중 / 닫힘" },
+      CREATED("만든 시각"),
+      { n: "closedAt", t: "timestamptz", d: "닫은 시각. 진행 중이면 NULL, 닫혔으면 필수" },
+    ], checks: ["company면 companyId가 있고 operator면 없다", "open이면 closedAt이 NULL이고 closed면 값이 있다"],
+       indexes: ["(status, createdAt desc, id desc)", "(companyId, createdAt desc, id desc)"] },
+    { n: "worldCupCandidate", ko: "월드컵 후보 상품", v: "V13", d: "월드컵 하나에 후보 정확히 8개(서비스가 검사, DB는 강제하지 않음). 후보의 순서는 저장하지 않는다. 기본 키는 (월드컵, 상품) 쌍이다.", cols: [
+      { n: "worldCupId", t: "uuid", pk: 1, nn: 1, fk: "worldCup", d: "월드컵" },
+      { n: "productId", t: "uuid", pk: 1, nn: 1, fk: "product", d: "후보 상품. 같은 상품은 한 월드컵에 한 번만 들어간다" },
+    ], indexes: ["productId"] },
+    { n: "worldCupResult", ko: "월드컵 우승 결과", v: "V13", d: "소비자가 월드컵을 마치고 고른 우승 상품. 추가만 하고 고치지 않는다. id는 브라우저가 만들고 같은 ID는 한 번만 저장한다. 랭킹은 이 표를 집계해 만든다. 같은 소비자가 같은 월드컵을 다시 해서 여러 번 남길 수 있다.", cols: [
+      { n: "id", t: "uuid", pk: 1, d: "결과 고유 ID. 클라이언트가 만들고, 같은 ID로 다시 보내면 무시한다 (기본값 없음)" },
+      { n: "worldCupId", t: "uuid", nn: 1, d: "월드컵. (worldCupId, winnerProductId) 복합 외래 키(→ worldCupCandidate)의 일부" },
+      { n: "consumerId", t: "uuid", nn: 1, fk: "consumer", d: "월드컵을 한 소비자(로그인 필수). 소비자 외래 키라 기업·운영자 결과는 저장되지 않는다" },
+      { n: "winnerProductId", t: "uuid", nn: 1, fk: "worldCupCandidate", d: "우승 상품. 그 월드컵의 후보여야 한다(복합 외래 키 (worldCupId, winnerProductId) → worldCupCandidate). 이 외래 키가 월드컵·상품의 존재도 보장해 각각의 외래 키는 두지 않는다" },
+      { n: "ageGroup", t: "text", nn: 1, vals: AGE, d: "서버가 프로필에서 채운 연령대 5구간(behaviorEvent와 같은 값)" },
+      { n: "gender", t: "text", nn: 1, vals: ["여","남"], d: "서버가 프로필에서 채운 성별(behaviorEvent와 같은 값)" },
+      { n: "occurredAt", t: "timestamptz", nn: 1, d: "우승을 고른 시각(브라우저)" },
+      { n: "receivedAt", t: "timestamptz", nn: 1, df: "now()", d: "서버 수신 시각" },
+    ], indexes: ["(worldCupId, winnerProductId)"] },
   ]},
 ];
 

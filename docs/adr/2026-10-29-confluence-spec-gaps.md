@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·108·109·110·113·114·119·121·123·124·125·126·129·130·131·132·137·138·172·173·175·176·178·180·185·186·194·195·196·213·284, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·108·109·110·113·114·119·121·123·124·125·126·129·130·131·132·137·138·172·173·175·176·178·180·185·186·194·195·196·213·284·286, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -33,6 +33,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | productRevision 컬럼 | `companyDescription` text NOT NULL(기업이 쓴 설명), `description` text NULL 허용(비면 승인 때 companyDescription) | 공통 ADR-033 [제안]대로 `"keyFeatures"` text NOT NULL 추가, `companyDescription` 삭제, `description` NOT NULL(V7). 기존 행은 description이 NULL·공백뿐이면 companyDescription으로, keyFeatures는 companyDescription으로 채움(사용자 결정). 기존 `productCheck.hits`의 field `companyDescription`은 이력으로 둠 → 컬럼 131개 그대로 | 2026-11-03-revision-key-features.md · ROC-172 |
 | category·product·productRevision 전체 중량 | 컬럼 없음(가격 통계 산식은 ROC-159 댓글·ai PR #60 5절에서 제안) | V8: `category."amountUnit"` text NOT NULL DEFAULT `'g'`, CHECK `g`·`ml`(아이스크림 `50023080`만 `ml`로 update). `productRevision`·`product`에 `"totalAmount"` numeric(10,2) CHECK `> 0`, `"amountUnit"` text CHECK `g`·`ml`, 둘 다 NULL 허용이고 짝 CHECK(둘 다 NULL 또는 둘 다 NOT NULL). 기존 행은 NULL. 컬럼 131 → 136개 | 2026-11-03-product-total-amount.md · ROC-180 |
 | categoryPriceStat 가격 칸 | `avgPrice`·`refLowPrice`·`refHighPrice`(낱개 가격 기준 평균가·참고 범위), CHECK `(status = 'ok') = ("avgPrice" is not null)`, 중앙값 칸 없음 | V9: `"medianPrice" integer` 추가. 가격 칸은 모두 100g(ml)당 원 단위 정수이고 `refLowPrice`·`refHighPrice`는 이름을 두고 뜻만 25%·75% 분위수로 바꿈(API 응답 `p25Price`·`p75Price`). V1 CHECK를 지우고 `categoryPriceStat_prices_check`(ok면 네 가격 모두 NOT NULL, insufficient면 모두 NULL)·`categoryPriceStat_price_order_check`(refLowPrice ≤ medianPrice ≤ refHighPrice) 추가. 표·컬럼 설명을 100g(ml)당 기준으로 고침. `methodVersion` = `v1-per100-median-iqr`. 행은 조회할 때 백엔드가 계산해 결과가 바뀌었을 때만 넣고 지우지 않음. V9 전 행은 가격 칸이 모두 NULL인 insufficient 행만 통과. 컬럼 136 → 137개 | 2026-11-03-category-price-stats.md · ROC-123 |
+| 월드컵 표 3개 | 표 없음(표 17개 · 컬럼 148개 · 외래 키 27개 기준) | 공통 ADR-070(제안)대로 V13에서 `"worldCup"`(8컬럼: id·title·description·organizerType·companyId·status·createdAt·closedAt)·`"worldCupCandidate"`(2컬럼: worldCupId·productId, 기본 키 (worldCupId, productId))·`"worldCupResult"`(8컬럼: id·worldCupId·consumerId·winnerProductId·ageGroup·gender·occurredAt·receivedAt) 추가 → 표 20개 · 컬럼 166개 · 외래 키 32개. 후보 8개는 DB가 강제하지 않고 서비스가 검사. 우승 상품이 그 월드컵 후보인지는 (worldCupId, winnerProductId) → worldCupCandidate 복합 외래 키로 강제하고 worldCupId·winnerProductId 단일 외래 키는 두지 않음. 후보 순서·라운드 크기·대결 선택 표는 ADR-070이 없앰. 월드컵 표 3개를 데이터 스키마 문서에 추가해야 함 | 2026-11-12-world-cup-schema.md · ROC-286 |
 
 ### 백엔드 API 명세서 (3440715, 초안)
 
