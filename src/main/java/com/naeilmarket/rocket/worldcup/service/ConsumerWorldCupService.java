@@ -29,8 +29,8 @@ import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery.Row;
  * <li>진행 중({@code open})인 월드컵만 보여 준다. 닫힌 월드컵은 목록에 없고 상세는 없는 월드컵과 같은 404
  * {@code WORLD_CUP_NOT_FOUND}다(둘을 구분하지 않는다).</li>
  * <li>응답에는 월드컵 이름·소개·후보의 이름·가격·단위·사진만 싣는다. 주최자, 회사명, 브랜드, 상품 유형은 싣지 않는다(BR-003).</li>
- * <li>상세는 부를 때마다 후보 순서를 무작위로 섞는다. 앞의 두 후보가 첫 경기다. 후보 상품이 내려가 있어도 8개를 그대로 준다(ROC-299가
- * 그런 월드컵을 닫는다).</li>
+ * <li>상세는 부를 때마다 후보 순서를 무작위로 섞는다. 앞의 두 후보가 첫 경기다. 후보 상품이 내려가 있어도 8개를 그대로 준다(상품을 내릴 때
+ * {@link WorldCupAutoClose}가 그 월드컵을 닫으므로 보통은 생기지 않는 상태다, ROC-299).</li>
  * <li>목록의 정렬·커서·{@code size}는 장보기 목록과 같다: {@code createdAt}·{@code id} 내림차순, base64url keyset 커서
  * ({@link ShoppingProductCursor}의 시각 자리에 createdAt), {@code size} 기본 20(1~100), 마지막 페이지의 {@code nextCursor}는
  * {@code null}.</li>

@@ -68,7 +68,8 @@ public class ConsumerWorldCupQuery {
 
 	/**
 	 * 월드컵의 후보 상품을 상품 id 순으로 읽는다(섞기 전의 고정된 순서). 상품이 내려가(hidden) 있어도 후보 행이 있으면 그대로 읽는다 —
-	 * 한 대진은 항상 8개여야 하고, 내려간 상품이 든 월드컵을 닫는 것은 ROC-299가 한다.
+	 * 한 대진은 항상 8개여야 한다. 상품을 내릴 때 그 상품이 든 월드컵을 닫는 것은 {@code WorldCupAutoClose}(ROC-299)가 하므로 열린
+	 * 월드컵에 내려간 상품이 있는 일은 보통 없다.
 	 */
 	public List<ConsumerWorldCupCandidate> findCandidates(UUID worldCupId) {
 		return this.jdbc.query("""

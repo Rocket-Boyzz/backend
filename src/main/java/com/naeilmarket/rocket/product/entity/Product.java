@@ -137,6 +137,10 @@ public class Product {
 	/**
 	 * 상품을 내린다. 이미 내린 상품이면 아무것도 바꾸지 않는다(같은 요청을 다시 보내도 같은 결과). 진열 시각({@code listedAt})은 반응
 	 * 수집 시작일이라 그대로 둔다. 이미 내린 상품의 {@code hiddenAt}은 처음 내린 시각 그대로다.
+	 *
+	 * <p>
+	 * 이 메서드는 상품 상태만 바꾼다. 그 상품이 든 진행 중 월드컵을 닫는 일은 부르는 쪽이 같은 트랜잭션에서
+	 * {@code WorldCupAutoClose.closeOpenContaining}으로 해야 한다(ROC-299).
 	 * @param now 내린 시각({@code updatedAt}·{@code hiddenAt})
 	 */
 	public void hide(Instant now) {

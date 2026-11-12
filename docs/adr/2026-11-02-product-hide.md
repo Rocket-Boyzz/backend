@@ -65,6 +65,7 @@ API 명세서 §7 [초안]은 `PATCH /company/products/{productId}`, 요청 `{ "
 - frontend: 상품 관리 화면에서 내리기 → `PATCH` 200이면 `status: hidden` 표시. 이벤트 전송이 400 `INVALID_EVENT`면 `details.eventIds`만 버리고 나머지를 다시 보낸다(내린 상품이 장바구니·화면에 남아 있던 경우). 주문은 400 `PRODUCT_NOT_LISTED` 안내.
 - 수정해야 할 문서: 백엔드 API 명세서 §7(없는 상품 404 `PRODUCT_NOT_FOUND`, 확인 순서, 멱등, 본문 없음·형식별 `INVALID_STATUS`, 메시지), §9(내린 상품 이벤트는 `INVALID_EVENT`). `2026-10-29-confluence-spec-gaps.md`에 한 줄 추가했다.
 - 후속 작업: `GET /company/products`(자사 상품 목록, 내린 상품 포함 여부·정렬 결정 포함), 대시보드 API가 내린 상품을 계속 조회하게 할 때 이 ADR을 참고.
+- ROC-299: 상품을 내릴 때 그 상품이 후보인 진행 중 월드컵도 같은 트랜잭션에서 닫는다(`2026-11-12-world-cup-auto-close.md`). 응답·확인 순서는 바뀌지 않는다.
 
 ## 확인 필요
 - 내린 상품의 재진열·재심사(§14). 지금은 하지 않는다. 열면 `INVALID_STATUS` 범위, `ProductDraft.isListed`, 승인 API의 "이미 진열 상품이 있으면 409 `CONFLICT`"를 함께 다시 본다.
