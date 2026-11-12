@@ -59,13 +59,15 @@ public class ImageGenerationRepository {
 	}
 
 	/**
-	 * 그 기업이 [from, to) 사이에 요청한 시도 중 {@code failed}가 아닌 것의 수(하루 상한 판정). 10분이 지난 {@code requested}는 앞서
-	 * {@link #expireStale}로 {@code failed}가 돼 있어야 빠진다.
+	 * 그 기업이 [from, to) 사이에 요청한 기록의 수(하루 상한 판정). <b>상태와 무관하게 모두 센다</b>: {@code failed}와 10분이 지난
+	 * {@code requested}(결과를 조회하지 않은 요청)도 센다(사용자 결정 2026-11-12). 하루 상한은 새 그룹을 만들어 그룹당 횟수를 우회하는 것과 결과를
+	 * 조회하지 않고 반복 요청하는 것을 막는 안전장치라 끊긴 요청도 비용이 나갔을 수 있다고 본다. 그룹당 횟수({@code ImageGenerationLimits})와
+	 * 달리 {@code failed}를 돌려주지 않는다.
 	 */
-	public int countCountedBetween(UUID companyId, Instant fromInclusive, Instant toExclusive) {
+	public int countBetween(UUID companyId, Instant fromInclusive, Instant toExclusive) {
 		Integer count = this.jdbc.queryForObject("select count(*) from \"productImageGeneration\" where \"companyId\" = ? "
-				+ "and status <> 'failed' and \"createdAt\" >= ? and \"createdAt\" < ?", Integer.class, companyId,
-				utc(fromInclusive), utc(toExclusive));
+				+ "and \"createdAt\" >= ? and \"createdAt\" < ?", Integer.class, companyId, utc(fromInclusive),
+				utc(toExclusive));
 		return (count != null) ? count : 0;
 	}
 

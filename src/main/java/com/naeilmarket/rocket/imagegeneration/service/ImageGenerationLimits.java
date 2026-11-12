@@ -67,7 +67,8 @@ public final class ImageGenerationLimits {
 	/**
 	 * 요청을 거절할 사유. 없으면 접수할 수 있다.
 	 * @param groupAttempts 같은 기업·같은 그룹의 기록 전부(순서 무관)
-	 * @param dailyCount 기업의 오늘(Asia/Seoul) 횟수에 넣는 시도 수(10분 지난 requested는 뺀 값)
+	 * @param dailyCount 기업의 오늘(Asia/Seoul) 요청 수 전체. 그룹 횟수와 달리 {@code failed}·10분 지난 {@code requested}도 센 값이다(사용자
+	 * 결정 2026-11-12: 하루 상한은 새 그룹 우회와 결과 미조회 반복을 막는 안전장치라 모든 요청을 센다)
 	 * @param dailyLimit 기업 하루 상한
 	 * @param inputHash 이번 요청의 입력 지문
 	 */

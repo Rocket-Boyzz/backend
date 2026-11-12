@@ -56,9 +56,10 @@ import static com.naeilmarket.rocket.productdraft.service.ProductInputRules.isBl
  * <ul>
  * <li>검사 순서(앞에서 걸린 하나만 응답): 기업 확인 → 입력 400 → 그룹 3회 409 → 입력 그대로 409 → 하루 상한 429 → 진행 중 409 → 보관소 자리 503
  * → AI 접수(오류는 그대로 전달).</li>
- * <li>횟수는 같은 기업·같은 그룹의 기록만 센다(다른 기업이 같은 그룹 uuid를 써도 섞이지 않는다). 하루는 Asia/Seoul 날짜다.</li>
- * <li>10분이 지난 {@code requested} 기록은 실패로 보고 처리할 때 {@code failed}로 바꾼다(그 기업의 모든 그룹). 그래서 횟수·하루 상한·진행 중
- * 검사에서 빠진다.</li>
+ * <li>횟수는 같은 기업·같은 그룹의 기록만 센다(다른 기업이 같은 그룹 uuid를 써도 섞이지 않는다). 하루 상한은 Asia/Seoul 날짜의 그 기업
+ * 요청 전체를 센다(failed·10분 지난 requested 포함, 사용자 결정 2026-11-12).</li>
+ * <li>10분이 지난 {@code requested} 기록은 실패로 보고 처리할 때 {@code failed}로 바꾼다(그 기업의 모든 그룹). 그래서 그룹 횟수·진행 중
+ * 검사에서 빠진다(하루 상한은 센다).</li>
  * <li>판정부터 기록 추가까지를 기업 단위 잠금({@code COMPANY_LOCKS})으로 직렬화한다. 같은 그룹을 두 번 눌러도 접수는 한 번뿐이고 하루 상한도 넘지
  * 않는다. 서버 한 대 전제다(AI 작업 보관소가 서버 메모리라 같은 전제).</li>
  * <li>AI 접수가 실패하면 기록을 남기지 않는다(횟수를 쓰지 않는다). 접수한 뒤 기록 추가가 실패하면 보관한 작업을 지운다.</li>
@@ -141,12 +142,12 @@ public class ImageGenerationService {
 
 	private ImageGenerationAcceptedResponse submitLocked(UUID companyId, ValidInput input, String requestId) {
 		Instant now = this.clock.instant();
-		// 10분이 지난 requested는 실패로 본다. 판정 전에 failed로 바꿔 하루 상한 집계(DB)도 같은 기준이 되게 한다.
+		// 10분이 지난 requested는 실패로 본다(그룹 횟수·진행 중 판정에서 뺀다). 하루 상한은 이 상태와 무관하게 오늘 요청 전체를 센다.
 		this.generations.expireStale(companyId, now.minus(ImageGenerationLimits.IN_PROGRESS_WINDOW));
 
 		List<ImageGeneration> attempts = this.generations.findByGroup(companyId, input.groupId());
 		KstDateRange today = new KstDateRange(KstDateRange.kstDate(now), KstDateRange.kstDate(now));
-		int dailyCount = this.generations.countCountedBetween(companyId, today.startInclusive(),
+		int dailyCount = this.generations.countBetween(companyId, today.startInclusive(),
 				today.endExclusive());
 		int dailyLimit = this.properties.dailyLimitPerCompany();
 		Optional<Rejection> rejection = ImageGenerationLimits.check(attempts, dailyCount, dailyLimit,

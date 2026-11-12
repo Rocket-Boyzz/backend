@@ -118,6 +118,17 @@ class ImageGenerationLimitsTests {
 	}
 
 	@Test
+	@DisplayName("ROC-303: 하루 상한 횟수는 호출하는 쪽이 센 전체 요청 수다. 이 그룹의 시도가 모두 실패·10분 지난 requested여도 상한을 넘으면 DAILY_LIMIT이다")
+	void dailyLimitIsIndependentOfGroupAttemptCounting() {
+		List<ImageGeneration> attempts = List.of(attempt(ImageGenerationStatus.FAILED, OTHER, minutesAgo(200)),
+				attempt(ImageGenerationStatus.REQUESTED, "h2", minutesAgo(60)));
+
+		assertThat(ImageGenerationLimits.countedAttempts(attempts, NOW)).isZero();
+		assertThat(check(attempts, DAILY_LIMIT)).contains(Rejection.DAILY_LIMIT);
+		assertThat(check(attempts, DAILY_LIMIT - 1)).isEmpty();
+	}
+
+	@Test
 	@DisplayName("ROC-303: 10분 안의 requested가 있으면 IN_PROGRESS다")
 	void inProgress() {
 		assertThat(check(List.of(attempt(ImageGenerationStatus.REQUESTED, OTHER, minutesAgo(2))), 0))

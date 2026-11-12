@@ -381,13 +381,13 @@ class ImageGenerationApiTests extends ImageGenerationApiTestBase {
 	// ===== 4. 기업 하루 상한 =====
 
 	@Test
-	@DisplayName("ROC-303: 기업이 오늘(KST) 20회를 시도했으면 429 IMAGE_GENERATION_DAILY_LIMIT { limit: 20 }이다. 새 그룹을 만들어도 같다")
+	@DisplayName("ROC-303: 기업이 오늘(KST) 20회를 요청했으면 429 IMAGE_GENERATION_DAILY_LIMIT { limit: 20 }이다. 새 그룹을 만들어도, 요청 중·완료·실패가 섞여 있어도 같다")
 	void dailyLimitReached() throws Exception {
 		this.clock.fixAt(NOW);
 		Fixture f = fixture();
+		String[] statuses = { "completed", "requested", "failed" };
 		for (int i = 0; i < 20; i++) {
-			insertGeneration(f.companyId(), UUID.randomUUID(), (i % 2 == 0) ? "completed" : "requested", "h" + i,
-					NOW.minusSeconds(60L + i));
+			insertGeneration(f.companyId(), UUID.randomUUID(), statuses[i % 3], "h" + i, NOW.minusSeconds(60L + i));
 		}
 
 		generate(f.companyId(), body(f)).andExpect(status().isTooManyRequests())
@@ -399,25 +399,48 @@ class ImageGenerationApiTests extends ImageGenerationApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-303: 19회까지는 접수하고, 하루 상한을 세는 것은 failed가 아닌 오늘(KST) 기록뿐이며 다른 기업·어제 기록은 세지 않는다")
-	void dailyLimitCountsOnlyTodaysNonFailedAttemptsOfTheCompany() throws Exception {
+	@DisplayName("ROC-303: 하루 상한은 끊겼든 아니든 요청한 횟수를 모두 센다(사용자 결정 2026-11-12). failed와 10분 지난 requested(결과를 조회하지 않은 요청)도 센다")
+	void dailyLimitCountsFailedAndStaleRequestedToo() throws Exception {
+		this.clock.fixAt(NOW);
+		Fixture f = fixture();
+		for (int i = 0; i < 10; i++) {
+			insertGeneration(f.companyId(), UUID.randomUUID(), "failed", "f" + i, NOW.minusSeconds(100L + i));
+		}
+		for (int i = 0; i < 5; i++) {
+			insertGeneration(f.companyId(), UUID.randomUUID(), "requested", "s" + i,
+					NOW.minus(Duration.ofMinutes(30)).minusSeconds(i));
+		}
+		for (int i = 0; i < 5; i++) {
+			insertGeneration(f.companyId(), UUID.randomUUID(), "completed", "c" + i, NOW.minusSeconds(200L + i));
+		}
+
+		generate(f.companyId(), body(f)).andExpect(status().isTooManyRequests())
+			.andExpect(jsonPath("$.error.code").value("IMAGE_GENERATION_DAILY_LIMIT"));
+
+		assertThat(this.ai.requests()).isEmpty();
+		assertThat(generationCount(f.companyId())).isEqualTo(20);
+	}
+
+	@Test
+	@DisplayName("ROC-303: 19회까지는 접수한다. 하루 상한은 오늘(KST) 그 기업의 기록 전체를 세고 다른 기업·어제 기록은 세지 않는다")
+	void dailyLimitCountsTodaysRecordsOfTheCompany() throws Exception {
 		this.clock.fixAt(NOW);
 		Fixture f = fixture();
 		UUID otherCompany = insertCompany();
 		// 오늘(11-12 KST) 시작 = 11-11T15:00:00Z. 어제의 마지막 순간은 세지 않고 오늘의 첫 순간은 센다.
 		Instant todayStart = Instant.parse("2026-11-11T15:00:00Z");
 		insertGeneration(f.companyId(), UUID.randomUUID(), "completed", "y1", todayStart.minusSeconds(1));
-		insertGeneration(f.companyId(), UUID.randomUUID(), "completed", "y2", todayStart.minus(Duration.ofHours(5)));
+		insertGeneration(f.companyId(), UUID.randomUUID(), "failed", "y2", todayStart.minus(Duration.ofHours(5)));
 		insertGeneration(f.companyId(), UUID.randomUUID(), "failed", "f1", NOW.minusSeconds(100));
 		insertGeneration(f.companyId(), UUID.randomUUID(), "failed", "f2", NOW.minusSeconds(101));
 		for (int i = 0; i < 25; i++) {
 			insertGeneration(otherCompany, UUID.randomUUID(), "completed", "o" + i, NOW.minusSeconds(200L + i));
 		}
 		insertGeneration(f.companyId(), UUID.randomUUID(), "completed", "first-of-day", todayStart);
-		for (int i = 1; i < 19; i++) {
+		for (int i = 1; i <= 16; i++) {
 			insertGeneration(f.companyId(), UUID.randomUUID(), "completed", "t" + i, NOW.minusSeconds(300L + i));
 		}
-		// 오늘 센 기록 19개(첫 순간 1 + 18), 어제 2·실패 2·다른 기업 25는 제외
+		// 오늘 센 기록 19개(첫 순간 1 + 완료 16 + 실패 2), 어제 2·다른 기업 25는 제외
 		aiAccepts("CREATED");
 		generate(f.companyId(), body(f)).andExpect(status().isAccepted());
 
