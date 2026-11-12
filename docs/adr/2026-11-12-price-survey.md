@@ -58,8 +58,9 @@ where i."productId" = ?
   and o."createdAt" >= ?
   and o."createdAt" < ?
 ```
-- 경로: `virtualOrderItem_productId_idx`로 이 상품의 품목을 찾고, 평가는 기본 키 `("virtualOrderId","productId")`로, 주문은 인덱스로 찾는다. 평가 표만으로는 상품 ID로 찾을 인덱스가 없어(기본 키가 주문 ID로 시작한다) 품목에서 시작한다. `ProductMetricsQueryTests`가 실행 계획(순차 탐색을 끈 상태)에서 순차 탐색 없이 품목 인덱스와 `priceRating_pkey`를 타는지 확인한다.
-- 새 인덱스(V18)는 만들지 않았다. 마이그레이션 없음.
+- 경로: 인덱스 경로는 있다. `virtualOrderItem_productId_idx`로 이 상품의 품목을 찾고, 평가는 기본 키 `("virtualOrderId","productId")`로, 주문은 인덱스로 찾는 계획이 순차 탐색을 끈 상태(`enable_seqscan = off`)에서 나온다. `ProductMetricsQueryTests`는 그 강제 계획에서 세 표를 모두 인덱스로 찾는다는 것만 확인한다(행이 적은 테스트 DB에서는 앞선 테스트의 데이터에 따라 플래너가 시작 표를 바꾼다: 품목은 `virtualOrderItem_productId_idx` 또는 `virtualOrderItem_pkey`, 주문은 `virtualOrder_pkey` 또는 `virtualOrder_consumerId_createdAt_idx`).
+- 기본 설정의 계획은 평가 표를 한 번 읽는다. 평가 표만으로는 상품 ID로 찾을 인덱스가 없다(기본 키가 주문 ID로 시작한다). 검토 중 합성 데이터(PostgreSQL 17, 주문 30만·품목 약 11.7만·평가 약 3.5만, 상품 300개 균등)에서 기본 설정 `EXPLAIN (ANALYZE, BUFFERS)`는 `priceRating` Seq Scan(상품 ID 필터)·품목 `virtualOrderItem_productId_idx` Bitmap 스캔 + Hash Join·주문 `virtualOrder_pkey`로 약 10ms(9.5ms)였다. 측정은 합성 데이터이고 운영 규모·분포로 확인한 값이 아니다.
+- 새 인덱스(V18)는 만들지 않았다. 평가가 수십만 건 규모가 되면 `priceRating("productId","virtualOrderId")` 인덱스(V18)를 다시 판단한다. 마이그레이션 없음.
 - `ProductMetricsService`의 지표 SQL 최대 개수가 8개에서 9개로 늘었다(Javadoc 갱신).
 
 ### 8. 권한·오류

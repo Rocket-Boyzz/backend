@@ -645,7 +645,7 @@ src/main/java/com/naeilmarket/rocket/
 │   ├── controller/ · dto/                   ProductMetricsController, ProductMetricsResponse(range·collection·core·conversionRate·trend·segments·proposed(끝에 priceSurvey), core·trend·segments 칸의 smallSample)
 │   ├── persistence/                         집계 SQL(ProductMetricsQuery: core는 consumerId별로 한 번 묶어 행 수·고유 수·고유 노출자·노출과 조회가 모두 있는 소비자를 한 번에, trend는 KST 칸·칸별 첫 조회·전환까지 SQL에서,
 │   │                                        segments는 grouping sets로 세 축을 한 번에, 수집 점검(조회 없는 구매자), 인덱스 productId·eventType·occurredAt,
-│   │                                        가격 평가 분포는 주문 품목 상품 인덱스 → priceRating 기본 키 → 주문, 주문 시각 기준)
+│   │                                        가격 평가 분포는 주문 시각 기준, 주문 품목 상품 인덱스에서 시작(기본 계획은 priceRating을 한 번 읽음, ADR 2026-11-12-price-survey §7))
 │   └── service/                             소유 확인·기간 해석(ProductMetricsService), KST 날짜 기간·운영 기간(KstDateRange),
 │                                            전환율 HALF_UP·null(ConversionRate), 소표본 판정(SmallSampleRule), 단위 day·week와 주 월요일(MetricsUnit), 추이 빈 칸·days(TrendCells),
 │                                            고객군 0 칸·enum 순서·교차 이름(SegmentCells),

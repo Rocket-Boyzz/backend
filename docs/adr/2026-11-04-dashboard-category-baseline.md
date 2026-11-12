@@ -110,7 +110,7 @@ ADR-029 제안값이라 코드에 상수로 두지 않는다. 소표본 30명은
 - frontend 목(`dashboardMocks.ts`)도 `ratio`를 둘째 자리로 반올림하고 `formatRatioTimes`로 보인다.
 
 ### 쿼리와 응답 시간
-- 지표 SQL은 최대 8개다: ROC-138 후속(직전 칸 core)까지 최대 7개였고 카테고리 비교 1개가 더해졌다(세부 카테고리 상품이고 고른 기간이 운영 기간과 겹칠 때, 이 상품 데이터가 없어도 부른다). 카테고리 조회는 가격 위치와 같이 한 번만 읽는다(중량이 없어도 카테고리가 있으면 읽는다).
+- 지표 SQL은 최대 8개다: ROC-138 후속(직전 칸 core)까지 최대 7개였고 카테고리 비교 1개가 더해졌다(세부 카테고리 상품이고 고른 기간이 운영 기간과 겹칠 때, 이 상품 데이터가 없어도 부른다). 카테고리 조회는 가격 위치와 같이 한 번만 읽는다(중량이 없어도 카테고리가 있으면 읽는다). (2026-11-12 ROC-317: 가격 평가 분포 SQL 1개가 더해져 최대 9개다, [`2026-11-12-price-survey.md`](2026-11-12-price-survey.md).)
 - **측정 (2026-11-04, 새 SQL만)**: 측정 스크립트는 저장소에 없다(judgements ADR "응답 시간 측정"과 같은 이유). 임시 `postgres:17` 컨테이너(개발 PC Docker, 기본 설정)에 `product`·`behaviorEvent` 표와 V1 인덱스만 만들고(외래 키·다른 컬럼 없는 단순화), `generate_series`로 넣고 `analyze`한 뒤 캐시가 찬 상태에서 `EXPLAIN (ANALYZE, BUFFERS)`로 세 번 쟀다.
   - 데이터: `behaviorEvent` 667,500행. 대상 상품(세부 카테고리 100) `impression` 50,000행(고유 20,000명)·`product_view` 5,000행(고유 4,000명)·`virtual_purchase` 1,000행. 같은 카테고리 기존 상품 300개(그중 25개는 10,000행씩: impression 80%·product_view 15%·cart_add 5%, 나머지 275개는 product_view 60행·virtual_purchase 8행), 다른 기업 테스트 상품 5개(product_view 500행·virtual_purchase 60행), 다른 세부 카테고리 20개에 기존 상품 300개씩(6,000개, 무작위 view 30행씩). 카테고리 100의 `product_view` 61,500행·`virtual_purchase` 3,500행(`impression`·`cart_add`는 이 SQL이 읽지 않는다).
   - 결과: 실행 시간 78.6 / 82.1 / 77.5 ms. 계획은 `behaviorEvent_categoryId_eventType_occurredAt_idx` Bitmap Index Scan 1곳(읽은 행 65,000, 공유 버퍼 1,646)과 `product_categoryId_status_idx` Bitmap Index Scan 1곳을 쓰고 `Seq Scan`이 없다. 후보 상품(305개)을 해시로 만들어 이벤트와 해시 조인한 뒤 `count(distinct)`를 위해 정렬한다. 이 정렬(59,000행)이 기본 `work_mem` 4MB를 넘어 디스크 병합(3,752kB)을 쓴다. 대부분의 시간이 이 정렬이다.

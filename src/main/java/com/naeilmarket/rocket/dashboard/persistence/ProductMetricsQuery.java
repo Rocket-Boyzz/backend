@@ -231,8 +231,9 @@ public class ProductMetricsQuery {
 	 * 소비자로 줄이지 않는다. 기간 기준은 평가 제출 시각({@code priceRating."createdAt"})이 아니라 <b>주문 시각</b>({@code virtualOrder."createdAt"})이다.
 	 * <ul>
 	 * <li>경로: 주문 품목의 상품 인덱스({@code virtualOrderItem_productId_idx})로 이 상품의 품목을 찾고, 평가는 기본 키 {@code ("virtualOrderId",
-	 * "productId")}로, 주문은 기본 키로 잇는다. 평가 표의 상품 ID만으로는 찾을 인덱스가 없어(기본 키가 주문 ID로 시작한다) 품목에서 시작한다. 조건 컬럼에 함수·형
-	 * 변환을 씌우지 않는다.</li>
+	 * "productId")}로, 주문은 인덱스로 잇는 계획이 있다(순차 탐색을 끈 상태에서 확인). 다만 기본 설정의 계획은 평가 표를 한 번 읽는다(Seq Scan, 상품 ID 필터).
+	 * 평가 표만으로는 상품 ID로 찾을 인덱스가 없다(기본 키가 주문 ID로 시작한다). 합성 데이터(주문 30만·품목 11.7만·평가 약 3.5만, 상품 300개)에서 약 10ms였다. 평가가 수십만
+	 * 건 규모가 되면 {@code priceRating ("productId", "virtualOrderId")} 인덱스(V18)를 다시 판단한다. 조건 컬럼에 함수·형 변환을 씌우지 않는다.</li>
 	 * <li>{@code count(*) filter}로 세 답을 한 번에 센다. 평가가 없으면 행은 하나이고 모두 0이다.</li>
 	 * <li>{@code consumer} 표와 조인하지 않는다(탈퇴한 소비자의 평가도 센다). 소비자·주문 ID는 돌려주지 않는다.</li>
 	 * </ul>
