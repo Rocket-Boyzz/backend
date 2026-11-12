@@ -23,10 +23,10 @@
 
 ### 1. 후보 조회
 - **`type`은 필수**다. 없거나 `upcoming`·`existing`이 아니면(대소문자 구분) 400 `INVALID_INPUT`(`details.fields`에 `type`). 생략을 "둘 다"로 두면 자사 테스트 상품 수십 건과 기존 상품 수천 건이 한 커서에 섞여 한 페이지가 대부분 기존 상품이 되고, 어느 쪽을 읽고 있는지 화면이 알 수 없다. 기존 선례: 자사 상품 목록은 `status` 필터를 만들지 않아 비교할 선례가 없고, 장보기의 `categoryId`·`keyword`는 생략이 "전체"지만 그것은 한 종류의 목록이다. 후보 조회는 두 종류가 성격이 달라 탭 둘로 나뉜 화면(ADR-070)과 맞게 하나씩만 준다.
-- `upcoming`: 토큰의 기업의 `productType='upcoming'`·`status='listed'` 상품만. 다른 기업의 테스트 상품과 내린 상품은 나오지 않는다. `existing`: `productType='existing'`·`status='listed'`(카테고리·회사 제한 없음).
+- `upcoming`: 토큰의 기업의 `productType='upcoming'`·`status='listed'` 상품만. 다른 기업의 테스트 상품과 내린 상품은 나오지 않는다. `existing`: `productType='existing'`·`status='listed'`(회사 제한 없음, 카테고리는 `categoryId`로 고른다: 8절).
 - `keyword`: 상품명 부분 일치이고 대소문자·띄어쓰기를 무시한다. 장보기 검색(ROC-284)의 정규화 규칙(`SearchText.normalize`, 소문자·공백 문자 제거)을 재사용해 SQL에서 상품명을 같은 모양으로 바꿔 `like`로 비교한다. 동의어·오타 교정·카테고리 이름·`keywords` 일치는 쓰지 않는다(기업이 이름을 알고 고르는 화면이고, 장보기의 "0건이면 교정" 규칙은 두 번 쿼리해 커서와 얽힌다). 앞뒤 공백을 지우고, 정규화하면 빈 문자열(NBSP 등)이면 검색어가 없는 것과 같다. 50자(코드 포인트)를 넘거나 NUL 문자가 있으면 400 `INVALID_INPUT`(장보기 검색과 같다). `%`·`_`·`\`는 글자 그대로 찾는다.
 - 항목 필드 일곱 개: `id`, `name`, `price`(원 정수), `unitLabel`, `imageUrl`(대표 이미지 공개 주소 = `rocket.storage.public-base-url` + "/" + storageKey), `productType`, `categoryId`(ROC-312에서 추가, 8절). 회사명·소유 기업 ID는 싣지 않는다.
-- 정렬·커서·size: `listedAt` 내림차순, 같으면 `id` 내림차순, base64url keyset 커서(`ShoppingProductCursor` 재사용), `size` 기본 20(1~100), 마지막 페이지의 `nextCursor`는 `null`(ADR-047 선례, 자사 상품 목록과 같다). 틀린 `type`·`keyword`·`cursor`·`size`는 모두 모아 `details.fields`로 알린다. 확인 순서는 자사 상품 목록과 같다: 기업 아님 403 → 계정 없음 401 → 정지 403 → 입력 400.
+- 정렬·커서·size: `listedAt` 내림차순, 같으면 `id` 내림차순, base64url keyset 커서(`ShoppingProductCursor` 재사용), `size` 기본 20(1~100), 마지막 페이지의 `nextCursor`는 `null`(ADR-047 선례, 자사 상품 목록과 같다). 틀린 `type`·`categoryId`·`keyword`·`cursor`·`size`는 모두 모아 `details.fields`로 알린다. 확인 순서는 자사 상품 목록과 같다: 기업 아님 403 → 계정 없음 401 → 정지 403 → 입력 400.
 
 ### 2. 등록
 - 만들자마자 `status='open'`, `organizerType='company'`, `companyId`는 토큰의 기업. `closedAt`은 없다.
