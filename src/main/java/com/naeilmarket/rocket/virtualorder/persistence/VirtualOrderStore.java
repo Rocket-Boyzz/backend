@@ -27,7 +27,8 @@ import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
 /**
  * 가상 주문을 SQL로 읽고 쓴다. 상품은 엔티티 없이 주문과 구매 이벤트에 필요한 컬럼(id·name·price·categoryId)만 읽는다.
  * 주문 조회(상세·목록, ROC-128)의 상품명·가격·수량은 주문 당시 스냅샷(virtualOrderItem)이다. 품목의 대표 이미지 주소와 진열
- * 상태만 지금 상품 값을 조인해 읽는다(ROC-309, docs/adr/2026-11-12-virtual-order-item-product.md).
+ * 상태만 지금 상품 값을 조인해 읽는다(ROC-309, docs/adr/2026-11-12-virtual-order-item-product.md). 상품 종류와 내 가격 평가도
+ * 같은 쿼리에서 읽는다(ROC-314, docs/adr/2026-11-12-price-rating.md).
  */
 @Repository
 public class VirtualOrderStore {
@@ -42,14 +43,17 @@ public class VirtualOrderStore {
 			from "virtualOrder"
 			""";
 
-	// 지금 대표 이미지·진열 상태(ROC-309)는 품목 쿼리에 조인해 함께 읽는다. 품목마다 상품·이미지를 따로 읽지 않는다(N+1 없음).
+	// 지금 대표 이미지·진열 상태(ROC-309)와 상품 종류·내 가격 평가(ROC-314)는 품목 쿼리에 조인해 함께 읽는다. 품목마다 상품·이미지·평가를
+	// 따로 읽지 않는다(N+1 없음).
 	// mainProductImageId는 not null 외래 키라 이미지 행은 늘 있지만, 없어도 품목이 빠지지 않도록 이미지는 left join이다.
+	// 평가는 주문·상품 한 쌍에 많아야 한 행(기본 키)이라 left join이 품목 행을 늘리지 않고, 평가하지 않은 품목은 null이다.
 	private static final String ORDER_ITEMS_SQL = """
 			select oi."virtualOrderId", oi."productId", oi."productName", oi."presentedPrice", oi.quantity,
-			  p.status as "productStatus", i."storageKey"
+			  p.status as "productStatus", p."productType", i."storageKey", r.rating as "priceRating"
 			from "virtualOrderItem" oi
 			join product p on p.id = oi."productId"
 			left join "productImage" i on i.id = p."mainProductImageId"
+			left join "priceRating" r on r."virtualOrderId" = oi."virtualOrderId" and r."productId" = oi."productId"
 			""";
 
 	private static final RowMapper<OrderRow> ORDER_ROW = (rs, rowNum) -> new OrderRow(rs.getObject("id", UUID.class),
@@ -205,7 +209,8 @@ public class VirtualOrderStore {
 		String storageKey = rs.getString("storageKey");
 		String imageUrl = (storageKey != null) ? this.imageStorage.publicUrl(storageKey) : null;
 		return new VirtualOrderResponse.Item(rs.getObject("productId", UUID.class), rs.getString("productName"),
-				rs.getInt("presentedPrice"), rs.getInt("quantity"), imageUrl, rs.getString("productStatus"));
+				rs.getInt("presentedPrice"), rs.getInt("quantity"), imageUrl, rs.getString("productStatus"),
+				rs.getString("productType"), rs.getString("priceRating"));
 	}
 
 	/**
