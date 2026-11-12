@@ -51,6 +51,6 @@
 
 ## 확인 필요
 - 공통 ADR-070은 제안 상태다. 확정되면서 표·컬럼이 바뀌면 V13을 고치지 않고 새 버전 파일을 더한다.
-- 상품이 내려가도(`product.status = hidden`) 후보 행과 이미 쌓인 우승 결과는 그대로 둔다. 내려간 상품이 든 월드컵을 닫거나 후보를 어떻게 다룰지는 ROC-299에서 정한다.
-- 월드컵을 닫는 경로가 아직 없다. 만들 때 `status`와 `closedAt`을 함께 바꿔야 한다(`worldCup_closedAt_check`).
+- 상품이 내려가도(`product.status = hidden`) 후보 행과 이미 쌓인 우승 결과는 그대로 둔다. 내려간 상품이 든 진행 중 월드컵은 ROC-299가 상품을 내릴 때 닫는다(`2026-11-12-world-cup-auto-close.md`).
+- 월드컵을 닫는 경로는 기업의 월드컵 내리기(ROC-287)와 상품 내림 때의 자동 닫기(ROC-299)다. 새 경로를 만들 때 `status`와 `closedAt`을 함께 바꿔야 한다(`worldCup_closedAt_check`).
 - 소비자별 우승 결과를 읽는 API가 생기면 `worldCupResult ("consumerId")` 인덱스를 새 버전 파일로 더할지 정한다.

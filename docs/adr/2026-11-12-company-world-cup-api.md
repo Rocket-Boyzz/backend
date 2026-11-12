@@ -44,7 +44,7 @@
   2. `PRODUCT_NOT_AVAILABLE`: 없는 상품, 진열 중(`listed`)이 아닌 상품, 다른 기업의 테스트 상품. **셋을 구분하지 않는다**(다른 기업의 상품이 있는지·누구 것인지 드러내지 않는다, 가상 주문의 `PRODUCT_NOT_LISTED`와 같은 방식). `details.productIds`는 그 상품들을 요청 순서대로.
   3. `NO_OWN_TEST_PRODUCT`: 자사 테스트 상품이 하나도 없다.
   - 코드를 `WORLD_CUP_CANDIDATE_COUNT`와 따로 둔 것은 Jira 본문이 정한 대로다. `reason`·`productIds`는 ADR-070에 없는 추가 필드이고, 화면이 문제 카드를 짚고 상황별 안내를 쓸 수 있게 했다. 메시지는 한 문장으로 세 경우를 모두 설명한다.
-- **저장**: 월드컵 1행과 후보 8행을 한 트랜잭션에서 저장한다. 중복이 없음을 확인한 뒤 저장하므로 `saveAll`이 같은 키를 병합해 1행으로 줄이는 일(스키마 ADR (d))이 없다. 후보 상품이 검사와 저장 사이에 내려가는 경합은 허용한다(진열 상태는 읽은 시점 기준이고 상품 행을 잠그지 않는다. 내려간 상품이 든 월드컵은 ROC-299가 다룬다).
+- **저장**: 월드컵 1행과 후보 8행을 한 트랜잭션에서 저장한다. 중복이 없음을 확인한 뒤 저장하므로 `saveAll`이 같은 키를 병합해 1행으로 줄이는 일(스키마 ADR (d))이 없다. 후보 상품이 검사와 저장 사이에 내려가는 경합은 ROC-299가 막는다: 후보 상품 행을 `FOR SHARE`로 id 순으로 읽어, 내리는 요청과 서로 기다리게 한다(`2026-11-12-world-cup-auto-close.md`).
 
 ### 3. 멱등 종류와 요청 해시
 - `IdempotentRequestType.WORLD_CUP_CREATE`(`world_cup_create`)를 더하고 **V14**(`V14__idempotency_world_cup_create.sql`)가 `idempotencyRecord_requestType_check`를 새 값 목록으로 바꾼다(V2는 고치지 않았다). `resourceId`는 `worldCup.id`.
@@ -105,5 +105,5 @@
 - 상품 내리기·월드컵 내리기는 정지 기업을 확인하지 않지만 등록 건·대시보드 등 다른 기업 API와 월드컵 조회·등록은 확인하는 불일치가 남아 있다. 정지 기업의 월드컵을 운영자가 닫는 경로(ROC-298·299)가 생기면 정책을 다시 본다.
 - 기업당 월드컵 수 상한과 같은 제목 중복 허용 여부는 정하지 않았다(제한 없음, 같은 제목도 허용).
 - 후보 조회의 기존 상품 `type=existing`은 `listedAt`·`id` 정렬에 맞는 인덱스가 없어 진열된 기존 상품 수만큼 정렬한다(장보기 목록과 같은 한계). 수천 건 이상이 되어 느려지면 부분 인덱스를 새 버전 파일로 더한다.
-- 후보 상품이 월드컵 등록 뒤 내려가면 월드컵과 후보를 어떻게 다룰지는 ROC-299.
+- 후보 상품이 월드컵 등록 뒤 내려가면 그 월드컵은 닫힌다(ROC-299, `2026-11-12-world-cup-auto-close.md`). 월드컵 등록의 후보 상품 `FOR SHARE` 읽기는 멱등 서비스의 "action 안에서 기존 행을 새로 잠그지 않는다" 규칙의 예외다(상품 행을 먼저 잠그고 같은 키를 기다리는 요청이 없다).
 - `details.reason` 값(`DUPLICATE_PRODUCT`·`PRODUCT_NOT_AVAILABLE`·`NO_OWN_TEST_PRODUCT`)과 `WORLD_CUP_CANDIDATE_COUNT`의 `details`는 ADR-070에 없는 추가 필드다. 프론트·ADR이 다른 이름을 쓰면 맞춘다.
