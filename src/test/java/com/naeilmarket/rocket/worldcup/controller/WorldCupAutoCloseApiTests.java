@@ -30,6 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -257,7 +258,7 @@ class WorldCupAutoCloseApiTests extends WorldCupApiTestBase {
 	// ===== 다시 진열 =====
 
 	@Test
-	@DisplayName("ROC-299: 내린 상품을 다시 진열해도 닫힌 월드컵은 다시 열리지 않는다(다시 올리는 경로는 없다)")
+	@DisplayName("ROC-299: 내린 상품을 다시 진열해도 닫힌 월드컵은 다시 열리지 않는다. 월드컵을 되살리는 코드가 없음을 확인하는 보호 테스트다(다시 진열하는 API도 없어 DB에서 되돌린다)")
 	void relistingDoesNotReopenWorldCup() throws Exception {
 		Company company = company();
 		Cup cup = cup(company);
@@ -280,15 +281,32 @@ class WorldCupAutoCloseApiTests extends WorldCupApiTestBase {
 		Company company = company();
 		UUID product = hiddenUpcoming(company, "이미 내림-" + UUID.randomUUID());
 		UUID leftover = cupContaining(company, product);
+		OffsetDateTime firstHiddenAt = hiddenAt(product);
+		assertThat(firstHiddenAt).isNotNull();
 
-		hide(company.id(), product).andExpect(status().isOk());
+		MvcResult result = hide(company.id(), product).andExpect(status().isOk()).andReturn();
 
+		// 응답 모양과 값은 처음 내릴 때와 같다.
+		assertThat((Map<String, Object>) JsonPath.read(body(result), "$"))
+			.containsOnlyKeys("id", "name", "price", "status", "listedAt", "productDraftId");
+		assertThat((String) JsonPath.read(body(result), "$.id")).isEqualTo(product.toString());
+		assertThat((String) JsonPath.read(body(result), "$.status")).isEqualTo("hidden");
 		assertThat(worldCupStatus(leftover)).isEqualTo("closed");
 		assertThat(closedAt(leftover)).isNotNull();
 		// 이미 내린 상품의 hiddenAt은 처음 시각 그대로다(ROC-178).
-		assertThat(this.jdbc.queryForObject("select \"hiddenAt\" from product where id = ?", OffsetDateTime.class,
-				product))
-			.isNotNull();
+		assertThat(hiddenAt(product)).isEqualTo(firstHiddenAt);
+	}
+
+	@Test
+	@DisplayName("ROC-299: 월드컵을 닫은 시각 closedAt은 상품을 내린 시각 hiddenAt과 같은 시계(clock_timestamp)로 매겨 hiddenAt보다 앞서지 않는다")
+	void closedAtIsNotBeforeHiddenAt() throws Exception {
+		Company company = company();
+		Cup cup = cup(company);
+
+		hide(company.id(), cup.products().get(0)).andExpect(status().isOk());
+
+		// 트랜잭션 시작 시각(now())으로 닫으면 hiddenAt보다 앞선다.
+		assertThat(closedAt(cup.id())).isAfterOrEqualTo(hiddenAt(cup.products().get(0)).toInstant());
 	}
 
 	// ===== 동시성 =====
@@ -494,6 +512,83 @@ class WorldCupAutoCloseApiTests extends WorldCupApiTestBase {
 		}
 	}
 
+	// ===== 잠금 순서(결정적) =====
+
+	@Test
+	@DisplayName("ROC-299: 상품을 내릴 때 월드컵 행을 id 오름차순으로 잠근다: 가장 큰 id의 월드컵이 막혀 있으면 내리기는 그 앞의 월드컵을 모두 쥔 채 기다린다")
+	void hideLocksWorldCupsInIdOrder() throws Exception {
+		Company company = company();
+		UUID product = upcoming(company, "잠금 순서 후보-" + UUID.randomUUID(), 0);
+		List<UUID> cups = new ArrayList<>();
+		for (int i = 0; i < 8; i++) {
+			UUID cupId = worldCup(company, "잠금 순서 월드컵-" + i, i);
+			addCandidate(cupId, product);
+			cups.add(cupId);
+		}
+		List<UUID> sorted = sortedByDatabase("\"worldCup\"", cups);
+		UUID last = sorted.get(sorted.size() - 1);
+		CountDownLatch locked = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			// 가장 큰 id의 월드컵을 먼저 쥐어 내리기를 거기서 멈추게 한다.
+			Future<?> holder = holdRowLock(executor, "\"worldCup\"", last, locked, release);
+			assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+			Future<MvcResult> hider = executor.submit(() -> hide(company.id(), product).andReturn());
+
+			// 내리기가 id 순으로 잠갔다면 막힌 월드컵 앞의 7개를 이미 쥐고 있어 다른 연결이 nowait로 잠글 수 없다.
+			for (UUID earlier : sorted.subList(0, sorted.size() - 1)) {
+				awaitLockedByAnother("\"worldCup\"", earlier);
+			}
+			assertThat(hider.isDone()).isFalse();
+
+			release.countDown();
+			holder.get(10, TimeUnit.SECONDS);
+			assertThat(hider.get(10, TimeUnit.SECONDS).getResponse().getStatus()).isEqualTo(200);
+			for (UUID cup : cups) {
+				assertThat(worldCupStatus(cup)).isEqualTo("closed");
+			}
+		}
+		finally {
+			release.countDown();
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-299: 월드컵을 만들 때 후보 상품 행을 id 오름차순으로 잠근다: 가장 큰 id의 상품이 막혀 있으면 등록은 그 앞의 상품을 모두 쥔 채 기다린다")
+	void createLocksProductsInIdOrder() throws Exception {
+		Company company = company();
+		List<UUID> products = ownProducts(company);
+		List<UUID> sorted = sortedByDatabase("product", products);
+		UUID last = sorted.get(sorted.size() - 1);
+		CountDownLatch locked = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			Future<?> holder = holdRowLock(executor, "product", last, locked, release);
+			assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+			Future<MvcResult> creator = executor.submit(() -> create(company.id(), products).andReturn());
+
+			for (UUID earlier : sorted.subList(0, sorted.size() - 1)) {
+				awaitLockedByAnother("product", earlier);
+			}
+			assertThat(creator.isDone()).isFalse();
+
+			release.countDown();
+			holder.get(10, TimeUnit.SECONDS);
+			assertThat(creator.get(10, TimeUnit.SECONDS).getResponse().getStatus()).isEqualTo(201);
+		}
+		finally {
+			release.countDown();
+			executor.shutdownNow();
+		}
+	}
+
 	// ===== 자동 닫기 서비스 =====
 
 	@Test
@@ -615,6 +710,51 @@ class WorldCupAutoCloseApiTests extends WorldCupApiTestBase {
 			addCandidate(cupId, upcoming(company, "함께 든 후보-" + i + "-" + UUID.randomUUID(), i));
 		}
 		return cupId;
+	}
+
+	/** Postgres의 uuid 정렬(바이트 순)로 id를 오름차순 정렬한다. 자바 {@code UUID.compareTo}는 부호 있는 비교라 다르다. */
+	private List<UUID> sortedByDatabase(String table, List<UUID> ids) {
+		return this.jdbc.queryForList("select id from " + table + " where id = any(?) order by id", UUID.class,
+				(Object) ids.toArray(UUID[]::new));
+	}
+
+	/** 별도 트랜잭션에서 행을 {@code FOR UPDATE}로 쥐고 {@code release}가 열릴 때까지 커밋하지 않는다. */
+	private Future<?> holdRowLock(ExecutorService executor, String table, UUID id, CountDownLatch locked,
+			CountDownLatch release) {
+		TransactionTemplate tx = new TransactionTemplate(this.transactionManager);
+		return executor.submit(() -> tx.executeWithoutResult((status) -> {
+			this.jdbc.queryForObject("select id from " + table + " where id = ? for update", UUID.class, id);
+			locked.countDown();
+			awaitQuietly(release);
+		}));
+	}
+
+	/**
+	 * 다른 연결이 이 행을 쥐고 있을 때까지(별도 연결의 {@code FOR UPDATE NOWAIT}가 실패할 때까지) 기다린다. 10초 안에 쥐지 않으면
+	 * 실패한다. 쥐고 있지 않으면 이 확인이 잠깐 잠그고 바로 놓는다.
+	 */
+	private void awaitLockedByAnother(String table, UUID id) throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (System.nanoTime() < deadline) {
+			try {
+				this.jdbc.queryForObject("select id from " + table + " where id = ? for update nowait", UUID.class,
+						id);
+			}
+			catch (UncategorizedSQLException ex) {
+				// 55P03 lock_not_available: NOWAIT가 다른 연결이 쥔 행을 만났다. 다른 오류는 그대로 던진다.
+				if (!"55P03".equals(ex.getSQLException().getSQLState())) {
+					throw ex;
+				}
+				return;
+			}
+			Thread.sleep(100);
+		}
+		throw new AssertionError(table + " 행 " + id + "을 다른 요청이 쥐고 있지 않다");
+	}
+
+	private OffsetDateTime hiddenAt(UUID productId) {
+		return this.jdbc.queryForObject("select \"hiddenAt\" from product where id = ?", OffsetDateTime.class,
+				productId);
 	}
 
 	private String worldCupStatus(UUID worldCupId) {

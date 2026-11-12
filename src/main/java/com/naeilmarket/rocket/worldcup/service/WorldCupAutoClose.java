@@ -15,8 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code CompanyProductService.hide} 하나다.
  *
  * <p>
- * 닫는 조건과 값은 월드컵 내리기({@code CompanyWorldCupQuery#close})와 같다. 진행 중인 월드컵만 {@code status}와 {@code closedAt}을
- * 함께 바꾸므로(V13 CHECK {@code worldCup_closedAt_check}) 이미 닫힌 월드컵의 닫은 시각은 덮어써지지 않는다. 모인 우승 결과와 후보
+ * 닫는 조건은 월드컵 내리기({@code CompanyWorldCupQuery#close})와 같다. 진행 중인 월드컵만 {@code status}와 {@code closedAt}을
+ * 함께 바꾸므로(V13 CHECK {@code worldCup_closedAt_check}) 이미 닫힌 월드컵의 닫은 시각은 덮어써지지 않는다. 닫은 시각은 {@code clock_timestamp()}다: 상품의 {@code hiddenAt}과 같은 시계이고 잠금을 기다린 뒤의 실제 닫은 시각이라 {@code hiddenAt}보다 앞서지 않는다(월드컵 내리기의 {@code now()}는 트랜잭션 시작 시각). 모인 우승 결과와 후보
  * 행은 지우지 않는다. 다시 올리는 동작은 없다. 상품을 다시 진열해도 닫힌 월드컵은 닫힌 채다.
  *
  * <p>
@@ -59,7 +59,7 @@ public class WorldCupAutoClose {
 			return 0;
 		}
 		return this.jdbc.update("""
-				update "worldCup" set status = 'closed', "closedAt" = now()
+				update "worldCup" set status = 'closed', "closedAt" = clock_timestamp()
 				where id in (:ids) and status = 'open'
 				""", new MapSqlParameterSource("ids", worldCupIds));
 	}
