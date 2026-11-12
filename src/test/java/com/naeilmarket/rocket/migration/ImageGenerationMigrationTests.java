@@ -105,6 +105,17 @@ class ImageGenerationMigrationTests {
 				""", Integer.class);
 		assertThat(commentedColumns).isEqualTo(9);
 
+		// 그룹 3회와 하루 상한이 세는 범위가 다르다는 것을 설명에서 구분한다.
+		String tableComment = this.jdbc.queryForObject(
+				"select obj_description('\"productImageGeneration\"'::regclass, 'pg_class')", String.class);
+		assertThat(tableComment).contains("그룹당 최대 3회(failed와 10분 지난 requested는 세지 않음)")
+			.contains("하루 상한은 failed·10분 지난 requested를 포함한 요청 전체를 센다");
+		String statusComment = this.jdbc.queryForObject("""
+				select col_description('"productImageGeneration"'::regclass, attnum) from pg_attribute
+				where attrelid = '"productImageGeneration"'::regclass and attname = 'status'
+				""", String.class);
+		assertThat(statusComment).contains("그룹 횟수에 넣지 않는다").contains("하루 상한에는 센다");
+
 		String imageTypeComment = this.jdbc.queryForObject("""
 				select col_description('"productImage"'::regclass, attnum) from pg_attribute
 				where attrelid = '"productImage"'::regclass and attname = 'imageType'
