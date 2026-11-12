@@ -135,7 +135,8 @@ class ImageDraftResultHandler implements AiJobProgressHandler {
 	 */
 	@Override
 	public int maxResponseBytes() {
-		return Math.toIntExact(base64Length(this.maxImageBytes) + RESPONSE_OVERHEAD_BYTES);
+		// max-bytes는 int 끝까지 허용돼 base64 길이가 int를 넘을 수 있다. 넘치면 예외가 나 매 조회가 500이 되므로 int 안으로 줄인다.
+		return (int) Math.min(base64Length(this.maxImageBytes) + RESPONSE_OVERHEAD_BYTES, Integer.MAX_VALUE);
 	}
 
 	/** 바이트 수를 base64(패딩 포함, 3바이트 → 4글자)로 바꾼 길이. */

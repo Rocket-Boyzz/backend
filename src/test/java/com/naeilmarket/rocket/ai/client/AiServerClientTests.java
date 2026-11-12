@@ -645,6 +645,16 @@ class AiServerClientTests {
 	}
 
 	@Test
+	@DisplayName("ROC-303: 응답 상한이 int 최대여도 상한+1을 읽다 넘치지 않고 작은 응답을 정상으로 읽는다")
+	void perCallResponseLimitOfIntMaxDoesNotOverflow() {
+		this.ai.respond("GET", JOB_PATH, 200,
+				"{\"jobId\":\"" + JOB_ID + "\",\"type\":\"image_draft\",\"status\":\"RUNNING\"}");
+
+		assertThat(client(TOKEN).getJob(JOB_ID, REQUEST_ID, Integer.MAX_VALUE).status())
+			.isEqualTo(com.naeilmarket.rocket.ai.client.AiJobStatus.RUNNING);
+	}
+
+	@Test
 	@DisplayName("ROC-303: 호출마다 주는 응답 상한은 1 이상이어야 한다")
 	void perCallResponseLimitMustBePositive() {
 		org.assertj.core.api.Assertions

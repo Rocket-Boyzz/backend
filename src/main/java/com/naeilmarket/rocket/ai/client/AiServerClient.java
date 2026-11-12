@@ -402,7 +402,8 @@ public class AiServerClient {
 		byte[] bytes;
 		try (InputStream body = response.getBody()) {
 			// 상한보다 한 바이트 더 읽어 넘었는지만 안다. 끝까지 읽지 않는다.
-			bytes = body.readNBytes(maxResponseBytes + 1);
+			// 상한이 int 최대여도 +1이 넘치지 않게 한다(넘치면 읽기 전에 예외가 난다).
+			bytes = body.readNBytes((int) Math.min(maxResponseBytes + 1L, Integer.MAX_VALUE));
 		}
 		if (bytes.length > maxResponseBytes) {
 			return new AiResponse(status, null, true);
