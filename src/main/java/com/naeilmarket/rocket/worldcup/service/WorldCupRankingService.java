@@ -29,7 +29,7 @@ import com.naeilmarket.rocket.worldcup.persistence.WorldCupRankingQuery.Row;
  * <li>닫힌(closed) 월드컵도 랭킹을 볼 수 있다. 없는 월드컵만 404 {@code WORLD_CUP_NOT_FOUND}다(소비자 대진 조회와 달리 닫힌 월드컵을
  * 숨기지 않는다).</li>
  * <li>기업은 자사 월드컵만 본다. 확인 순서는 기업 상태(401·정지 403) → 형식 400 → 없음 404 → 소유 403
- * {@code FORBIDDEN_COMPANY}이고, 소유를 확인하기 전에는 랭킹을 읽지 않는다. 운영자 월드컵과 다른 기업의 월드컵은 같은 403이다.</li>
+ * {@code FORBIDDEN_COMPANY}이고, 소유를 확인하기 전에는 랭킹을 읽지 않는다. 다른 기업의 월드컵은 403이다.</li>
  * <li>{@code winRate}는 서버가 계산한다({@link #winRate}). 대시보드 지표·AI 인사이트 입력에는 넣지 않는다(BR-012).</li>
  * </ul>
  */
@@ -74,7 +74,7 @@ public class WorldCupRankingService {
 		this.guard.requireActive(account);
 		UUID id = WorldCupIds.requireWorldCupId(worldCupId);
 		Owner owner = requireExists(id);
-		// 랭킹을 읽기 전에 소유를 확인한다. 운영자 월드컵(companyId null)과 다른 기업의 월드컵은 거부한다.
+		// 랭킹을 읽기 전에 소유를 확인한다. 다른 기업의 월드컵은 거부한다.
 		Ownership.requireOwnedBy(account, owner.companyId());
 		return ranking(id);
 	}

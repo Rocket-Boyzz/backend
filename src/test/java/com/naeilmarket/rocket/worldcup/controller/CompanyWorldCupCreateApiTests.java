@@ -127,11 +127,10 @@ class CompanyWorldCupCreateApiTests extends WorldCupApiTestBase {
 				org.assertj.core.api.Assertions.within(1, java.time.temporal.ChronoUnit.MINUTES));
 
 		Map<String, Object> row = this.jdbc.queryForMap("""
-				select title, description, "organizerType", "companyId", status, "closedAt" from "worldCup" where id = ?
+				select title, description, "companyId", status, "closedAt" from "worldCup" where id = ?
 				""", id);
 		assertThat(row).containsEntry("title", "신상 간식 월드컵")
 			.containsEntry("description", "이번 달 신상품 대결")
-			.containsEntry("organizerType", "company")
 			.containsEntry("companyId", company.id())
 			.containsEntry("status", "open")
 			.containsEntry("closedAt", null);

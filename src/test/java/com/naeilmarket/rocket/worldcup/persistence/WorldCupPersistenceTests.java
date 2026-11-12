@@ -56,18 +56,24 @@ class WorldCupPersistenceTests {
 	private JdbcTemplate jdbc;
 
 	@Test
-	@DisplayName("ROC-286: 운영자 월드컵을 저장하면 상태는 open, 만든 시각은 DB가 채우고 닫은 시각은 없다")
-	void savesOperatorWorldCupAsOpen() {
-		WorldCup saved = this.worldCups.save(WorldCup.byOperator("간식 월드컵", null));
+	@DisplayName("ROC-286: 기업 월드컵을 저장하면 상태는 open, 만든 시각은 DB가 채우고 닫은 시각은 없다")
+	void savesCompanyWorldCupAsOpen() {
+		UUID companyId = insertCompany();
+		WorldCup saved = this.worldCups.save(WorldCup.byCompany("간식 월드컵", null, companyId));
 
 		WorldCup found = this.worldCups.findById(saved.getId()).orElseThrow();
 		assertThat(found.getTitle()).isEqualTo("간식 월드컵");
 		assertThat(found.getDescription()).isNull();
-		assertThat(found.getOrganizerType()).isEqualTo("operator");
-		assertThat(found.getCompanyId()).isNull();
+		assertThat(found.getCompanyId()).isEqualTo(companyId);
 		assertThat(found.getStatus()).isEqualTo("open");
 		assertThat(found.getCreatedAt()).isNotNull();
 		assertThat(found.getClosedAt()).isNull();
+	}
+
+	@Test
+	@DisplayName("ROC-316: 기업 ID 없이는 월드컵을 만들 수 없다(월드컵은 기업만 만든다)")
+	void requiresCompanyId() {
+		assertThatThrownBy(() -> WorldCup.byCompany("간식 월드컵", null, null)).isInstanceOf(NullPointerException.class);
 	}
 
 	@Test
@@ -80,7 +86,6 @@ class WorldCupPersistenceTests {
 		this.candidates.saveAll(products.stream().map((product) -> new WorldCupCandidate(cup.getId(), product)).toList());
 
 		WorldCup found = this.worldCups.findById(cup.getId()).orElseThrow();
-		assertThat(found.getOrganizerType()).isEqualTo("company");
 		assertThat(found.getCompanyId()).isEqualTo(companyId);
 		assertThat(found.getDescription()).isEqualTo("신제품 반응을 봅니다");
 		assertThat(this.jdbc.queryForList("""
@@ -153,7 +158,7 @@ class WorldCupPersistenceTests {
 	@Test
 	@DisplayName("ROC-286: 같은 상품을 두 번 담아 후보를 saveAll해도 오류 없이 1행만 남는다(서비스가 distinct로 8개를 검사해야 하는 근거)")
 	void saveAllAbsorbsDuplicateCandidateIntoOneRow() {
-		UUID cup = this.worldCups.save(WorldCup.byOperator("간식 월드컵", null)).getId();
+		UUID cup = this.worldCups.save(WorldCup.byCompany("간식 월드컵", null, insertCompany())).getId();
 		UUID product = insertProduct();
 
 		this.candidates.saveAll(List.of(new WorldCupCandidate(cup, product), new WorldCupCandidate(cup, product)));
@@ -165,8 +170,8 @@ class WorldCupPersistenceTests {
 
 	private UUID insertWorldCup() {
 		return this.jdbc.queryForObject("""
-				insert into "worldCup" (title, "organizerType") values ('간식 월드컵', 'operator') returning id
-				""", UUID.class);
+				insert into "worldCup" (title, "companyId") values ('간식 월드컵', ?) returning id
+				""", UUID.class, insertCompany());
 	}
 
 	private void insertCandidate(UUID worldCupId, UUID productId) {

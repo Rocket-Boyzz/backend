@@ -7,7 +7,7 @@ import java.util.UUID;
  * 항목이고 상세 응답도 이 필드를 그대로 가진다.
  *
  * <p>
- * 주최자(운영자·기업)와 기업 정보, 상태, 시각, 완료 수는 싣지 않는다(BR-003, Jira ROC-288 최신 본문이 organizer를 뺐다).
+ * 주최 기업 정보, 상태, 시각, 완료 수는 싣지 않는다(BR-003, Jira ROC-288 최신 본문이 organizer를 뺐다).
  * {@code description}은 없으면 {@code null}이고 키는 빼지 않는다(기업 월드컵 응답과 같다). {@code roundSize}는 후보 수와
  * 같은 8로 고정이다.
  */

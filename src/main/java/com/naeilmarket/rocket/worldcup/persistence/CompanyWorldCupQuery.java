@@ -42,7 +42,7 @@ public class CompanyWorldCupQuery {
 	/**
 	 * 기업의 월드컵(진행 중·닫힘)을 createdAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset, V13 인덱스
 	 * {@code worldCup_companyId_createdAt_id_idx}).
-	 * @param companyId 토큰의 기업 ID. 다른 기업·운영자의 월드컵은 조건에서 빠진다
+	 * @param companyId 토큰의 기업 ID. 다른 기업의 월드컵은 조건에서 빠진다
 	 * @param after 이 위치 다음부터. {@code null}이면 처음부터. 커서의 시각 자리에는 createdAt이 들어 있다
 	 * @param limit 최대 행 수
 	 */
@@ -68,7 +68,7 @@ public class CompanyWorldCupQuery {
 	}
 
 	/**
-	 * 월드컵의 주최 기업. 없는 월드컵이면 빈 값이고, 운영자 월드컵이면 값이 {@code null}인 {@link Owner}다.
+	 * 월드컵의 주최 기업. 없는 월드컵이면 빈 값이다. 월드컵은 기업만 만들어 {@link Owner#companyId()}는 항상 있다(V15).
 	 */
 	public Optional<Owner> findOwner(UUID worldCupId) {
 		return this.jdbc
@@ -95,7 +95,7 @@ public class CompanyWorldCupQuery {
 		return (time != null) ? time.toInstant() : null;
 	}
 
-	/** 월드컵의 주최 기업. 운영자 월드컵이면 {@code companyId}가 {@code null}이다. */
+	/** 월드컵의 주최 기업(V15부터 NOT NULL). */
 	public record Owner(UUID companyId) {
 	}
 
