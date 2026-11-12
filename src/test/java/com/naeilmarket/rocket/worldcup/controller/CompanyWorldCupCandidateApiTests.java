@@ -30,7 +30,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 2026-11-12-company-world-cup-api)를 PostgreSQL 17(Testcontainers)까지 거쳐 확인한다.
  *
  * <p>
- * TC 시나리오 없음: ROC-287 — 기업 월드컵 API. 기존 상품은 다른 테스트의 행과 섞이므로 이름 꼬리표(tag)를 검색어로 구분한다.
+ * TC 시나리오 없음: ROC-287 — 기업 월드컵 API. 기존 상품은 다른 테스트의 행과 섞이므로 이름 꼬리표(tag)를 검색어로,
+ * 카테고리 필터 테스트(ROC-312)는 테스트마다 새로 만든 카테고리를 필터로 구분한다.
+ *
+ * <p>
+ * TC 시나리오 없음: ROC-312 — 월드컵 후보 카테고리 필터.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -154,7 +158,7 @@ class CompanyWorldCupCandidateApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-287: 항목은 id·name·price·unitLabel·imageUrl·productType 여섯 필드이고 회사 정보는 없다")
+	@DisplayName("ROC-287·312: 항목은 id·name·price·unitLabel·imageUrl·productType·categoryId 일곱 필드이고 회사 정보는 없다")
 	void itemFields() throws Exception {
 		Company company = company();
 		UUID productId = upcoming(company, "그래놀라바", 0);
@@ -162,12 +166,14 @@ class CompanyWorldCupCandidateApiTests extends WorldCupApiTestBase {
 		String body = listBody(company.id(), "type=upcoming");
 
 		Map<String, Object> item = JsonPath.read(body, "$.items[0]");
-		assertThat(item).containsOnlyKeys("id", "name", "price", "unitLabel", "imageUrl", "productType");
+		assertThat(item).containsOnlyKeys("id", "name", "price", "unitLabel", "imageUrl", "productType",
+				"categoryId");
 		assertThat(item).containsEntry("id", productId.toString())
 			.containsEntry("name", "그래놀라바")
 			.containsEntry("price", 3000)
 			.containsEntry("unitLabel", "120g")
-			.containsEntry("productType", "upcoming");
+			.containsEntry("productType", "upcoming")
+			.containsEntry("categoryId", company.categoryId());
 		assertThat((String) item.get("imageUrl")).endsWith("/" + company.storageKey());
 		assertThat(body).doesNotContain(company.id().toString());
 	}
@@ -229,6 +235,227 @@ class CompanyWorldCupCandidateApiTests extends WorldCupApiTestBase {
 		assertThat(ids(listBody(company.id(), "type=upcoming&keyword=  "))).containsExactly(percent.toString(),
 				plain.toString());
 		assertThat(ids(listBody(company.id(), "type=upcoming&keyword="))).hasSize(2);
+	}
+
+	// ===== categoryId (ROC-312) =====
+
+	@Test
+	@DisplayName("ROC-312: type=upcoming에 대분류를 주면 하위 모든 카테고리의 자사 상품만 나오고 다른 대분류·다른 기업 상품은 빠진다")
+	void upcomingByTopCategoryIncludesAllDescendants() throws Exception {
+		Company mine = company();
+		Company other = company();
+		CategoryTree tree = categoryTree();
+		UUID inLeafA1 = upcoming(mine.inCategory(tree.leafA1()), "A1 상품", 0);
+		UUID inLeafA2 = upcoming(mine.inCategory(tree.leafA2()), "A2 상품", 1);
+		UUID inLeafB1 = upcoming(mine.inCategory(tree.leafB1()), "B1 상품", 2);
+		UUID inOtherTop = upcoming(mine.inCategory(tree.otherLeaf()), "다른 대분류 상품", 3);
+		UUID othersInLeafA1 = upcoming(other.inCategory(tree.leafA1()), "남의 A1 상품", 4);
+		UUID hiddenInLeafA1 = hiddenUpcoming(mine.inCategory(tree.leafA1()), "내린 A1 상품");
+		UUID existingInLeafA1 = existingIn(tree.leafA1(), "기존 A1 상품", 5);
+
+		List<String> ids = ids(listBody(mine.id(), "type=upcoming&categoryId=" + tree.top()));
+
+		assertThat(ids).containsExactly(inLeafB1.toString(), inLeafA2.toString(), inLeafA1.toString());
+		assertThat(ids).doesNotContain(inOtherTop.toString(), othersInLeafA1.toString(), hiddenInLeafA1.toString(),
+				existingInLeafA1.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-312: type=existing에 대분류를 주면 하위 모든 카테고리의 진열 중 기존 상품만 나온다")
+	void existingByTopCategoryIncludesAllDescendants() throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		UUID inLeafA1 = existingIn(tree.leafA1(), "기존 A1", 0);
+		UUID inLeafB1 = existingIn(tree.leafB1(), "기존 B1", 1);
+		UUID inOtherTop = existingIn(tree.otherLeaf(), "기존 다른 대분류", 2);
+		UUID upcomingInLeafA1 = upcoming(company.inCategory(tree.leafA1()), "내 A1 테스트 상품", 3);
+
+		List<String> ids = ids(listBody(company.id(), "type=existing&categoryId=" + tree.top()));
+
+		assertThat(ids).containsExactly(inLeafB1.toString(), inLeafA1.toString());
+		assertThat(ids).doesNotContain(inOtherTop.toString(), upcomingInLeafA1.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-312: 중분류를 주면 그 아래 세부 카테고리 상품만 나오고 다른 중분류는 섞이지 않는다(upcoming·existing 각각)")
+	void middleCategoryIncludesOnlyItsLeaves() throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		UUID upcomingA1 = upcoming(company.inCategory(tree.leafA1()), "내 A1", 0);
+		UUID upcomingA2 = upcoming(company.inCategory(tree.leafA2()), "내 A2", 1);
+		UUID upcomingB1 = upcoming(company.inCategory(tree.leafB1()), "내 B1", 2);
+		UUID existingA1 = existingIn(tree.leafA1(), "기존 A1", 0);
+		UUID existingB1 = existingIn(tree.leafB1(), "기존 B1", 1);
+
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=" + tree.middleA())))
+			.containsExactly(upcomingA2.toString(), upcomingA1.toString());
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=" + tree.middleB())))
+			.containsExactly(upcomingB1.toString());
+		assertThat(ids(listBody(company.id(), "type=existing&categoryId=" + tree.middleA())))
+			.containsExactly(existingA1.toString());
+		assertThat(ids(listBody(company.id(), "type=existing&categoryId=" + tree.middleB())))
+			.containsExactly(existingB1.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-312: 세부 카테고리를 주면 그 카테고리 상품만 나오고, 상품이 달린 상위 카테고리는 자기 상품도 포함한다")
+	void leafCategoryAndCategoryWithOwnProducts() throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		UUID onMiddle = upcoming(company.inCategory(tree.middleA()), "중분류에 직접 단 상품", 0);
+		UUID inLeafA1 = upcoming(company.inCategory(tree.leafA1()), "A1 상품", 1);
+		upcoming(company.inCategory(tree.leafA2()), "A2 상품", 2);
+
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=" + tree.leafA1())))
+			.containsExactly(inLeafA1.toString());
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=" + tree.middleA()))).hasSize(3)
+			.contains(onMiddle.toString(), inLeafA1.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-312: categoryId와 keyword는 AND로 걸린다")
+	void categoryIdAndKeywordAreCombined() throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		String tag = tag();
+		UUID matchBoth = upcoming(company.inCategory(tree.leafA1()), "교자 " + tag, 0);
+		upcoming(company.inCategory(tree.leafA1()), "초코바 " + tag, 1);
+		upcoming(company.inCategory(tree.leafB1()), "교자 " + tag + " 다른 카테고리", 2);
+		UUID existingBoth = existingIn(tree.leafA1(), "기존 교자 " + tag, 0);
+		existingIn(tree.leafA1(), "기존 초코바 " + tag, 1);
+
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=" + tree.top() + "&keyword=교자")))
+			.hasSize(2);
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=" + tree.middleA() + "&keyword=교자")))
+			.containsExactly(matchBoth.toString());
+		assertThat(ids(listBody(company.id(), "type=existing&categoryId=" + tree.middleA() + "&keyword=교자")))
+			.containsExactly(existingBoth.toString());
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=" + tree.middleB() + "&keyword=초코바")))
+			.isEmpty();
+	}
+
+	@ParameterizedTest(name = "categoryId={0}")
+	@ValueSource(strings = { "2147483647", "0", "-1" })
+	@DisplayName("ROC-312: 없는 카테고리 id는 400이 아니라 빈 목록 200이다(장보기 GET /products와 같다)")
+	void unknownCategoryIsEmpty(String categoryId) throws Exception {
+		Company company = company();
+		upcoming(company, "자사 상품", 0);
+		existingIn(company.categoryId(), "기존 상품", 0);
+
+		for (String type : List.of("upcoming", "existing")) {
+			String body = listBody(company.id(), "type=" + type + "&categoryId=" + categoryId);
+
+			assertThat((List<?>) JsonPath.read(body, "$.items")).as(type).isEmpty();
+			assertThat(JsonPath.<Object>read(body, "$.nextCursor")).as(type).isNull();
+		}
+	}
+
+	@Test
+	@DisplayName("ROC-312: 상품이 없는 카테고리는 빈 목록 200이다")
+	void emptyCategoryIsEmpty() throws Exception {
+		Company company = company();
+		upcoming(company, "자사 상품", 0);
+
+		String body = listBody(company.id(), "type=upcoming&categoryId=" + categoryTree().top());
+
+		assertThat((List<?>) JsonPath.read(body, "$.items")).isEmpty();
+	}
+
+	@ParameterizedTest(name = "categoryId=\"{0}\"")
+	@ValueSource(strings = { "abc", "1.5", "1e3", "2147483648", "-2147483649", "0x10", "12a" })
+	@DisplayName("ROC-312: categoryId가 int 범위 정수가 아니면 400 INVALID_INPUT(fields categoryId)")
+	void invalidCategoryId(String categoryId) throws Exception {
+		MvcResult result = list(company().id(), "type=upcoming&categoryId=" + categoryId).andReturn();
+
+		assertError(result, 400, "INVALID_INPUT");
+		assertThat(fieldNames(result)).containsExactly("categoryId");
+	}
+
+	@Test
+	@DisplayName("ROC-312: 빈 categoryId·공백뿐인 categoryId는 생략과 같고, 앞뒤 공백은 지운다")
+	void blankCategoryIdIsNoFilterAndIsStripped() throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		UUID inLeafA1 = upcoming(company.inCategory(tree.leafA1()), "A1 상품", 0);
+		UUID inLeafB1 = upcoming(company.inCategory(tree.leafB1()), "B1 상품", 1);
+		List<String> all = ids(listBody(company.id(), "type=upcoming"));
+		assertThat(all).containsExactly(inLeafB1.toString(), inLeafA1.toString());
+
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId="))).isEqualTo(all);
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId=   "))).isEqualTo(all);
+		assertThat(ids(listBody(company.id(), "type=upcoming&categoryId= " + tree.leafA1() + " ")))
+			.containsExactly(inLeafA1.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-312: categoryId를 안 주면 기존과 같이 카테고리와 상관없이 모두 나온다")
+	void withoutCategoryIdNothingChanges() throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		UUID inLeaf = upcoming(company.inCategory(tree.leafA1()), "A1 상품", 0);
+		UUID inOwnCategory = upcoming(company, "회사 카테고리 상품", 1);
+		UUID inOtherTop = upcoming(company.inCategory(tree.otherLeaf()), "다른 대분류 상품", 2);
+
+		assertThat(ids(listBody(company.id(), "type=upcoming"))).containsExactly(inOtherTop.toString(),
+				inOwnCategory.toString(), inLeaf.toString());
+	}
+
+	@Test
+	@DisplayName("ROC-312: 틀린 categoryId는 다른 틀린 파라미터와 함께 details.fields에 모인다")
+	void invalidCategoryIdIsCollectedWithOthers() throws Exception {
+		MvcResult result = list(company().id(), "type=x&categoryId=abc&keyword=" + "가".repeat(51) + "&cursor=!!&size=0")
+			.andReturn();
+
+		assertError(result, 400, "INVALID_INPUT");
+		assertThat(fieldNames(result)).containsExactlyInAnyOrder("type", "categoryId", "keyword", "cursor", "size");
+	}
+
+	@Test
+	@DisplayName("ROC-312: 틀린 categoryId보다 기업 상태 확인이 먼저다(정지 기업 403, 기업 계정 없음 401)")
+	void companyStateComesBeforeCategoryIdValidation() throws Exception {
+		Company company = company();
+		this.jdbc.update("update company set status = 'suspended' where id = ?", company.id());
+
+		assertError(list(company.id(), "type=upcoming&categoryId=abc").andReturn(), 403, "ACCOUNT_SUSPENDED");
+		assertError(list(UUID.randomUUID(), "type=upcoming&categoryId=abc").andReturn(), 401, "UNAUTHORIZED");
+	}
+
+	@Test
+	@DisplayName("ROC-312: categoryId를 주고도 커서로 이어 읽고, 같은 listedAt이면 id 내림차순이며 빠지거나 겹치지 않는다")
+	void paginatesWithCategoryId() throws Exception {
+		Company company = company();
+		CategoryTree tree = categoryTree();
+		// 두 카테고리에 번갈아 넣고, 앞 둘은 listedAt을 같게 해 id 정렬까지 확인한다.
+		record Created(String id, int seconds) {
+		}
+		List<Created> created = new ArrayList<>();
+		for (int i = 0; i < 5; i++) {
+			int category = (i % 2 == 0) ? tree.leafA1() : tree.leafB1();
+			int seconds = Math.max(i - 1, 0);
+			created.add(new Created(upcoming(company.inCategory(category), "페이지 " + i, seconds).toString(), seconds));
+		}
+		upcoming(company.inCategory(tree.otherLeaf()), "다른 대분류 상품", 10);
+		// PostgreSQL uuid는 바이트 순서로 비교하므로 소문자 16진 문자열 비교와 같다(UUID.compareTo와 다르다).
+		List<String> expected = created.stream()
+			.sorted(Comparator.comparingInt(Created::seconds).thenComparing(Created::id).reversed())
+			.map(Created::id)
+			.toList();
+
+		List<String> collected = new ArrayList<>();
+		String cursor = null;
+		int pages = 0;
+		do {
+			String query = "type=upcoming&categoryId=" + tree.top() + "&size=2"
+					+ ((cursor != null) ? "&cursor=" + cursor : "");
+			String body = listBody(company.id(), query);
+			collected.addAll(ids(body));
+			cursor = JsonPath.read(body, "$.nextCursor");
+			pages++;
+		}
+		while (cursor != null);
+
+		assertThat(collected).isEqualTo(expected);
+		assertThat(pages).isEqualTo(3);
 	}
 
 	// ===== 정렬·커서 =====

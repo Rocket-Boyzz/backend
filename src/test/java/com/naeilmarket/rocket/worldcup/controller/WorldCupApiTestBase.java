@@ -147,12 +147,37 @@ abstract class WorldCupApiTestBase {
 
 	/** 진열 중인 기존 상품(existing, 기업과 연결되지 않음). */
 	protected UUID existing(String name, int secondsAfterBase) {
-		return insertExisting(name, secondsAfterBase, "listed");
+		return insertExisting(name, secondsAfterBase, "listed", null);
+	}
+
+	/** 지정한 카테고리의 진열 중인 기존 상품. 카테고리 필터 테스트에서 쓴다. */
+	protected UUID existingIn(int categoryId, String name, int secondsAfterBase) {
+		return insertExisting(name, secondsAfterBase, "listed", categoryId);
 	}
 
 	/** 내린 기존 상품. */
 	protected UUID hiddenExisting(String name) {
-		return insertExisting(name, 0, "hidden");
+		return insertExisting(name, 0, "hidden", null);
+	}
+
+	/**
+	 * 대분류 아래 중분류 A·B, A 아래 세부 A1·A2, B 아래 세부 B1을 만들고, 비교용으로 다른 대분류의 세부 카테고리도 하나 만든다
+	 * (ROC-312 카테고리 필터 테스트).
+	 */
+	protected CategoryTree categoryTree() {
+		int top = category();
+		int middleA = childCategory(top, 2);
+		int middleB = childCategory(top, 2);
+		int otherMiddle = childCategory(category(), 2);
+		return new CategoryTree(top, middleA, middleB, childCategory(middleA, 3), childCategory(middleA, 3),
+				childCategory(middleB, 3), childCategory(otherMiddle, 3));
+	}
+
+	private int childCategory(int parentCategoryId, int depth) {
+		return this.jdbc.queryForObject("""
+				insert into category ("parentCategoryId", depth, name, "naverCategoryCode")
+				values (?, ?, ?, 'T-' || gen_random_uuid()) returning id
+				""", Integer.class, parentCategoryId, depth, "카테고리-" + UUID.randomUUID());
 	}
 
 	protected String existingStorageKey(UUID productId) {
@@ -161,7 +186,7 @@ abstract class WorldCupApiTestBase {
 				""", String.class, productId);
 	}
 
-	private UUID insertExisting(String name, int secondsAfterBase, String status) {
+	private UUID insertExisting(String name, int secondsAfterBase, String status, Integer categoryId) {
 		if (this.existingCategoryId == null) {
 			this.existingCategoryId = category();
 			this.existingImageId = this.jdbc.queryForObject("""
@@ -175,7 +200,8 @@ abstract class WorldCupApiTestBase {
 				insert into product ("productType", "categoryId", name, price, "unitLabel", description,
 				  "mainProductImageId", status, "listedAt", "hiddenAt")
 				values ('existing', ?, ?, 4500, '1개', '설명', ?, ?, ?, ?) returning id
-				""", UUID.class, this.existingCategoryId, name, this.existingImageId, status,
+				""", UUID.class, (categoryId != null) ? categoryId : this.existingCategoryId, name,
+				this.existingImageId, status,
 				OffsetDateTime.ofInstant(listedAt, ZoneOffset.UTC),
 				"hidden".equals(status) ? OffsetDateTime.ofInstant(listedAt.plusSeconds(1), ZoneOffset.UTC) : null);
 	}
@@ -266,6 +292,17 @@ abstract class WorldCupApiTestBase {
 	}
 
 	protected record Company(UUID id, int categoryId, UUID imageId, String storageKey) {
+
+		/** 같은 기업의 테스트 상품을 다른 카테고리에 만들 때 쓴다. */
+		Company inCategory(int categoryId) {
+			return new Company(this.id, categoryId, this.imageId, this.storageKey);
+		}
+
+	}
+
+	/** {@link #categoryTree()}가 만든 카테고리 id. */
+	protected record CategoryTree(int top, int middleA, int middleB, int leafA1, int leafA2, int leafB1,
+			int otherLeaf) {
 	}
 
 }

@@ -55,9 +55,10 @@ public class CompanyWorldCupController {
 
 	@GetMapping("/world-cup-candidates")
 	public WorldCupCandidateListResponse candidates(@RequestParam(required = false) String type,
-			@RequestParam(required = false) String keyword, @RequestParam(required = false) String cursor,
-			@RequestParam(required = false) String size, @AuthenticationPrincipal AuthenticatedAccount account) {
-		CandidatePage page = this.candidateService.list(account, type, keyword, cursor, size);
+			@RequestParam(required = false) String categoryId, @RequestParam(required = false) String keyword,
+			@RequestParam(required = false) String cursor, @RequestParam(required = false) String size,
+			@AuthenticationPrincipal AuthenticatedAccount account) {
+		CandidatePage page = this.candidateService.list(account, type, categoryId, keyword, cursor, size);
 		return new WorldCupCandidateListResponse(page.items(), page.nextCursor());
 	}
 
