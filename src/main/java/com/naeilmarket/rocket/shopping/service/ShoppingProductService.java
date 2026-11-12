@@ -36,16 +36,20 @@ public class ShoppingProductService {
 
 	private final ShoppingProductQuery query;
 
-	ShoppingProductService(ShoppingProductQuery query) {
+	private final ShoppingProductSearch search;
+
+	ShoppingProductService(ShoppingProductQuery query, ShoppingProductSearch search) {
 		this.query = query;
+		this.search = search;
 	}
 
 	/**
 	 * 진열 중인 상품 목록. 쿼리 파라미터는 문자열 그대로 받아 여기서 검사한다. 빈 문자열은 생략과 같다. 값 형식이 틀리면 틀린 항목을 모두
 	 * {@code details.fields}에 담아 400 {@code INVALID_INPUT}.
 	 * @param categoryId 정수. 이 카테고리와 그 아래 모든 하위 카테고리의 상품만. 없는 카테고리면 빈 목록. 비어 있으면 전체
-	 * @param keyword 상품명 또는 keywords 원소 중 하나라도 이 값을 포함하는 상품만(대소문자 무시). 앞뒤 공백을 지우고, 비면 전체.
-	 * NUL 문자가 있거나 50자(코드 포인트)를 넘으면 오류
+	 * @param keyword 상품명 또는 keywords 원소 중 하나라도 이 값을 포함하는 상품만(대소문자·띄어쓰기 무시). 같은 뜻의 낱말(동의어)과
+	 * 이름에 이 값이 들어 있는 카테고리(와 하위 카테고리)의 상품도 찾고, 진열 상품 전체에서 한 건도 없으면 가장 가까운 낱말로 오타를 고쳐 다시
+	 * 찾는다(ROC-284, {@link ShoppingProductSearch}). 앞뒤 공백을 지우고, 비면 전체. NUL 문자가 있거나 50자(코드 포인트)를 넘으면 오류
 	 * @param cursor 이전 응답의 nextCursor. 비어 있으면 처음부터
 	 * @param size 1~100 정수. 비어 있으면 20
 	 */
@@ -93,7 +97,7 @@ public class ShoppingProductService {
 		}
 
 		// 한 행 더 읽어 다음 페이지가 있는지 본다.
-		List<ListedRow> rows = this.query.findListed(categoryFilter, keywordFilter, after, pageSize + 1);
+		List<ListedRow> rows = this.search.findListed(categoryFilter, keywordFilter, after, pageSize + 1);
 		if (rows.size() <= pageSize) {
 			return new ShoppingProductPage(rows.stream().map(ListedRow::item).toList(), null);
 		}
