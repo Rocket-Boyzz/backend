@@ -96,7 +96,7 @@ public enum ErrorCode {
 	INVALID_RANGE(HttpStatus.BAD_REQUEST, "조회 기간이 올바르지 않습니다. 날짜는 YYYY-MM-DD로, 시작일은 종료일보다 늦지 않게 입력해 주세요."),
 
 	// 기업 상품 월드컵 (공통 ADR-070 제안, docs/adr/2026-11-12-company-world-cup-api.md, ROC-287). 없는 월드컵은 소비자 월드컵 API(ROC-288)와
-	// 같은 코드를 쓴다. 다른 기업·운영자의 월드컵은 FORBIDDEN_COMPANY(위 역할·소유 확인).
+	// 같은 코드를 쓴다. 다른 기업의 월드컵은 FORBIDDEN_COMPANY(위 역할·소유 확인).
 	WORLD_CUP_NOT_FOUND(HttpStatus.NOT_FOUND, "월드컵을 찾을 수 없습니다."),
 	// 후보는 정확히 8개다(공통 ADR-070). details에 required(8)·actual(받은 개수)을 담는다.
 	WORLD_CUP_CANDIDATE_COUNT(HttpStatus.BAD_REQUEST, "후보를 8개 선택해 주세요."),

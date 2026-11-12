@@ -60,9 +60,10 @@ class SchemaMigrationTests {
 	// 2026-11-02-product-hidden-at, 2026-11-03-revision-key-features, 2026-11-03-product-total-amount,
 	// 2026-11-03-category-price-stats, 2026-11-05-insight-result-reuse). V13(ROC-286)은 월드컵 표 3개(컬럼 8+2+8개)와
 	// 외래 키 5개(worldCup→company, worldCupCandidate→worldCup·product, worldCupResult→consumer, 복합 worldCupResult→
-	// worldCupCandidate)를 더한다. 월드컵 표 3개도 문서 갱신 필요(ADR 2026-11-12-world-cup-schema).
+	// worldCupCandidate)를 더한다. 월드컵 표 3개도 문서 갱신 필요(ADR 2026-11-12-world-cup-schema). V15(ROC-316)는
+	// worldCup의 주최자 종류 컬럼 1개를 없애 월드컵 컬럼이 17개가 된다(외래 키 수는 같다. ADR 2026-11-12-world-cup-company-only).
 	@Test
-	@DisplayName("관계 32개와 컬럼 166개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt + 전체 중량 5개 + categoryPriceStat.medianPrice + aiInsight 11개 + 월드컵 18개)다")
+	@DisplayName("관계 32개와 컬럼 165개(데이터 스키마 문서 121개 + idempotencyRecord 8개 + virtualOrderItem.position + product.hiddenAt + 전체 중량 5개 + categoryPriceStat.medianPrice + aiInsight 11개 + 월드컵 17개)다")
 	void matchesDocumentedRelationAndColumnCounts() {
 		Integer foreignKeys = this.jdbc.queryForObject("""
 				select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace
@@ -74,7 +75,7 @@ class SchemaMigrationTests {
 				""", Integer.class);
 
 		assertThat(foreignKeys).isEqualTo(25 + 2 + 5);
-		assertThat(columns).isEqualTo(121 + 8 + 1 + 1 + 5 + 1 + 11 + 18);
+		assertThat(columns).isEqualTo(121 + 8 + 1 + 1 + 5 + 1 + 11 + 17);
 	}
 
 	@Test

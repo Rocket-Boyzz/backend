@@ -91,16 +91,16 @@ class ConsumerWorldCupApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-288: 진행 중(open) 월드컵만 나오고 닫힌 월드컵은 나오지 않는다. 기업·운영자 월드컵이 함께 나온다")
+	@DisplayName("ROC-288: 진행 중(open) 월드컵만 나오고 닫힌 월드컵은 나오지 않는다. 여러 기업의 월드컵이 함께 나온다")
 	void listsOnlyOpenWorldCups() throws Exception {
 		Company company = company();
 		UUID open = worldCup(company, "진행 중", 0);
 		UUID closed = closedWorldCup(company, "닫힘", 1, BASE_TIME.plusSeconds(100));
-		UUID byOperator = operatorWorldCup("운영자 월드컵", 2);
+		UUID byOtherCompany = worldCup(company(), "다른 기업 월드컵", 2);
 
 		List<String> ids = ids(listBody(""));
 
-		assertThat(ids).containsExactly(byOperator.toString(), open.toString());
+		assertThat(ids).containsExactly(byOtherCompany.toString(), open.toString());
 		assertThat(ids).doesNotContain(closed.toString());
 	}
 
@@ -132,7 +132,7 @@ class ConsumerWorldCupApiTests extends WorldCupApiTestBase {
 				company.id());
 		UUID cupId = worldCup(company, "기업 월드컵", 0);
 		addEightCandidates(company, cupId);
-		operatorWorldCup("운영자 월드컵", 1);
+		worldCup(company(), "다른 기업 월드컵", 1);
 
 		String body = listBody("");
 

@@ -287,20 +287,6 @@ class WorldCupRankingApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-290: 운영자가 연 월드컵의 랭킹도 소비자가 볼 수 있다")
-	void consumerCanSeeOperatorWorldCup() throws Exception {
-		Company company = company();
-		UUID cupId = operatorWorldCup("운영자 월드컵", 0);
-		for (int i = 0; i < 8; i++) {
-			addCandidate(cupId, upcoming(company, "운영자-후보-" + i + "-" + UUID.randomUUID(), i));
-		}
-
-		String body = body(consumerRanking(cupId.toString()).andExpect(status().isOk()).andReturn());
-
-		assertThat((List<?>) JsonPath.read(body, "$.items")).hasSize(8);
-	}
-
-	@Test
 	@DisplayName("ROC-290: 소비자 응답에 브랜드·회사명·상품 유형·기업 ID가 없다(BR-003)")
 	void consumerResponseHasNoCompanyInfo() throws Exception {
 		Company company = company();
@@ -393,15 +379,6 @@ class WorldCupRankingApiTests extends WorldCupApiTestBase {
 
 		assertError(result, 403, "FORBIDDEN_COMPANY");
 		assertThat(body(result)).doesNotContain("후보").doesNotContain(othersCup.products().get(0).toString());
-	}
-
-	@Test
-	@DisplayName("ROC-290: 운영자가 연 월드컵은 어느 기업이든 403 FORBIDDEN_COMPANY")
-	void operatorWorldCupIsForbiddenForCompany() throws Exception {
-		Company company = company();
-		UUID cupId = operatorWorldCup("운영자 월드컵", 0);
-
-		assertError(companyRanking(company.id(), cupId.toString()).andReturn(), 403, "FORBIDDEN_COMPANY");
 	}
 
 	@Test

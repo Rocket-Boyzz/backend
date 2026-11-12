@@ -49,7 +49,7 @@ import com.naeilmarket.rocket.worldcup.persistence.WorldCupRepository;
  * (후보 복합 키는 {@code saveAll}이 같은 키를 병합해 오류 없이 1행으로 줄이기 때문이다, ROC-286 ADR (d)).
  *
  * <p>
- * <b>내리기</b>: 없는 월드컵 404 → 다른 기업·운영자의 월드컵 403 {@code FORBIDDEN_COMPANY}(내용은 응답에 싣지 않는다) 순서다. 진행 중일 때만
+ * <b>내리기</b>: 없는 월드컵 404 → 다른 기업의 월드컵 403 {@code FORBIDDEN_COMPANY}(내용은 응답에 싣지 않는다) 순서다. 진행 중일 때만
  * {@code status}·{@code closedAt}을 함께 조건부로 바꿔({@link CompanyWorldCupQuery#close}) 이미 닫힌 월드컵의 닫은 시각을 덮어쓰지 않는다.
  * 이미 닫혀 있으면 아무것도 바꾸지 않고 200이다.
  */
@@ -246,7 +246,7 @@ public class CompanyWorldCupService {
 		Ownership.requireCompany(account);
 		UUID id = WorldCupIds.requireWorldCupId(worldCupId);
 		Owner owner = this.query.findOwner(id).orElseThrow(() -> new BusinessException(ErrorCode.WORLD_CUP_NOT_FOUND));
-		// 월드컵 내용을 읽기 전에 소유를 확인한다. 운영자 월드컵(companyId null)과 다른 기업의 월드컵은 거부한다.
+		// 월드컵 내용을 읽기 전에 소유를 확인한다. 다른 기업의 월드컵은 거부한다.
 		Ownership.requireOwnedBy(account, owner.companyId());
 		this.query.close(id);
 		// 조건부 update가 0건이어도(이미 닫힘, 동시에 다른 요청이 먼저 닫음) 읽은 현재 상태가 그 요청이 정한 닫은 시각이다.
