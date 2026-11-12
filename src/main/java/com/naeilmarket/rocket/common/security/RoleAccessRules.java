@@ -39,11 +39,12 @@ public final class RoleAccessRules {
 	public static final String SIGNUP = "SIGNUP";
 
 	/**
-	 * 소비자만 쓰는 가상 주문(#27~29)·행동 이벤트(#30). 기업·운영자가 부르면 {@code CONSUMER_ONLY}로 거부한다(명세 오류 표).
-	 * 기업·운영자의 행동은 이벤트로 기록하지 않는다.
+	 * 소비자만 쓰는 가상 주문(#27~29)·행동 이벤트(#30)·상품 월드컵 조회와 우승 결과 저장(ROC-288·289, 공통 ADR-070 제안).
+	 * 기업·운영자가 부르면 {@code CONSUMER_ONLY}로 거부한다(명세 오류 표). 기업·운영자의 행동은 이벤트·월드컵 결과로 기록하지
+	 * 않는다. 기업이 월드컵을 만들고 내리는 API는 {@code /company/world-cups/**}라 {@link #COMPANY_PATHS}가 맡는다.
 	 */
 	static final RequestMatcher CONSUMER_ONLY_PATHS = new OrRequestMatcher(path("/virtual-orders/**"),
-			path("/events/**"));
+			path("/events/**"), path("/world-cups/**"));
 
 	/**
 	 * 가입 완료(#2). 이 경로에서만 가입용 토큰을 인증 수단으로 받는다(SecurityConfig, ADR 2026-10-29-oauth-social-login).

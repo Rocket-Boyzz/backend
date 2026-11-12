@@ -5,6 +5,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -25,8 +26,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 기업 월드컵 API 테스트(ROC-287)가 함께 쓰는 요청·검증 도우미와 테스트 데이터 만들기. 이 API를 다루는 QA TC·{@code .feature}는 아직
- * 없어 일반 통합 테스트로 쓴다(bdd-test "시나리오가 없을 때").
+ * 기업 월드컵 API 테스트(ROC-287)와 소비자 월드컵 조회·우승 결과 저장 테스트(ROC-288·289)가 함께 쓰는 요청·검증 도우미와 테스트 데이터
+ * 만들기. 이 API들을 다루는 QA TC·{@code .feature}는 아직 없어 일반 통합 테스트로 쓴다(bdd-test "시나리오가 없을 때").
  *
  * <p>
  * 테스트 컨텍스트와 DB를 다른 테스트와 함께 쓰므로 기업·카테고리·상품은 테스트마다 새로 만들고 고유한 이름을 쓴다. 다른 테스트가 넣은
@@ -105,15 +106,20 @@ abstract class WorldCupApiTestBase {
 
 	/** 진열 중인 자사 테스트 상품(승인된 등록 건·수정본과 함께). */
 	protected UUID upcoming(Company company, String name, int secondsAfterBase) {
-		return insertUpcoming(company, name, secondsAfterBase, false);
+		return insertUpcoming(company, UUID.randomUUID(), name, secondsAfterBase, false);
+	}
+
+	/** 진열 중인 자사 테스트 상품을 지정한 id로 만든다. id 순서에 기대는 정렬 테스트에서 쓴다. */
+	protected UUID upcomingWithId(Company company, UUID productId, String name, int secondsAfterBase) {
+		return insertUpcoming(company, productId, name, secondsAfterBase, false);
 	}
 
 	/** 내린(hidden) 자사 테스트 상품. */
 	protected UUID hiddenUpcoming(Company company, String name) {
-		return insertUpcoming(company, name, 0, true);
+		return insertUpcoming(company, UUID.randomUUID(), name, 0, true);
 	}
 
-	private UUID insertUpcoming(Company company, String name, int secondsAfterBase, boolean hidden) {
+	private UUID insertUpcoming(Company company, UUID productId, String name, int secondsAfterBase, boolean hidden) {
 		Instant listedAt = BASE_TIME.plusSeconds(secondsAfterBase);
 		UUID draftId = this.jdbc.queryForObject("""
 				insert into "productDraft" ("companyId", "entryPath") values (?, 'direct') returning id
@@ -124,7 +130,6 @@ abstract class WorldCupApiTestBase {
 				   keywords, description, "mainProductImageId")
 				values (?, 1, ?, ?, 3000, '120g', '간편 조리', array['키워드'], '기업이 쓴 상품 설명', ?) returning id
 				""", UUID.class, draftId, name, company.categoryId(), company.imageId());
-		UUID productId = UUID.randomUUID();
 		this.jdbc.update("""
 				insert into product (id, "productType", "categoryId", "companyId", name, price, "unitLabel",
 				  description, keywords, "mainProductImageId", "publishedProductRevisionId", status, "listedAt",
@@ -199,6 +204,42 @@ abstract class WorldCupApiTestBase {
 				(closedAt != null) ? OffsetDateTime.ofInstant(closedAt, ZoneOffset.UTC) : null);
 	}
 
+	/** 기업의 진행 중 월드컵을 지정한 시각에 만든다(후보 없음). 시각이 정렬 키라 정렬 테스트에서 쓴다. */
+	protected UUID worldCupCreatedAt(Company company, String title, Instant createdAt) {
+		return insertWorldCup(company.id(), title, "open", createdAt, null);
+	}
+
+	/** 기업의 닫힌 월드컵을 지정한 시각에 만든다(후보 없음). 닫은 시각은 만든 시각 1초 뒤다. */
+	protected UUID closedWorldCupCreatedAt(Company company, String title, Instant createdAt) {
+		return insertWorldCup(company.id(), title, "closed", createdAt, createdAt.plusSeconds(1));
+	}
+
+	/**
+	 * 후보 8개(자사 테스트 상품)를 월드컵에 더한다. 후보 이름은 {@code 후보-n-}으로 시작한다.
+	 * @return 후보 상품 id(만든 순서)
+	 */
+	protected List<UUID> addEightCandidates(Company company, UUID worldCupId) {
+		List<UUID> products = new ArrayList<>();
+		for (int i = 0; i < 8; i++) {
+			UUID productId = upcoming(company, "후보-" + i + "-" + UUID.randomUUID(), i);
+			addCandidate(worldCupId, productId);
+			products.add(productId);
+		}
+		return products;
+	}
+
+	/** 지금 진행 중인 월드컵을 모두 닫는다. 소비자 목록 테스트가 다른 테스트가 남긴 월드컵과 섞이지 않게 한다. */
+	protected void closeAllOpenWorldCups() {
+		this.jdbc.update("update \"worldCup\" set status = 'closed', \"closedAt\" = now() where status = 'open'");
+	}
+
+	/** 활동 중인 소비자(30대 남성). 토큰은 {@link #as}로 만든다. */
+	protected UUID consumer() {
+		return this.jdbc.queryForObject("""
+				insert into consumer (nickname, "ageGroup", gender) values (?, '30대', '남') returning id
+				""", UUID.class, "소비자-" + UUID.randomUUID());
+	}
+
 	protected void addCandidate(UUID worldCupId, UUID productId) {
 		this.jdbc.update("""
 				insert into "worldCupCandidate" ("worldCupId", "productId") values (?, ?)
@@ -213,6 +254,14 @@ abstract class WorldCupApiTestBase {
 		this.jdbc.update("""
 				insert into "worldCupResult" (id, "worldCupId", "consumerId", "winnerProductId", "ageGroup", gender, "occurredAt")
 				values (?, ?, ?, ?, '20대', '여', now())
+				""", UUID.randomUUID(), worldCupId, consumerId, winnerProductId);
+	}
+
+	/** 지정한 소비자가 이 월드컵에서 우승 상품(후보여야 함)을 고른 결과 한 건. 같은 소비자의 반복을 만들 때 쓴다. */
+	protected void addResultBy(UUID worldCupId, UUID consumerId, UUID winnerProductId) {
+		this.jdbc.update("""
+				insert into "worldCupResult" (id, "worldCupId", "consumerId", "winnerProductId", "ageGroup", gender, "occurredAt")
+				values (?, ?, ?, ?, '30대', '남', now())
 				""", UUID.randomUUID(), worldCupId, consumerId, winnerProductId);
 	}
 

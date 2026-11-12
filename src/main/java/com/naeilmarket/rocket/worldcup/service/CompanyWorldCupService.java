@@ -240,25 +240,13 @@ public class CompanyWorldCupService {
 	@Transactional
 	public CompanyWorldCupItem close(AuthenticatedAccount account, String worldCupId) {
 		Ownership.requireCompany(account);
-		UUID id = parseWorldCupId(worldCupId);
+		UUID id = WorldCupIds.requireWorldCupId(worldCupId);
 		Owner owner = this.query.findOwner(id).orElseThrow(() -> new BusinessException(ErrorCode.WORLD_CUP_NOT_FOUND));
 		// 월드컵 내용을 읽기 전에 소유를 확인한다. 운영자 월드컵(companyId null)과 다른 기업의 월드컵은 거부한다.
 		Ownership.requireOwnedBy(account, owner.companyId());
 		this.query.close(id);
 		// 조건부 update가 0건이어도(이미 닫힘, 동시에 다른 요청이 먼저 닫음) 읽은 현재 상태가 그 요청이 정한 닫은 시각이다.
 		return this.query.find(id).orElseThrow(() -> new BusinessException(ErrorCode.WORLD_CUP_NOT_FOUND));
-	}
-
-	/**
-	 * uuid 8-4-4-4-12 형식만 받는다(대소문자 무관). {@link UUID#fromString}은 "1-1-1-1-1" 같은 줄인 형식도 받아 주므로 자리를 직접
-	 * 확인한다.
-	 */
-	private static UUID parseWorldCupId(String value) {
-		if (value == null || !WorldCupCreateRequest.isUuid(value)) {
-			throw new BusinessException(ErrorCode.INVALID_INPUT, ErrorCode.INVALID_INPUT.message(),
-					Map.of("fields", List.of(field("worldCupId", "월드컵 ID 형식이 올바르지 않습니다."))));
-		}
-		return UUID.fromString(value);
 	}
 
 	/** int 범위의 10진 정수가 아니면 {@code null}. */
