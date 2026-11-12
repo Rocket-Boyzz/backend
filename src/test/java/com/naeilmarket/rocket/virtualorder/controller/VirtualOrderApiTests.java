@@ -113,7 +113,7 @@ class VirtualOrderApiTests {
 			.andExpect(jsonPath("$.totalAmount").value(4_500 * 2 + 6_900))
 			.andExpect(jsonPath("$.payLabel").value("내일페이"))
 			.andExpect(jsonPath("$.items.length()").value(2))
-			.andExpect(jsonPath("$.items[0].length()").value(4))
+			.andExpect(jsonPath("$.items[0].length()").value(6))
 			.andExpect(jsonPath("$.items[0].productId").value(noodle.toString()))
 			.andExpect(jsonPath("$.items[0].productName").value("불맛 마라 비빔면"))
 			.andExpect(jsonPath("$.items[0].presentedPrice").value(4_500))
@@ -909,7 +909,7 @@ class VirtualOrderApiTests {
 	}
 
 	@Test
-	@DisplayName("ROC-126: 주문 뒤 상품을 내리고 이름·가격이 바뀌어도 같은 키 재요청은 처음 201 본문을 재생한다")
+	@DisplayName("ROC-126: 주문 뒤 상품을 내리고 이름·가격이 바뀌어도 같은 키 재요청은 처음 201 본문을 재생한다(productStatus만 지금 값, ROC-309)")
 	void replaysAfterProductHidden() throws Exception {
 		UUID consumerId = insertConsumer("active");
 		UUID productId = insertProduct(insertCategory(), "보리차", 1_200, "listed");
@@ -922,7 +922,9 @@ class VirtualOrderApiTests {
 				productId);
 		MvcResult second = order(consumerId, key, body).andExpect(status().isCreated()).andReturn();
 
-		assertThat(body(second)).isEqualTo(body(first));
+		// 재생 본문은 저장한 주문으로 다시 만든다. 품목의 진열 상태·대표 이미지는 지금 상품 값이라(ROC-309) 진열 상태만 바뀐다.
+		assertThat(body(second)).isEqualTo(
+				body(first).replace("\"productStatus\":\"listed\"", "\"productStatus\":\"hidden\""));
 		assertThat(countOrders(consumerId)).isEqualTo(1);
 		assertThat(eventIds(consumerId)).hasSize(1);
 		// 새 키로 같은 본문을 보내면 지금 상태로 검사해 거부한다.

@@ -21,11 +21,13 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
 
+import com.naeilmarket.rocket.productimage.storage.ImageStorage;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
 
 /**
  * 가상 주문을 SQL로 읽고 쓴다. 상품은 엔티티 없이 주문과 구매 이벤트에 필요한 컬럼(id·name·price·categoryId)만 읽는다.
- * 주문 조회(상세·목록, ROC-128)는 주문 당시 스냅샷(virtualOrderItem)만 읽고 상품 표는 읽지 않는다.
+ * 주문 조회(상세·목록, ROC-128)의 상품명·가격·수량은 주문 당시 스냅샷(virtualOrderItem)이다. 품목의 대표 이미지 주소와 진열
+ * 상태만 지금 상품 값을 조인해 읽는다(ROC-309, docs/adr/2026-11-12-virtual-order-item-product.md).
  */
 @Repository
 public class VirtualOrderStore {
@@ -40,9 +42,14 @@ public class VirtualOrderStore {
 			from "virtualOrder"
 			""";
 
+	// 지금 대표 이미지·진열 상태(ROC-309)는 품목 쿼리에 조인해 함께 읽는다. 품목마다 상품·이미지를 따로 읽지 않는다(N+1 없음).
+	// mainProductImageId는 not null 외래 키라 이미지 행은 늘 있지만, 없어도 품목이 빠지지 않도록 이미지는 left join이다.
 	private static final String ORDER_ITEMS_SQL = """
-			select "virtualOrderId", "productId", "productName", "presentedPrice", quantity
-			from "virtualOrderItem"
+			select oi."virtualOrderId", oi."productId", oi."productName", oi."presentedPrice", oi.quantity,
+			  p.status as "productStatus", i."storageKey"
+			from "virtualOrderItem" oi
+			join product p on p.id = oi."productId"
+			left join "productImage" i on i.id = p."mainProductImageId"
 			""";
 
 	private static final RowMapper<OrderRow> ORDER_ROW = (rs, rowNum) -> new OrderRow(rs.getObject("id", UUID.class),
@@ -51,8 +58,11 @@ public class VirtualOrderStore {
 
 	private final NamedParameterJdbcTemplate jdbc;
 
-	VirtualOrderStore(NamedParameterJdbcTemplate jdbc) {
+	private final ImageStorage imageStorage;
+
+	VirtualOrderStore(NamedParameterJdbcTemplate jdbc, ImageStorage imageStorage) {
 		this.jdbc = jdbc;
+		this.imageStorage = imageStorage;
 	}
 
 	/**
@@ -95,14 +105,14 @@ public class VirtualOrderStore {
 	 * 주문 항목을 넣는다. 상품명·가격은 주문 당시 값을 그대로 복사하고, {@code position}은 목록 순서(요청 items 순서)로
 	 * 0부터 넣는다(ROC-128).
 	 */
-	public void insertItems(UUID orderId, List<VirtualOrderResponse.Item> items) {
+	public void insertItems(UUID orderId, List<NewItem> items) {
 		String sql = """
 				insert into "virtualOrderItem" ("virtualOrderId", "productId", quantity, "presentedPrice", "productName",
 				  "position")
 				values (:orderId, :productId, :quantity, :presentedPrice, :productName, :position)""";
 		SqlParameterSource[] batch = new SqlParameterSource[items.size()];
 		for (int position = 0; position < items.size(); position++) {
-			VirtualOrderResponse.Item item = items.get(position);
+			NewItem item = items.get(position);
 			batch[position] = new MapSqlParameterSource().addValue("orderId", orderId)
 				.addValue("productId", item.productId())
 				.addValue("quantity", item.quantity())
@@ -138,8 +148,9 @@ public class VirtualOrderStore {
 		if (rows.isEmpty()) {
 			return Optional.empty();
 		}
-		List<VirtualOrderResponse.Item> items = this.jdbc.query(ORDER_ITEMS_SQL + " where \"virtualOrderId\" = :orderId"
-				+ " order by \"position\"", new MapSqlParameterSource("orderId", orderId), (rs, rowNum) -> item(rs));
+		List<VirtualOrderResponse.Item> items = this.jdbc.query(ORDER_ITEMS_SQL
+				+ " where oi.\"virtualOrderId\" = :orderId order by oi.\"position\"",
+				new MapSqlParameterSource("orderId", orderId), (rs, rowNum) -> item(rs));
 		return Optional.of(rows.get(0).withItems(items));
 	}
 
@@ -183,16 +194,24 @@ public class VirtualOrderStore {
 			.add(item(rs));
 		this.jdbc.getJdbcOperations().query((connection) -> {
 			PreparedStatement ps = connection.prepareStatement(ORDER_ITEMS_SQL
-					+ " where \"virtualOrderId\" = any(?) order by \"virtualOrderId\", \"position\"");
+					+ " where oi.\"virtualOrderId\" = any(?) order by oi.\"virtualOrderId\", oi.\"position\"");
 			ps.setArray(1, connection.createArrayOf("uuid", ids));
 			return ps;
 		}, collect);
 		return items;
 	}
 
-	private static VirtualOrderResponse.Item item(ResultSet rs) throws SQLException {
+	private VirtualOrderResponse.Item item(ResultSet rs) throws SQLException {
+		String storageKey = rs.getString("storageKey");
+		String imageUrl = (storageKey != null) ? this.imageStorage.publicUrl(storageKey) : null;
 		return new VirtualOrderResponse.Item(rs.getObject("productId", UUID.class), rs.getString("productName"),
-				rs.getInt("presentedPrice"), rs.getInt("quantity"));
+				rs.getInt("presentedPrice"), rs.getInt("quantity"), imageUrl, rs.getString("productStatus"));
+	}
+
+	/**
+	 * 저장할 주문 품목. 상품명·가격은 주문 당시 진열 중인 상품 값을 복사한다.
+	 */
+	public record NewItem(UUID productId, String productName, int presentedPrice, int quantity) {
 	}
 
 	/**

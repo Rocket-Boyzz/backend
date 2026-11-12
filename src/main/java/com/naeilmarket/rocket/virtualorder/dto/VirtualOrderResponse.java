@@ -12,9 +12,13 @@ public record VirtualOrderResponse(UUID id, String orderNo, String purchasePath,
 		List<Item> items, Instant createdAt) {
 
 	/**
-	 * 주문 당시 상품명·제시 가격 스냅샷.
+	 * 주문 품목. 상품명·제시 가격·수량은 주문 당시 스냅샷이다. {@code imageUrl}·{@code productStatus}는 주문 당시가 아니라
+	 * 지금 상품의 값이다(ROC-309, 공통 ADR-071 결정 8).
+	 * @param imageUrl 지금 대표 이미지의 공개 주소(장보기 상품 응답과 같은 규칙). 대표 이미지가 없으면 {@code null}
+	 * @param productStatus 지금 진열 상태 {@code listed}·{@code hidden}({@code product.status})
 	 */
-	public record Item(UUID productId, String productName, int presentedPrice, int quantity) {
+	public record Item(UUID productId, String productName, int presentedPrice, int quantity, String imageUrl,
+			String productStatus) {
 	}
 
 }
