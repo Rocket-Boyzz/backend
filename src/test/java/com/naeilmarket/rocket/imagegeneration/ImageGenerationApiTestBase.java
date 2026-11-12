@@ -28,7 +28,10 @@ import com.naeilmarket.rocket.support.FakeImageStorage;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 대표 이미지 생성(ROC-303) 테스트의 공통 준비. 가짜 AI 서버·PostgreSQL 17(Testcontainers)에 더해 이미지 저장소를 메모리 가짜
@@ -40,6 +43,8 @@ public abstract class ImageGenerationApiTestBase extends FakeAiServerApiTestSupp
 	protected static final String GENERATIONS = "/api/v1/product-image-generations";
 
 	protected static final String AI_SUBMIT = "/ai/v1/image-drafts";
+
+	protected static final String DRAFTS = "/api/v1/product-drafts";
 
 	protected static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -148,6 +153,43 @@ public abstract class ImageGenerationApiTestBase extends FakeAiServerApiTestSupp
 	public record Fixture(UUID companyId, int top, int mid, int leaf, String leafName, String midNaverCode,
 			UUID groupId) {
 
+	}
+
+	/** 생성 요청 → AI 완료 → 작업 조회로 이미지를 저장하고 image.id를 돌려준다. */
+	protected UUID generateImage(Fixture f, Map<String, Object> body) throws Exception {
+		String jobId = aiAccepts("CREATED");
+		generate(f.companyId(), body).andExpect(status().isAccepted());
+		this.ai.respond("GET", "/ai/v1/jobs/" + jobId, 200, "{\"jobId\":\"" + jobId
+				+ "\",\"type\":\"image_draft\",\"status\":\"COMPLETED\",\"traceId\":\"run-img-1\",\"result\":{\"style\":\"package\","
+				+ "\"promptVersion\":\"package-v2.3\",\"image\":{\"mimeType\":\"image/webp\",\"base64\":\"" + webpBase64()
+				+ "\",\"width\":1024,\"height\":1024},\"check\":{\"result\":\"pass\",\"reasons\":[]}}}");
+		MvcResult polled = this.mvc.perform(as(get("/api/v1/ai-jobs/" + jobId), f.companyId(), AccountRole.COMPANY))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("COMPLETED"))
+			.andReturn();
+		return UUID.fromString(JsonPath.read(polled.getResponse().getContentAsString(), "$.result.image.id"));
+	}
+
+	protected UUID createDraft(UUID companyId) {
+		return this.jdbc.queryForObject("""
+				insert into "productDraft" ("companyId", "entryPath", status) values (?, 'direct', 'draft') returning id
+				""", UUID.class, companyId);
+	}
+
+	protected ResultActions saveRevision(Fixture f, UUID draftId, UUID imageId) throws Exception {
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("name", "테스트 그래놀라바");
+		body.put("categoryId", f.leaf());
+		body.put("price", 3000);
+		body.put("totalAmount", 600);
+		body.put("unitLabel", "120g");
+		body.put("keyFeatures", "간편 조리 / 닭가슴살 사용 / 매콤한 맛");
+		body.put("keywords", List.of("그래놀라", "간식"));
+		body.put("description", "기업이 쓴 상품 상세 설명");
+		body.put("mainProductImageId", imageId.toString());
+		return this.mvc.perform(as(post(DRAFTS + "/" + draftId + "/revisions"), f.companyId(), AccountRole.COMPANY)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(JSON.writeValueAsString(body)));
 	}
 
 	@TestConfiguration(proxyBeanMethods = false)

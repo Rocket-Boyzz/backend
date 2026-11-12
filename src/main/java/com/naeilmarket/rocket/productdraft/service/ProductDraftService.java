@@ -13,6 +13,7 @@ import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +22,7 @@ import com.naeilmarket.rocket.category.entity.Category;
 import com.naeilmarket.rocket.category.persistence.CategoryRepository;
 import com.naeilmarket.rocket.common.error.BusinessException;
 import com.naeilmarket.rocket.common.error.ErrorCode;
+import com.naeilmarket.rocket.common.persistence.UniqueConstraints;
 import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.common.security.Ownership;
 import com.naeilmarket.rocket.common.web.ExactDecimalNodeDeserializer;
@@ -61,6 +63,11 @@ public class ProductDraftService {
 	static final int DEFAULT_PAGE_SIZE = 20;
 
 	static final int MAX_PAGE_SIZE = 100;
+
+	/** 수정본의 대표 이미지 외래 키(V1). 이미지가 사라진 것과 같은 "없는 이미지"로 응답할 때 제약 이름으로 알아본다. */
+	private static final String IMAGE_FOREIGN_KEY = "productRevision_mainProductImageId_fkey";
+
+	private static final String IMAGE_NOT_FOUND = "없는 이미지입니다.";
 
 	private final ProductDraftRepository drafts;
 
@@ -132,8 +139,17 @@ public class ProductDraftService {
 		RevisionContent content = validate(companyId, (input != null) ? input : RevisionInput.EMPTY);
 
 		int revisionNo = this.revisions.findMaxRevisionNo(draft.getId()) + 1;
-		ProductRevision revision = this.revisions
-			.saveAndFlush(new ProductRevision(draft.getId(), revisionNo, content, databaseNow()));
+		ProductRevision revision;
+		try {
+			revision = this.revisions.saveAndFlush(new ProductRevision(draft.getId(), revisionNo, content, databaseNow()));
+		}
+		catch (DataIntegrityViolationException ex) {
+			// 이미지를 확인한 뒤 저장하기 전에 정리 작업이 AI 생성 이미지를 지우면(ROC-303) 외래 키에 걸린다. 없는 이미지와 같은 400이다.
+			if (UniqueConstraints.isViolated(ex, IMAGE_FOREIGN_KEY)) {
+				throw invalidInput(List.of(field("mainProductImageId", IMAGE_NOT_FOUND)));
+			}
+			throw ex;
+		}
 		draft.revisionSaved(revision);
 		// 금지어가 있어도 저장은 성공한다(201). 진열 요청이 최신 수정본의 최신 검사로 막는다.
 		ProductCheck check = this.checkService.checkAndSave(revision);
@@ -266,7 +282,7 @@ public class ProductDraftService {
 		ProductInputRules.categoryProblem(category).ifPresent((reason) -> invalid.add(field("categoryId", reason)));
 		Optional<UUID> imageId = usableImageId(companyId, input.mainProductImageId().strip());
 		if (imageId.isEmpty()) {
-			invalid.add(field("mainProductImageId", "없는 이미지입니다."));
+			invalid.add(field("mainProductImageId", IMAGE_NOT_FOUND));
 		}
 		if (!invalid.isEmpty()) {
 			throw invalidInput(invalid);

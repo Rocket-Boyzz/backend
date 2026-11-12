@@ -34,8 +34,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class ImageGenerationApplyApiTests extends ImageGenerationApiTestBase {
 
-	private static final String DRAFTS = "/api/v1/product-drafts";
-
 	private static final String REVIEWS = "/api/v1/operator/product-reviews";
 
 	@Autowired
@@ -132,45 +130,6 @@ class ImageGenerationApplyApiTests extends ImageGenerationApiTestBase {
 		assertThat(this.jdbc.queryForObject("select count(*) from \"productImageGeneration\" where \"companyId\" = ? "
 				+ "and \"productImageId\" is null", Integer.class, f.companyId()))
 			.isEqualTo(1);
-	}
-
-	// ===== 도우미 =====
-
-	/** 생성 요청 → AI 완료 → 작업 조회로 이미지를 저장하고 image.id를 돌려준다. */
-	private UUID generateImage(Fixture f, Map<String, Object> body) throws Exception {
-		String jobId = aiAccepts("CREATED");
-		generate(f.companyId(), body).andExpect(status().isAccepted());
-		this.ai.respond("GET", "/ai/v1/jobs/" + jobId, 200, "{\"jobId\":\"" + jobId
-				+ "\",\"type\":\"image_draft\",\"status\":\"COMPLETED\",\"traceId\":\"run-img-1\",\"result\":{\"style\":\"package\","
-				+ "\"promptVersion\":\"package-v2.3\",\"image\":{\"mimeType\":\"image/webp\",\"base64\":\"" + webpBase64()
-				+ "\",\"width\":1024,\"height\":1024},\"check\":{\"result\":\"pass\",\"reasons\":[]}}}");
-		MvcResult polled = this.mvc.perform(as(get("/api/v1/ai-jobs/" + jobId), f.companyId(), AccountRole.COMPANY))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("COMPLETED"))
-			.andReturn();
-		return UUID.fromString(JsonPath.read(polled.getResponse().getContentAsString(), "$.result.image.id"));
-	}
-
-	private UUID createDraft(UUID companyId) {
-		return this.jdbc.queryForObject("""
-				insert into "productDraft" ("companyId", "entryPath", status) values (?, 'direct', 'draft') returning id
-				""", UUID.class, companyId);
-	}
-
-	private ResultActions saveRevision(Fixture f, UUID draftId, UUID imageId) throws Exception {
-		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("name", "테스트 그래놀라바");
-		body.put("categoryId", f.leaf());
-		body.put("price", 3000);
-		body.put("totalAmount", 600);
-		body.put("unitLabel", "120g");
-		body.put("keyFeatures", "간편 조리 / 닭가슴살 사용 / 매콤한 맛");
-		body.put("keywords", List.of("그래놀라", "간식"));
-		body.put("description", "기업이 쓴 상품 상세 설명");
-		body.put("mainProductImageId", imageId.toString());
-		return this.mvc.perform(as(post(DRAFTS + "/" + draftId + "/revisions"), f.companyId(), AccountRole.COMPANY)
-			.contentType(MediaType.APPLICATION_JSON)
-			.content(JSON.writeValueAsString(body)));
 	}
 
 }
