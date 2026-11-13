@@ -17,6 +17,8 @@ import com.naeilmarket.rocket.shopping.persistence.ShoppingProductCursor;
 import com.naeilmarket.rocket.worldcup.dto.ConsumerWorldCupCandidate;
 import com.naeilmarket.rocket.worldcup.dto.ConsumerWorldCupDetail;
 import com.naeilmarket.rocket.worldcup.dto.ConsumerWorldCupItem;
+import com.naeilmarket.rocket.worldcup.dto.ConsumerWorldCupListItem;
+import com.naeilmarket.rocket.worldcup.dto.WorldCupCoverProduct;
 import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery;
 import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery.Row;
 
@@ -29,6 +31,8 @@ import com.naeilmarket.rocket.worldcup.persistence.ConsumerWorldCupQuery.Row;
  * <li>진행 중({@code open})인 월드컵만 보여 준다. 닫힌 월드컵은 목록에 없고 상세는 없는 월드컵과 같은 404
  * {@code WORLD_CUP_NOT_FOUND}다(둘을 구분하지 않는다).</li>
  * <li>응답에는 월드컵 이름·소개·후보의 이름·가격·단위·사진만 싣는다. 주최자, 회사명, 브랜드, 상품 유형은 싣지 않는다(BR-003).</li>
+ * <li>목록 항목에는 대표 상품 {@code coverProducts} 2개(id·이름·사진)가 붙는다. 저장하지 않고 월드컵 id로 계산해 고정한 후보
+ * 2개이고({@link ConsumerWorldCupQuery#findCoverProducts}), 페이지의 월드컵 전체를 쿼리 한 번으로 읽는다(ROC-323).</li>
  * <li>상세는 부를 때마다 후보 순서를 무작위로 섞는다. 앞의 두 후보가 첫 경기다. 후보 상품이 내려가 있어도 8개를 그대로 준다(상품을 내릴 때
  * {@link WorldCupAutoClose}가 그 월드컵을 닫으므로 보통은 생기지 않는 상태다, ROC-299).</li>
  * <li>목록의 정렬·커서·{@code size}는 장보기 목록과 같다: {@code createdAt}·{@code id} 내림차순, base64url keyset 커서
@@ -85,11 +89,15 @@ public class ConsumerWorldCupService {
 
 		// 한 행 더 읽어 다음 페이지가 있는지 본다.
 		List<Row> rows = this.query.findOpenPage(after, pageSize + 1);
-		if (rows.size() <= pageSize) {
-			return new WorldCupPage(rows.stream().map(Row::item).toList(), null);
-		}
-		List<Row> page = rows.subList(0, pageSize);
-		return new WorldCupPage(page.stream().map(Row::item).toList(), page.get(page.size() - 1).cursor().encode());
+		boolean hasNext = rows.size() > pageSize;
+		List<Row> page = hasNext ? rows.subList(0, pageSize) : rows;
+		// 대표 상품은 이 페이지의 월드컵 전체를 쿼리 한 번으로 읽는다(월드컵마다 읽지 않는다).
+		Map<UUID, List<WorldCupCoverProduct>> covers = this.query
+			.findCoverProducts(page.stream().map((row) -> row.item().id()).toList());
+		List<ConsumerWorldCupListItem> items = page.stream()
+			.map((row) -> ConsumerWorldCupListItem.of(row.item(), covers.getOrDefault(row.item().id(), List.of())))
+			.toList();
+		return new WorldCupPage(items, hasNext ? page.get(page.size() - 1).cursor().encode() : null);
 	}
 
 	/**
@@ -132,7 +140,7 @@ public class ConsumerWorldCupService {
 		return value == null || value.isBlank();
 	}
 
-	public record WorldCupPage(List<ConsumerWorldCupItem> items, String nextCursor) {
+	public record WorldCupPage(List<ConsumerWorldCupListItem> items, String nextCursor) {
 	}
 
 }

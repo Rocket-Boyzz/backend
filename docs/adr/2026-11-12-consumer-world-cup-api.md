@@ -4,7 +4,7 @@
 - 날짜: 2026-11-12
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-288(소비자 월드컵 조회), ROC-289(우승 결과 저장, ROC-288과 한 브랜치), 선행 ROC-286·287, ROC-299(상품이 내려가면 그 상품이 든 월드컵 처리), 공통 ADR-070(2026-11-12, 제안), 공통 ADR-026(이벤트 id 중복 방지), `2026-11-12-world-cup-schema.md`("서비스·후속 작업이 지킬 점" (c)), `2026-11-12-company-world-cup-api.md`, `2026-11-03-event-duplicate-before-product-check.md`, `2026-10-29-shopping-product-api.md`·`2026-11-02-shopping-search.md`(목록·커서), `2026-10-29-role-access-rules.md`, `2026-10-29-confluence-spec-gaps.md`
+- 관련: Jira ROC-288(소비자 월드컵 조회), ROC-289(우승 결과 저장, ROC-288과 한 브랜치), ROC-323(목록 대표 상품 `coverProducts`, 아래 6), 선행 ROC-286·287, ROC-299(상품이 내려가면 그 상품이 든 월드컵 처리), 공통 ADR-070(2026-11-12, 제안), 공통 ADR-026(이벤트 id 중복 방지), `2026-11-12-world-cup-schema.md`("서비스·후속 작업이 지킬 점" (c)), `2026-11-12-company-world-cup-api.md`, `2026-11-03-event-duplicate-before-product-check.md`, `2026-10-29-shopping-product-api.md`·`2026-11-02-shopping-search.md`(목록·커서), `2026-10-29-role-access-rules.md`, `2026-10-29-confluence-spec-gaps.md`
 
 ## 배경
 소비자가 진행 중인 월드컵을 고르고, 후보 8개 대진을 받아 우승 상품을 정하면 그 결과를 서버에 남겨 기업 쪽 랭킹으로 돌려준다. 공통 ADR-070(제안)과 Jira ROC-288·289 본문(Jira가 ADR보다 최신)은 경로·필드·주요 오류를 정했지만 아래는 정하지 않았다: 호출 가능한 역할의 범위, 상세에서 섞기의 방법, 내려간 후보, 결과 검사의 순서와 이미 저장된 id인데 월드컵이 닫힌 경우, 형식·후보 오류의 코드 모양. 저장소 선례(행동 이벤트 수집 ADR-026·ADR 2026-11-03, 장보기 목록·상세, 기업 월드컵 API)를 따라 정했다.
@@ -14,7 +14,7 @@
 ### 엔드포인트 (모두 `/api/v1` 아래, 소비자 전용)
 | 요청 | 성공 응답 |
 |---|---|
-| `GET /world-cups?cursor&size` | 200 `{ items: [{ id, title, description, roundSize }], nextCursor }` |
+| `GET /world-cups?cursor&size` | 200 `{ items: [{ id, title, description, roundSize, coverProducts: [{ id, name, imageUrl }] }], nextCursor }`(`coverProducts`는 ROC-323, 아래 6) |
 | `GET /world-cups/{worldCupId}` | 200 `{ id, title, description, roundSize, candidates: [{ id, name, price, unitLabel, imageUrl }] }` |
 | `POST /world-cups/{worldCupId}/results` + `{ id, winnerProductId, occurredAt }` | 202 `{ saved: [id], duplicates: [] }`(새로 저장) 또는 `{ saved: [], duplicates: [id] }`(같은 id가 이미 있음) |
 
@@ -26,7 +26,7 @@
 
 ### 2. 목록 `GET /world-cups`
 - `status = 'open'`인 월드컵만 준다. 닫힌 월드컵은 나오지 않는다. 주최 기업과 상관없이 함께 나온다. 진행 중인 월드컵이 없으면 200 `{ items: [], nextCursor: null }`.
-- **항목은 `id`, `title`, `description`, `roundSize` 네 필드**다. `roundSize`는 항상 8이다(후보 수와 같은 상수 `ConsumerWorldCupItem.ROUND_SIZE`). **`organizer` 필드는 없다**: 공통 ADR-070은 `organizer`를 두었지만 Jira ROC-288 최신 본문이 뺐다(BR-003: 소비자에게 누가 만든 월드컵인지, 어느 회사 상품인지 알리지 않는다). 기업 ID·주최 종류·상태·시각·완료 수·후보도 싣지 않는다.
+- **항목은 `id`, `title`, `description`, `roundSize` 네 필드이고, ROC-323부터 대표 상품 `coverProducts`가 더해져 다섯 필드**다(아래 6). `roundSize`는 항상 8이다(후보 수와 같은 상수 `ConsumerWorldCupItem.ROUND_SIZE`). **`organizer` 필드는 없다**: 공통 ADR-070은 `organizer`를 두었지만 Jira ROC-288 최신 본문이 뺐다(BR-003: 소비자에게 누가 만든 월드컵인지, 어느 회사 상품인지 알리지 않는다). 기업 ID·주최 종류·상태·시각·완료 수도 싣지 않고, 후보는 `coverProducts` 2개 외에는 싣지 않는다.
 - `description`은 없으면 `null`이고 키는 유지한다(기업 월드컵 응답과 같다).
 - 정렬 `createdAt` 내림차순, 같으면 `id` 내림차순(V13 인덱스 `worldCup_status_createdAt_id_idx`). 커서는 기업 월드컵 목록과 같은 방식이다: base64url keyset 커서(`ShoppingProductCursor` 재사용, 시각 자리에 `createdAt`), `size` 기본 20(1~100), 마지막 페이지의 `nextCursor`는 `null`(ADR-047 선례). 틀린 `cursor`·`size`는 모두 모아 400 `INVALID_INPUT`(`details.fields`).
 
@@ -74,6 +74,19 @@
 
 `WORLD_CUP_NOT_FOUND`는 ROC-287에서 만든 코드를 그대로 쓴다. 공통 `CONFLICT` 뒤에 두어 `fromStatus(409)`는 `CONFLICT`를 고른다(`ErrorCodeTests`). 후보가 아닌 상품·형식 오류는 새 코드를 만들지 않고 공통 `INVALID_INPUT`이다(Jira 본문).
 
+### 6. 목록 대표 상품 `coverProducts` (ROC-323)
+소비자 목록 카드에 월드컵의 대표 이미지 2개를 보여 주기 위해 목록 항목에 `coverProducts`를 더한다. 대진 조회(`GET /world-cups/{id}`)와 기업 월드컵 목록은 바꾸지 않는다.
+
+- **모양**: `coverProducts: [{ id, name, imageUrl }, { id, name, imageUrl }]`. 항목마다 키가 항상 있다. 필드는 세 개뿐이고 가격·단위·브랜드·회사명·상품 유형은 싣지 않는다(BR-003). `imageUrl`은 장보기·대진 후보와 같은 규칙(`ImageStorage.publicUrl(storageKey)`, 상품 대표 이미지)이다. 기존 필드(`id`, `title`, `description`, `roundSize`)는 그대로다.
+- **2개를 고르는 방법(저장하지 않고 월드컵 id로 계산)**: 그 월드컵 후보 중 `md5("worldCupId"::text || "productId"::text)`(16진 문자열) 오름차순 앞 2개, 같으면 상품 id 순이다. 배열 순서도 이 순서로 고정한다(첫째가 왼쪽, 둘째가 오른쪽이고 매번 같다).
+  - 같은 월드컵은 언제 몇 번을 조회해도(커서 페이지·다른 소비자 포함) 같은 2개를 같은 순서로 받는다. 후보가 같아도 월드컵 id가 다르면 조합이 다르다(월드컵마다 다른 표지). 월드컵 id·상품 id는 바뀌지 않으므로 값이 시간에 따라 흔들리지 않는다.
+  - 정렬은 `collate "C"`(문자 코드 순)다. 해시는 `[0-9a-f]`만 쓰므로 지금 로캘에서도 순서가 같지만, 랭킹의 이름 순 정렬(`2026-11-12-world-cup-ranking-api.md`)처럼 언어 설정과 무관하게 방어적으로 고정했다. md5는 보안이 아니라 id를 시드로 한 결정적 섞기로만 쓴다.
+  - 후보 상품이 내려가(hidden) 있어도 대진과 같이 후보로 센다(조회는 상품 상태를 보지 않는다, 위 3). 내린 상품이 든 월드컵은 ROC-299가 닫아 목록에서 빠지므로 보통은 생기지 않는다.
+- **쿼리 수**: 월드컵 수와 무관하다. 목록 쿼리(한 행 더 읽기) 뒤에, 그 페이지 월드컵 id 전체로 `row_number() over (partition by 월드컵 order by 해시, 상품 id)` 순위가 2 이하인 후보를 한 번에 읽는다(`ConsumerWorldCupQuery.findCoverProducts`). 후보 8개 × 페이지 크기(최대 100)만 읽어 `worldCupCandidate` 기본 키로 충분하다. 테스트가 JDBC 문장 수를 세어 페이지 크기 1과 10의 쿼리 수가 같은지 확인한다.
+- **후보가 2개 미만이면** 있는 만큼만 준다(1개면 1개, 없으면 빈 배열). 월드컵은 후보 8개로만 만들어져 정상 데이터에서는 생기지 않으므로 오류로 만들거나 월드컵을 목록에서 숨기지 않는다.
+- **저장하지 않고 계산한 이유**: (1) 이미 열려 있는 월드컵도 마이그레이션이나 데이터 보정 없이 바로 적용된다(스키마 변경 없음, V1~V17 그대로, 옛 인스턴스와 함께 떠 있어도 안전). (2) 표지를 따로 저장하면 후보가 바뀌거나 상품이 지워질 때 표지와 후보가 어긋날 수 있는데, 계산하면 항상 후보에서만 나온다. (3) 월드컵을 만드는 API(기업 월드컵 등록)와 요청 모양을 바꾸지 않는다.
+- **기업이 표지를 직접 고르는 기능이 필요해지면**: `worldCup`에 표지 상품 컬럼(후보 복합 외래 키로 후보임을 보장)을 새 마이그레이션으로 더하고, 값이 있으면 그것을, 없으면(기존 월드컵) 위 계산을 쓴다. 이 계산은 그때 기본값으로 남는다.
+
 ## 고려한 대안
 - **운영자도 조회 허용(장보기 `/products`처럼)**: Jira 본문이 소비자 전용이라고 정했다. 운영자는 별도 API가 맡는다.
 - **목록·상세에서 `organizer`를 유지**: Jira 최신 본문이 뺐고 BR-003과 맞는다.
@@ -84,6 +97,10 @@
 - **월드컵 확인(404·409) 뒤에 중복 판정**: 위와 같은 이유로 버렸다. 행동 이벤트가 상품 확인보다 중복 판정을 먼저 하는 선례와 맞춘다.
 - **후보가 아닌 상품을 복합 외래 키 위반(500)에 맡김**: 사전 검사로 400을 준다. 위반은 경쟁 상황용으로 같은 400으로 바꾼다.
 - **후보 아님에 새 오류 코드**(예: `INVALID_WORLD_CUP_WINNER`): Jira 본문이 `INVALID_INPUT`이라고 했고 프론트가 `details.fields`로 구분할 수 있다.
+- **대표 상품을 `worldCup` 컬럼에 저장(ROC-323)**: 기존 월드컵은 마이그레이션이나 보정이 필요하고, 표지와 후보가 어긋날 수 있으며, 등록 API도 바뀐다. 표지 직접 고르기가 필요해질 때 하기로 했다(위 6).
+- **대표 상품을 `order by random()`·요청마다 무작위로(ROC-323)**: 새로고침마다 표지가 바뀌어 카드가 흔들리고, 같은 월드컵을 보는 소비자마다 다른 이미지가 보인다. 고정된 계산을 골랐다.
+- **후보 상품 id 순 앞 2개로(ROC-323)**: 쿼리는 더 단순하지만 후보가 같은 월드컵이 모두 같은 표지가 되고 상품 id가 작은 상품이 늘 앞에 선다. 월드컵 id를 섞은 해시 순서로 월드컵마다 조합을 다르게 했다.
+- **월드컵마다 대표 상품 쿼리(ROC-323)**: 페이지 크기만큼 쿼리가 늘어난다(N+1). 페이지 월드컵 id 전체로 한 번에 읽는다.
 - **결과 저장을 201로**: 행동 이벤트와 같은 `saved`·`duplicates` 응답이고 이미 있는 경우도 같은 상태여야 하므로 202다.
 - **같은 소비자의 한 월드컵 결과를 한 건으로 제한**: 스키마가 막지 않고 Jira·ADR-070에 규칙이 없다(아래 "확인 필요").
 
@@ -93,7 +110,8 @@
 - 배포: 새 표·컬럼이 없다. 옛 인스턴스와 함께 떠 있어도 새 경로를 부르지 않아 실패하지 않는다.
 - frontend: 월드컵 목록은 `nextCursor`가 `null`이 아니면 그대로 다음 `cursor`로 보낸다. 상세에서 받은 `candidates` 순서를 한 판 동안 유지하고(다시 받으면 섞인다) 앞 두 후보로 첫 경기를 연다. 결과는 판이 끝날 때 한 번 보낸다: `id`는 브라우저가 만든 uuid이고 응답을 못 받았을 때만 같은 `id`로 다시 보낸다. 202는 `saved`든 `duplicates`든 성공으로 다룬다. 409 `WORLD_CUP_CLOSED`는 종료 안내, 404 `WORLD_CUP_NOT_FOUND`는 없는/내려간 월드컵 안내로 보낸다. 기업·운영자 토큰으로 부르면 403 `CONSUMER_ONLY`다.
 - 수정해야 할 문서(다른 사람 문서라 목록만): 백엔드 API 명세서에 월드컵 소비자 절(조회 2개, 결과 저장 1개, 오류 `WORLD_CUP_CLOSED`) 추가([2026-10-29-confluence-spec-gaps.md](2026-10-29-confluence-spec-gaps.md)에 행을 더했다), 공통 ADR-070에 `organizer` 제거·소비자 전용 범위·내려간 후보 처리·중복 판정 순서 반영 여부 확인, 백엔드 API 명세서 §3 역할별 사용 범위 표에 "상품 월드컵(소비자 전용)" 행 추가.
-- TC 시나리오 없음: ROC-288 — 소비자 월드컵 조회, ROC-289 — 우승 결과 저장.
+- ROC-323 `coverProducts`로 바뀌는 것: `dto/ConsumerWorldCupListItem`·`WorldCupCoverProduct`(새로 만듦, 대진 응답의 `ConsumerWorldCupItem`은 그대로), `ConsumerWorldCupListResponse`, `ConsumerWorldCupService.list`, `ConsumerWorldCupQuery.findCoverProducts`, 테스트(`ConsumerWorldCupCoverApiTests` 신설, `ConsumerWorldCupApiTests`의 항목 필드 검증). 스키마·마이그레이션은 없다. frontend는 항목의 `coverProducts` 배열 순서 그대로 왼쪽·오른쪽에 그리면 된다(길이가 2 미만일 수 있다고 가정하고 빈 칸을 처리).
+- TC 시나리오 없음: ROC-288 — 소비자 월드컵 조회, ROC-289 — 우승 결과 저장, ROC-323 — 월드컵 목록 대표 이미지.
 
 ## 확인 필요
 - 공통 ADR-070은 제안 상태다. 확정되면서 경로·필드·오류 코드가 바뀌면 이 API를 고친다(표·컬럼이 바뀌면 V13·V14를 고치지 않고 새 버전 파일).
@@ -102,3 +120,5 @@
 - 내려간(hidden) 상품이 든 월드컵은 상품을 내릴 때 ROC-299가 같은 트랜잭션에서 닫는다(`2026-11-12-world-cup-auto-close.md`). 그래서 닫힌 월드컵은 목록·상세에 나오지 않고 결과 저장은 409이다. ROC-299 배포 전에 이미 열려 있던 월드컵은 닫히지 않으므로 그런 데이터가 있으면 자동 닫기 ADR의 "확인 필요"에 적은 SQL로 한 번 닫는다.
 - 조회 두 개는 소비자 상태(탈퇴)를 보지 않는다(장보기 조회와 같다). 탈퇴한 소비자가 남은 토큰으로 조회할 수 있고 결과 저장만 403이다.
 - 결과 저장에 요청 횟수 제한이 없다. 한 소비자가 서로 다른 id로 반복 전송하는 것을 막지 않는다.
+
+- 대표 상품 `coverProducts`(ROC-323)는 후보 상품이 내려가(hidden) 있어도 후보로 센다(대진과 같다). 내려간 상품의 이미지가 목록 카드에 나올 수 있는데, 그런 월드컵은 ROC-299가 닫으므로 보통은 없다(ROC-299 배포 전에 열려 있던 월드컵 제외). 후보가 2개 미만이면 있는 만큼만 준다(정상 데이터에서는 없음). 표지를 기업이 직접 고르는 기능은 아직 없고, 필요해지면 컬럼 저장 방식으로 바꾼다(위 6).
