@@ -1,6 +1,6 @@
 Feature: AI 상품 등록 도우미
   기업이 상품 등록을 시작할 때 AI가 돕는다. 1차 분석(한 줄 소개 → 카테고리·요소·외부 트렌드)과
-  2차 설명 초안(기업 입력 → 소비자용 설명 초안과 브랜드·부적절 내용 검사), 대표 이미지 생성(상품 정보 → 카테고리 스타일 이미지 1장과 경고 검사)으로 나뉜다.
+  2차 설명 초안(기업 입력 → 소비자용 설명 초안과 브랜드·부적절 내용 검사), 대표 이미지 생성(상품 정보 → 카테고리 스타일 이미지 1장)으로 나뉜다.
   AI는 기업이 입력한 사실(가격·용량 등)을 바꾸지 않고, 검사에 걸린 초안을 다시 만들지 않는다.
   근거: ADR-013(202 + 작업 조회), ADR-014(금지어 초안 재생성 없음), ADR-017(입력 보호), ADR-072(대표 이미지 생성), AI 서버 API 명세서 §5,
   ai 저장소 ADR 2026-11-05 상품 설명 초안 생성(ROC-89), 2026-11-12 대표 이미지 생성(ROC-300)
@@ -47,7 +47,7 @@ Feature: AI 상품 등록 도우미
 
   # 설계 기법: 상태 변화 (AI COMPLETED → 저장 → 결과 변환)
   # 기준: backend가 AI COMPLETED를 처음 받으면 이미지를 저장소에 올리고 productImage(imageType generated, companyId = 요청 기업)를 만든다.
-  #   결과는 { image: { id, url, mimeType }, style, check, attemptNo, remainingRetries }이고 base64는 브라우저에 보내지 않는다(ai ADR 결정 1-3, 4)
+  #   결과는 { image: { id, url, mimeType }, style, attemptNo, remainingRetries }이고(check 없음, 검사 제거 ADR 영향) base64는 브라우저에 보내지 않는다(ai ADR 결정 1-3, 4)
   @TC-AIREG-021 @P2 @FR-020 @BE @todo
   Scenario: 생성이 끝나면 이미지를 기업 K의 생성 이미지로 저장하고 결과에는 이미지 주소만 준다
     Given 기업 K가 생성 그룹 G1으로 요청한 대표 이미지 생성 작업 J1을 AI 서버가 끝냈고
