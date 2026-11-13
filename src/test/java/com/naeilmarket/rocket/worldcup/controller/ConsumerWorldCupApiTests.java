@@ -105,7 +105,7 @@ class ConsumerWorldCupApiTests extends WorldCupApiTestBase {
 	}
 
 	@Test
-	@DisplayName("ROC-288: 항목은 id·title·description·roundSize 네 필드이고 roundSize는 8이다. description이 없으면 null이다")
+	@DisplayName("ROC-288·323: 항목은 id·title·description·roundSize·coverProducts 다섯 필드이고 roundSize는 8이다. description이 없으면 null이다")
 	void itemFields() throws Exception {
 		Company company = company();
 		UUID withDescription = worldCup(company, "소개 있는 월드컵", 1);
@@ -115,7 +115,7 @@ class ConsumerWorldCupApiTests extends WorldCupApiTestBase {
 		String body = listBody("");
 
 		Map<String, Object> first = JsonPath.read(body, "$.items[0]");
-		assertThat(first).containsOnlyKeys("id", "title", "description", "roundSize")
+		assertThat(first).containsOnlyKeys("id", "title", "description", "roundSize", "coverProducts")
 			.containsEntry("id", withDescription.toString())
 			.containsEntry("title", "소개 있는 월드컵")
 			.containsEntry("description", "가장 맛있는 간식은?")
