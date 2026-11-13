@@ -1,0 +1,65 @@
+plugins {
+	id 'java'
+	id 'org.springframework.boot' version '4.1.2'
+	id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.naeilmarket'
+version = '0.0.1-SNAPSHOT'
+description = 'ecommerce project - rocketboyzz'
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(21)
+	}
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	// Prometheus가 읽는 /actuator/prometheus를 만든다(공통 ADR-046, ROC-105). 버전은 Spring Boot BOM이 관리한다.
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
+	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+	implementation 'org.springframework.boot:spring-boot-starter-flyway'
+	// 인증 필터(Spring Security)와 JWT 발급·검증(Nimbus JOSE, HS256). 버전은 Spring Boot BOM이 관리한다(ADR 2026-10-29-jwt-auth).
+	implementation 'org.springframework.boot:spring-boot-starter-security'
+	implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
+	implementation 'org.springframework.boot:spring-boot-starter-validation'
+	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	implementation 'org.flywaydb:flyway-database-postgresql'
+	// 상품 이미지 S3 저장(ADR 2026-10-29-product-image-upload). Spring Boot BOM이 관리하지 않아 AWS SDK BOM으로 버전을 맞춘다.
+	implementation platform('software.amazon.awssdk:bom:2.57.6')
+	// 비동기 HTTP 클라이언트(netty)는 쓰지 않는다. 동기 S3Client는 기본 apache5-client를 쓴다.
+	implementation('software.amazon.awssdk:s3') {
+		exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+	}
+	// 비밀번호 scrypt 해시(SCryptPasswordEncoder). spring-boot-starter-security에도 들어 있지만 직접 쓰는 모듈이라 남긴다.
+	implementation 'org.springframework.security:spring-security-crypto'
+	developmentOnly 'org.springframework.boot:spring-boot-devtools'
+	runtimeOnly 'org.postgresql:postgresql'
+	// SCryptPasswordEncoder가 쓰는 scrypt 구현. Spring Boot BOM이 버전을 관리하지 않아 직접 지정한다.
+	runtimeOnly 'org.bouncycastle:bcprov-jdk18on:1.86'
+	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+	testImplementation 'org.testcontainers:testcontainers-postgresql'
+	// .feature 시나리오를 JUnit Platform에서 실행한다(ADR-024). Cucumber 8은 Spring 7·JUnit 6 기준이다.
+	testImplementation platform('io.cucumber:cucumber-bom:8.0.4')
+	testImplementation 'io.cucumber:cucumber-java'
+	testImplementation 'io.cucumber:cucumber-spring'
+	testImplementation 'io.cucumber:cucumber-junit-platform-engine'
+	testImplementation 'org.junit.platform:junit-platform-suite'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+	// @todo 시나리오는 아직 구현 전이라 기본 실행에서 뺀다(ADR-024). -Dcucumber.filter.tags로 바꿔 실행할 수 있다.
+	systemProperty 'cucumber.filter.tags', System.getProperty('cucumber.filter.tags', 'not @todo')
+}
