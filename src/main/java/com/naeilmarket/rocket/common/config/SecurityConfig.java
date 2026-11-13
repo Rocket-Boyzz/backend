@@ -88,6 +88,7 @@ public class SecurityConfig {
 			PathPatternRequestMatcher.pathPattern("/api/v1/hello/**"),
 			PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/actuator/health/**"),
 			// Prometheus가 토큰 없이 읽는다(공통 ADR-046 결정 7, ROC-105). 외부 차단은 infra(nginx)가 맡는다(ADR-054).
+			// 엔드포인트는 ACTUATOR_EXPOSURE로 켠 환경에만 있고, 기본 설정에서는 이 경로가 404다(ROC-326).
 			PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/actuator/prometheus")));
 
 	@Bean

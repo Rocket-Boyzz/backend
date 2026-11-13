@@ -41,9 +41,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Boot 4는 테스트에서 메트릭 내보내기를 꺼 두므로 {@link AutoConfigureMetrics}를 붙여야 이 경로가 열린다. 요청 수·오류 수·응답 시간은
  * 테스트 전용 컨트롤러({@code /test/metrics/...})를 불러 만든 뒤, 다른 테스트가 만든 값과 섞이지 않게 이 경로의 {@code uri} 라벨만 본다.
  * </p>
+ * <p>
+ * prometheus는 기본으로 노출하지 않으므로(ROC-326) 배포 환경처럼 {@code ACTUATOR_EXPOSURE}로 켠 설정에서 확인한다. 기본 설정에서 막히는지는
+ * {@link ActuatorExposureApiTests}가 본다.
+ * </p>
  * TC 시나리오 없음: ROC-105 — 정상·실패 요청 뒤 요청 수·오류·응답 시간 메트릭을 /actuator/prometheus에서 확인한다.
  */
-@SpringBootTest
+@SpringBootTest(properties = "ACTUATOR_EXPOSURE=health,info,prometheus")
 @AutoConfigureMockMvc
 @AutoConfigureMetrics
 @Import({ TestcontainersConfiguration.class, PrometheusMetricsApiTests.MetricsProbeController.class })
