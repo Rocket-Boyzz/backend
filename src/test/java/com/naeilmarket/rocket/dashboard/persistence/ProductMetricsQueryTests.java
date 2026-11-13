@@ -25,6 +25,7 @@ import com.naeilmarket.rocket.dashboard.MetricsTestData;
 import com.naeilmarket.rocket.dashboard.MetricsTestData.TestProduct;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CategoryBaselineCounts;
 import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.CoreCounts;
+import com.naeilmarket.rocket.dashboard.persistence.ProductMetricsQuery.PriceRatingCounts;
 import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
 
 import static com.naeilmarket.rocket.dashboard.MetricsTestData.kst;
@@ -242,6 +243,64 @@ class ProductMetricsQueryTests {
 		String text = String.join("\n", plan);
 		assertThat(text).as(text).doesNotContain("Seq Scan");
 		assertThat(Pattern.compile(Pattern.quote(INDEX)).matcher(text).results().count()).as(text).isEqualTo(1);
+	}
+
+	private static final String ITEM_PRODUCT_INDEX = "virtualOrderItem_productId_idx";
+
+	private static final String ITEM_PK = "virtualOrderItem_pkey";
+
+	private static final String PRICE_RATING_PK = "priceRating_pkey";
+
+	private static final String ORDER_PK = "virtualOrder_pkey";
+
+	private static final String ORDER_CREATED_AT_INDEX = "virtualOrder_consumerId_createdAt_idx";
+
+	@Test
+	@DisplayName("ROC-317: 순차 탐색을 끄면(enable_seqscan = off) 가격 평가 분포 SQL은 품목·평가·주문 세 표를 모두 인덱스로 찾는 계획이 있다(기본 계획의 평가 표 읽기는 보지 않는다)")
+	void priceRatingsSqlHasIndexPathWhenSeqScanIsOff() {
+		List<String> plan = new TransactionTemplate(this.transactionManager).execute((status) -> {
+			this.jdbc.execute("set local enable_seqscan = off");
+			return this.jdbc.queryForList("explain " + ProductMetricsQuery.priceRatingsSql(), String.class,
+					UUID.randomUUID(), OffsetDateTime.parse("2026-10-25T15:00:00Z"),
+					OffsetDateTime.parse("2026-11-08T15:00:00Z"));
+		});
+
+		String text = String.join("\n", plan);
+		assertThat(text).as(text).doesNotContain("Seq Scan");
+		assertThat(text).as(text).contains(PRICE_RATING_PK);
+		// 품목은 상품 인덱스나 기본 키 중 하나다. 행이 적은 테스트 DB에서는 앞선 테스트가 넣은 데이터에 따라 플래너가 주문 쪽에서 시작해 기본 키로 품목을 찾기도 한다
+		assertThat(text).as(text).containsAnyOf(ITEM_PRODUCT_INDEX, ITEM_PK);
+		// 이 테스트는 순차 탐색을 끈 강제 계획에서 "세 표 모두 인덱스로 찾을 수 있다"만 본다. 기본 설정의 계획은 다르다(평가 표를 한 번 읽을 수 있다, ADR 2026-11-12-price-survey §7).
+		// 주문은 기본 키나 (consumerId, createdAt) 인덱스 중 플래너가 행 수 추정으로 고른 쪽이다. 행이 적은 테스트 DB에서는 후자가 나온다(기본 키만 요구하면 실패한다)
+		assertThat(text).as(text).containsAnyOf(ORDER_PK, ORDER_CREATED_AT_INDEX);
+	}
+
+	@Test
+	@DisplayName("ROC-317: 가격 평가 분포 SQL은 이 상품의 평가를 답별로 센다. 주문 시각이 기간 안(시작 이상·끝 미만)인 것만 세고 평가 제출 시각·이벤트·다른 상품 평가는 보지 않는다")
+	void priceRatingsCountsByAnswerWithinOrderPeriod() {
+		MetricsTestData data = new MetricsTestData(this.jdbc);
+		TestProduct product = data.insertListedProduct(data.insertCompany(), kst(DAY.minusDays(1), LocalTime.NOON));
+		TestProduct other = data.insertListedProduct(data.insertCompany(), kst(DAY.minusDays(1), LocalTime.NOON));
+		Instant start = kst(DAY, LocalTime.MIDNIGHT);
+		Instant end = kst(DAY.plusDays(1), LocalTime.MIDNIGHT);
+		Instant rated = kst(DAY.plusDays(5), LocalTime.NOON);
+		// 기간 안: 시작 정각·한낮·끝 1초 전. 평가는 기간 뒤에 제출했다
+		data.rate(data.purchaseOrder(product, data.insertConsumer(), start), product, "expensive", rated);
+		data.rate(data.orderWithoutPurchaseEvent(product, data.insertConsumer(), kst(DAY, LocalTime.NOON)), product,
+				"fair", rated);
+		data.rate(data.purchaseOrder(product, data.insertConsumer(), end.minusSeconds(1)), product, "fair", rated);
+		// 기간 밖: 시작 1초 전·끝 정각(미만이라 제외). 평가는 기간 안에 제출했다
+		data.rate(data.purchaseOrder(product, data.insertConsumer(), start.minusSeconds(1)), product, "cheap", start);
+		data.rate(data.purchaseOrder(product, data.insertConsumer(), end), product, "cheap", start);
+		// 다른 상품의 평가와 평가하지 않은 주문
+		data.rate(data.purchaseOrder(other, data.insertConsumer(), kst(DAY, LocalTime.NOON)), other, "cheap", start);
+		data.purchaseOrder(product, data.insertConsumer(), kst(DAY, LocalTime.NOON));
+
+		PriceRatingCounts counts = new ProductMetricsQuery(this.jdbc).countPriceRatings(product.id(), start, end);
+
+		assertThat(counts).isEqualTo(new PriceRatingCounts(1, 2, 0));
+		assertThat(new ProductMetricsQuery(this.jdbc).countPriceRatings(UUID.randomUUID(), start, end))
+			.isEqualTo(PriceRatingCounts.NONE);
 	}
 
 }

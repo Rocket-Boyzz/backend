@@ -38,6 +38,8 @@ import com.naeilmarket.rocket.dashboard.service.MetricsUnit;
  * 수집 점검({@link #countBuyersWithoutView}, ROC-138)은 기간 안 조회 없이 구매한 고유 소비자를 센다.
  * 카테고리 비교({@link #countCategoryBaseline}, ROC-199)는 같은 세부 카테고리 비교 상품의 상품별 고유 수를 합한다. 이 SQL만 상품 하나가 아니라 카테고리의 이벤트를
  * 읽으므로 {@code behaviorEvent ("categoryId", "eventType", "occurredAt")} 인덱스를 탄다.
+ * 가격 평가 분포({@link #countPriceRatings}, ROC-317)만 {@code behaviorEvent}가 아니라 {@code priceRating}을 읽는다(평가는 행동 이벤트가 아니다, ADR
+ * 2026-11-12-price-rating).
  */
 @Repository
 public class ProductMetricsQuery {
@@ -224,6 +226,30 @@ public class ProductMetricsQuery {
 			from "perProduct"
 			""";
 
+	/**
+	 * 가격 평가 분포(FR-039, ROC-317, ADR 2026-11-12-price-survey): 이 상품의 평가({@code priceRating})를 답별로 센다. 평가 행 수(주문 품목 단위)이고 고유
+	 * 소비자로 줄이지 않는다. 기간 기준은 평가 제출 시각({@code priceRating."createdAt"})이 아니라 <b>주문 시각</b>({@code virtualOrder."createdAt"})이다.
+	 * <ul>
+	 * <li>경로: 주문 품목의 상품 인덱스({@code virtualOrderItem_productId_idx})로 이 상품의 품목을 찾고, 평가는 기본 키 {@code ("virtualOrderId",
+	 * "productId")}로, 주문은 인덱스로 잇는 계획이 있다(순차 탐색을 끈 상태에서 확인). 다만 기본 설정의 계획은 평가 표를 한 번 읽는다(Seq Scan, 상품 ID 필터).
+	 * 평가 표만으로는 상품 ID로 찾을 인덱스가 없다(기본 키가 주문 ID로 시작한다). 합성 데이터(주문 30만·품목 11.7만·평가 약 3.5만, 상품 300개)에서 약 10ms였다. 평가가 수십만
+	 * 건 규모가 되면 {@code priceRating ("productId", "virtualOrderId")} 인덱스(V18)를 다시 판단한다. 조건 컬럼에 함수·형 변환을 씌우지 않는다.</li>
+	 * <li>{@code count(*) filter}로 세 답을 한 번에 센다. 평가가 없으면 행은 하나이고 모두 0이다.</li>
+	 * <li>{@code consumer} 표와 조인하지 않는다(탈퇴한 소비자의 평가도 센다). 소비자·주문 ID는 돌려주지 않는다.</li>
+	 * </ul>
+	 */
+	private static final String PRICE_RATINGS_SQL = """
+			select count(*) filter (where r.rating = 'expensive') as expensive,
+			       count(*) filter (where r.rating = 'fair') as fair,
+			       count(*) filter (where r.rating = 'cheap') as cheap
+			from "virtualOrderItem" i
+			join "priceRating" r on r."virtualOrderId" = i."virtualOrderId" and r."productId" = i."productId"
+			join "virtualOrder" o on o.id = i."virtualOrderId"
+			where i."productId" = ?
+			  and o."createdAt" >= ?
+			  and o."createdAt" < ?
+			""";
+
 	/** {@code grouping("ageGroup", gender)} 값. */
 	private static final int GROUPED_BY_BOTH = 0;
 
@@ -317,6 +343,22 @@ public class ProductMetricsQuery {
 		return Objects.requireNonNull(counts);
 	}
 
+	/**
+	 * 상품 하나의 가격 평가 답별 수(ROC-317). 주문 시각이 기간 안인 주문 품목의 평가만 센다. 평가가 없으면 모두 0이다.
+	 * @param fromInclusive 주문 시각이 이 시각 이상
+	 * @param toExclusive 주문 시각이 이 시각 미만
+	 */
+	public PriceRatingCounts countPriceRatings(UUID productId, Instant fromInclusive, Instant toExclusive) {
+		PriceRatingCounts counts = this.jdbc.queryForObject(PRICE_RATINGS_SQL,
+				(rs, rowNum) -> new PriceRatingCounts(rs.getLong("expensive"), rs.getLong("fair"), rs.getLong("cheap")),
+				productId, utc(fromInclusive), utc(toExclusive));
+		return Objects.requireNonNull(counts);
+	}
+
+	static String priceRatingsSql() {
+		return PRICE_RATINGS_SQL;
+	}
+
 	static String coreSql() {
 		return CORE_SQL;
 	}
@@ -404,6 +446,24 @@ public class ProductMetricsQuery {
 
 		/** 비교 상품에 이벤트가 없을 때. */
 		public static final CategoryBaselineCounts NONE = new CategoryBaselineCounts(0, 0, 0, 0, 0);
+
+	}
+
+	/**
+	 * 가격 평가 분포의 답별 수(ROC-317). 기간 기준은 주문 시각이다. 소비자·주문 ID 같은 개인 단위 값은 없다.
+	 * @param expensive {@code rating = 'expensive'} 평가 수
+	 * @param fair {@code rating = 'fair'} 평가 수
+	 * @param cheap {@code rating = 'cheap'} 평가 수
+	 */
+	public record PriceRatingCounts(long expensive, long fair, long cheap) {
+
+		/** 계산할 기간이 없을 때(운영 기간과 겹치지 않음). */
+		public static final PriceRatingCounts NONE = new PriceRatingCounts(0, 0, 0);
+
+		/** 세 수의 합. */
+		public long responses() {
+			return this.expensive + this.fair + this.cheap;
+		}
 
 	}
 

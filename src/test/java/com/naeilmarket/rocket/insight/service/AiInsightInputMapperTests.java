@@ -26,6 +26,7 @@ import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.KeyTargetGap;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PeriodInterval;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Previous;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PricePosition;
+import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.PriceSurvey;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Proposed;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Range;
 import com.naeilmarket.rocket.dashboard.dto.ProductMetricsResponse.Sample;
@@ -58,6 +59,10 @@ class AiInsightInputMapperTests {
 	private static final LocalDate OCT_19 = LocalDate.of(2026, 10, 19);
 
 	private static final LocalDate OCT_26 = LocalDate.of(2026, 10, 26);
+
+	/** 가격 평가 분포(ROC-317)는 AI 입력에 넣지 않는다. 응답에 값이 있어도 입력이 같아야 하므로 값이 있는 분포를 싣는다. */
+	private static final PriceSurvey PRICE_SURVEY = new PriceSurvey(10, 3, 5, 2, new BigDecimal("0.3"),
+			new BigDecimal("0.5"), new BigDecimal("0.2"), true);
 
 	private static final List<JudgementCard> JUDGEMENTS = List.of(
 			new JudgementCard("sample", "표본 충분도", new Judgement("judgeable", "positive", "판정 가능"),
@@ -783,7 +788,7 @@ class AiInsightInputMapperTests {
 					this.impression, this.pricePosition, this.categoryBaseline,
 					new Sample(new Judgement("judgeable", "positive", "판정 가능"), "표본 판정 가능", "판정 가능"),
 					this.trendIntervals, this.segmentIntervals, this.segmentRatios, this.keyTargetGroups, this.keyTargetGap,
-					JUDGEMENTS);
+					JUDGEMENTS, PRICE_SURVEY);
 			return new ProductMetricsResponse(UUID.randomUUID(), this.range,
 					new CollectionInfo(Instant.parse("2026-10-26T01:00:00Z"), "로그인한 소비자의 상세 조회·가상 구매"), this.core,
 					this.conversionRate, this.trend, this.segments, proposed);

@@ -4,7 +4,7 @@
 - 날짜: 2026-10-29
 - 범위: backend
 - 결정한 사람: Jh A
-- 관련: Jira ROC-102·103·107·108·109·110·113·114·119·121·123·124·125·126·129·130·131·132·137·138·172·173·175·176·178·180·185·186·194·195·196·213·284·286·287·288·289·290·299·312·314, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
+- 관련: Jira ROC-102·103·107·108·109·110·113·114·119·121·123·124·125·126·129·130·131·132·137·138·172·173·175·176·178·180·185·186·194·195·196·213·284·286·287·288·289·290·299·312·314·317, Confluence 데이터 스키마(3538955) · 백엔드 API 명세서(3440715, 초안) · 공통 ADR(4390926), 아래 표의 저장소 ADR
 
 ## 배경
 ROC-102~ROC-132를 구현하면서 Confluence 문서에 없거나 "미정"이던 항목을 정했고, 일부는 문서(초안)와 다르게 구현했다.
@@ -103,6 +103,7 @@ Confluence 원문은 그대로 두고, 아래 목록을 명세 갱신의 기준�
 | §8 `POST /virtual-orders/{virtualOrderId}/price-ratings`(가격 평가 저장) 신설 | 절·API 없음. 요구사항 FR-028·화면 SCR-012와 Jira ROC-314 본문에만 있다 | 소비자 전용. 본문 `{ productId, rating: expensive\|fair\|cheap }`, `Idempotency-Key` 받지 않음. 201 `{ virtualOrderId, productId, rating, createdAt }`, 새 표 `priceRating`(V17)에 저장하고 행동 이벤트는 기록하지 않는다(TC-EVT-002의 `price_rating` 이벤트 거절은 그대로). 확인 순서: 403 `CONSUMER_ONLY` → 401·403 `ACCOUNT_WITHDRAWN` → 400 `INVALID_INPUT`(경로 주문 ID·본문 `productId`·`rating`, 틀린 항목 모두 `details.fields`) → 404 `ORDER_NOT_FOUND` → 403 `FORBIDDEN_ORDER` → 404 `ORDER_ITEM_NOT_FOUND`(주문에 없는 상품) → 400 `PRICE_RATING_NOT_ALLOWED`(기존 상품) → 409 `PRICE_RATING_ALREADY_SUBMITTED`. 두 번째 제출은 값이 같든 다르든 409이고 `details.rating`에 이미 저장된 값. 내려간 상품도 주문 품목이면 평가 가능 | price-rating · ROC-314 |
 | 오류 코드 `ORDER_ITEM_NOT_FOUND`(404)·`PRICE_RATING_NOT_ALLOWED`(400)·`PRICE_RATING_ALREADY_SUBMITTED`(409) | 명세에 없음(Jira ROC-314가 정함) | 문구 "주문에 없는 상품입니다."·"기존 상품은 가격 평가를 할 수 없습니다."·"이미 가격 평가를 제출했습니다." 코드 이름·문구는 제안이고 공통 ADR 확인이 필요하다 | price-rating · ROC-314 |
 | §8 `POST /virtual-orders`·`GET /virtual-orders`·`GET /virtual-orders/{virtualOrderId}` 품목 — `productType`·`priceRating` | 품목 `{ productId, productName, presentedPrice, quantity }`(ROC-309로 `imageUrl`·`productStatus` 추가) | 품목에 `productType`(`existing`·`upcoming`, 장보기 응답과 같은 이름·값)과 `priceRating`(`expensive`·`fair`·`cheap`, 평가하지 않았으면 `null`이고 키는 남음) 추가. 평가한 상품을 화면이 숨기는 데 쓴다(프론트 ROC-315). 같은 키 재생 본문의 `priceRating`은 지금 값이라 처음 201과 다를 수 있다 | price-rating · ROC-314 |
+| §10 `GET /company/products/{productId}/metrics` — 가격 평가 분포 `proposed.priceSurvey` | §10 응답에 없음. 공통 ADR-040 2-4(frontend 제안)가 `proposed.priceSurvey.{responses,expensiveRate}` 형태를 제안했고, 공통 ADR-073 결정 5는 분포 집계·기준 시각·소표본 처리를 ROC-317에서 정하기로 미뤘다 | `proposed` 끝에 `priceSurvey: { responses, expensiveCount, fairCount, cheapCount, expensiveRate, fairRate, cheapRate, smallSample }`(늘 객체). 소비자가 남긴 이 상품의 가격 평가(`priceRating`)를 센다: 기간 기준은 평가 제출 시각이 아니라 주문 시각(`virtualOrder.createdAt`, 고른 기간 = 운영 기간과 겹친 부분)이고 응답 단위는 평가 행 수다. `responses` = 세 수의 합, 각 `Rate` = 답별 수 ÷ `responses`(0~1, `conversionRate`와 같은 반올림, 응답 0건이면 `null`), `smallSample` = `responses` < 설정 `rocket.dashboard.small-sample-price-ratings`(기본 30, 정확히 30건은 `false`, 0건은 `true`). 응답 없음·데이터 없음·운영 기간과 겹치지 않음도 같은 모양(수 0·비율 `null`·`smallSample` `true`). 응답률·가격 인식 지수·카테고리 비교 값은 내지 않고 판정 카드·AI 입력은 바뀌지 않는다. 새 SQL 1개(응답 최대 지표 SQL 9개), 마이그레이션 없음 | price-survey · ROC-317 |
 
 ### AI 서버 API 명세서 (3440724)
 

@@ -9,7 +9,7 @@ import java.util.UUID;
 /**
  * 상품 지표 응답(API 명세서 §10, 지표 정의 초안 ROC-157 7절). 핵심 지표(ROC-134), 일·주 추이 {@code trend}(ROC-135), 고객군
  * {@code segments}(ROC-136)를 싣고, 상품 전체·추이 칸·고객군 칸마다 소표본 여부 {@code smallSample}(ROC-137)을 싣는다. 서버 판정(윌슨 구간,
- * 표본 단계, 핵심 타깃, 기간 추이, 판정 카드)은 {@code proposed}(ROC-138)에 싣는다.
+ * 표본 단계, 핵심 타깃, 기간 추이, 판정 카드)은 {@code proposed}(ROC-138)에 싣고, 가격 평가 분포 {@code proposed.priceSurvey}(FR-039, ROC-317)도 같은 곳에 싣는다.
  *
  * <p>
  * 데이터 없음(기간 안 {@code product_view}·{@code virtual_purchase} 0건, 또는 운영 기간과 겹치지 않음, 초안 5.3절)이면 {@code core} 값은
@@ -121,12 +121,33 @@ public record ProductMetricsResponse(UUID productId, Range range, CollectionInfo
 	 * 없으면 빈 배열
 	 * @param keyTargetGap 핵심 타깃 1·2위 전환율 차이와 근소 판정(ROC-212). 후보가 2개 미만이면 {@code null}이고 키는 남는다
 	 * @param judgements 판정 카드. 늘 5장이고 순서는 sample → category → trend → target → price
+	 * @param priceSurvey 가격 평가 분포(FR-039, ROC-317). 판정 카드·AI 입력과 따로 보여 주기만 하는 값이다. 늘 객체이고 응답이 없거나 데이터 없음이어도 키·모양은 같다
+	 * ({@link PriceSurvey})
 	 */
 	public record Proposed(Interval conversionInterval, Previous previous, Impression impression,
 			PricePosition pricePosition, CategoryBaseline categoryBaseline, Sample sample,
 			List<PeriodInterval> trendIntervals, List<GroupInterval> segmentIntervals,
 			List<SegmentRatio> segmentRatios, List<String> keyTargetGroups, KeyTargetGap keyTargetGap,
-			List<JudgementCard> judgements) {
+			List<JudgementCard> judgements, PriceSurvey priceSurvey) {
+	}
+
+	/**
+	 * 가격 평가 분포(FR-039, 대시보드 SCR-023 "가격 평가 분포" 패널, ROC-317, ADR 2026-11-12-price-survey). 소비자가 주문한 이 테스트 상품의 가격을
+	 * 비싸다·적절하다·싸다로 평가한 결과(ROC-314 {@code priceRating})를 센 값이다. 기간 기준은 평가 제출 시각이 아니라 <b>주문 시각</b>이고, 응답 단위는
+	 * 평가 행 수(주문 품목 단위)다. 개인 단위 값(소비자·주문 ID)과 다른 상품·카테고리 평가는 넣지 않는다.
+	 * @param responses 세 수의 합
+	 * @param expensiveCount {@code expensive}(비싸다) 평가 수
+	 * @param fairCount {@code fair}(적절하다) 평가 수
+	 * @param cheapCount {@code cheap}(싸다) 평가 수
+	 * @param expensiveRate {@code expensiveCount} ÷ {@code responses}(0~1, {@link ProductMetricsResponse#conversionRate()}와 같은 반올림). 응답이
+	 * 없으면 {@code null}
+	 * @param fairRate {@code fairCount} ÷ {@code responses}. 응답이 없으면 {@code null}
+	 * @param cheapRate {@code cheapCount} ÷ {@code responses}. 응답이 없으면 {@code null}
+	 * @param smallSample {@code responses}가 소표본 기준(설정 {@code rocket.dashboard.small-sample-price-ratings}, 기본 30건) 미만이면
+	 * {@code true}. 응답 0건도 {@code true}. 고유 조회자 기준 소표본({@code core.smallSample})과 따로 판단한다
+	 */
+	public record PriceSurvey(long responses, long expensiveCount, long fairCount, long cheapCount,
+			BigDecimal expensiveRate, BigDecimal fairRate, BigDecimal cheapRate, boolean smallSample) {
 	}
 
 	/** 윌슨 95% 구간(0~1). */

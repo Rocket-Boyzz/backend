@@ -1,6 +1,6 @@
 # 상품 지표의 서버 판정 묶음 proposed: 윌슨 구간·표본 단계·핵심 타깃·기간 추이·판정 카드·수집 점검
 
-- 상태: 확정 (저장소 결정. 공통 ADR-029·040은 아직 제안이고, 두 ADR이 정하지 않은 필드 이름·`code` 추가·문구(임시)·임시 규칙·기준값 설정은 이 ADR에서 정했다)
+- 상태: 확정 (저장소 결정. 공통 ADR-029·040은 아직 제안이고, 두 ADR이 정하지 않은 필드 이름·`code` 추가·문구(임시)·임시 규칙·기준값 설정은 이 ADR에서 정했다). 일부 대체됨(→ [2026-11-12-price-survey.md](2026-11-12-price-survey.md)): `proposed.priceSurvey`(가격 평가 분포)
 - 날짜: 2026-11-03 (2026-11-04 ROC-199: 카테고리 비교 `categoryBaseline`과 판정 카드 `category`·`price`를 더해 아래 「범위와 위치」·「판정 카드」·「설정과 기동 검사」·「쿼리와 응답 시간」·「영향」 일부를 대체했다. 새 규칙은 [`2026-11-04-dashboard-category-baseline.md`](2026-11-04-dashboard-category-baseline.md))
 - 범위: backend
 - 결정한 사람: 문주현
@@ -117,7 +117,7 @@ ROC-138(대시보드·AI용 집계 API) 중 "서버 판정 계산"을 구현해�
 모두 ADR-029 제안값이라 코드에 상수로 두지 않는다. 기존 `SmallSampleRule`과 같이 생성자에서 검사한다.
 
 ### 쿼리와 응답 시간
-- (2026-11-04 ROC-199: 카테고리 비교 SQL 1개가 더해져 최대 8개다. 아래는 그 전 설명이다.) 지표 SQL은 최대 7개다(상품·카테고리 조회 제외): core(고유 노출자 포함), trend, 주 칸 trend(`unit=day`이고 데이터가 있을 때만), 직전 칸 core(추이 칸이 2개 이상일 때만, 2026-11-04 `previous.viewRate`), segments, 수집 점검(고유 구매자가 있을 때만), 가격 통계 계산(중량이 있고 세부 카테고리·같은 단위일 때만). 판정으로 늘어난 쿼리는 3개(+ 카테고리 조회 1개)이고 직전 칸 core가 1개 더해졌다. 모두 V1 인덱스를 탄다. 계산은 이미 센 값으로 앱에서 한다(행을 읽어 오지 않는다). 대시보드 3초(NFR-010).
+- (2026-11-04 ROC-199: 카테고리 비교 SQL 1개가 더해져 최대 8개다. 아래는 그 전 설명이다.) 지표 SQL은 최대 7개다(상품·카테고리 조회 제외): core(고유 노출자 포함), trend, 주 칸 trend(`unit=day`이고 데이터가 있을 때만), 직전 칸 core(추이 칸이 2개 이상일 때만, 2026-11-04 `previous.viewRate`), segments, 수집 점검(고유 구매자가 있을 때만), 가격 통계 계산(중량이 있고 세부 카테고리·같은 단위일 때만). 판정으로 늘어난 쿼리는 3개(+ 카테고리 조회 1개)이고 직전 칸 core가 1개 더해졌다. 모두 V1 인덱스를 탄다. 계산은 이미 센 값으로 앱에서 한다(행을 읽어 오지 않는다). 대시보드 3초(NFR-010). (2026-11-12 ROC-317: 가격 평가 분포 SQL 1개가 더해져 최대 9개다. 이 SQL은 `behaviorEvent`가 아니라 `priceRating`을 읽는다, [`2026-11-12-price-survey.md`](2026-11-12-price-survey.md).)
 - 계산 로직은 Spring과 분리된 작은 클래스(`WilsonInterval`, `SampleStageRule`, `KeyTargetRule`, `TrendJudgement`, `CollectionCheckRule`, `JudgementLabels`, `PricePositionCalculator`)에 두고, `ProposedMetricsBuilder`가 묶는다.
 
 ### 응답 시간 측정 (2026-11-03, 대시보드 3초 확인. 가격 위치를 더한 뒤 다시 잼)
