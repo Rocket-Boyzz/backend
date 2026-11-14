@@ -40,7 +40,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * PostgreSQL 17(Testcontainers)까지 거쳐 확인한다. {@code { totalAmount, orderCount }}는 본인 주문 전체의 합(원, 정수)과 주문 수다.
  * 확인 순서는 주문 조회와 같다(ADR 2026-11-02-virtual-order-lookup). 소비자·카테고리·상품·주문은 테스트마다 새로 넣는다.
  */
-@SpringBootTest
+// properties를 StatementCounting을 가져다 쓰는 VirtualOrderItemPriceRatingApiTests와 같게 둬 Spring 컨텍스트와 Postgres 컨테이너를 함께 쓴다. 다르면
+// 하나 더 뜬다. VirtualOrderItemProductApiTests는 StatementCounting을 자기 안에 중첩 선언해 이 둘과 컨텍스트가 다르다(공유 불가).
+@SpringBootTest(properties = "rocket.storage.public-base-url=" + VirtualOrderItemProductApiTests.IMAGE_BASE_URL + "/")
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, VirtualOrderItemProductApiTests.StatementCounting.class })
 class VirtualOrderSummaryApiTests {
