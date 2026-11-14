@@ -28,12 +28,14 @@ import com.naeilmarket.rocket.event.persistence.BehaviorEventRecordResult;
 import com.naeilmarket.rocket.event.persistence.BehaviorEventRecorder;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderRequest;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderSummaryResponse;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderCursor;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderNumberGenerator;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.ListedProduct;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.NewItem;
 import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.OrderRow;
+import com.naeilmarket.rocket.virtualorder.persistence.VirtualOrderStore.OrderSummary;
 import com.naeilmarket.rocket.virtualorder.service.VirtualOrderRequestValidator.OrderLine;
 
 /**
@@ -137,6 +139,20 @@ public class VirtualOrderService {
 			.orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
 		Ownership.requireOrderOwner(account, orderConsumerId);
 		return this.store.findOrder(orderId).orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+	}
+
+	/**
+	 * 소비자 본인 가상 주문 누적 합계와 주문 수(마이페이지 "지킨 돈", 공통 ADR-077 제안, ROC-338, ADR
+	 * 2026-11-14-virtual-order-summary). 기간 구분 없이 본인 주문 전체를 서버가 집계한다. 토큰의 소비자 ID만 조회 조건으로 쓴다
+	 * (NFR-006).
+	 * @throws BusinessException 역할·소비자 상태 오류는 {@link #detail}과 같다(경로 규칙을 거치면 기업·운영자는 그 전에
+	 * {@code CONSUMER_ONLY})
+	 */
+	@Transactional(readOnly = true)
+	public VirtualOrderSummaryResponse summary(AuthenticatedAccount account) {
+		Consumer consumer = checkConsumer(account);
+		OrderSummary summary = this.store.summarize(consumer.getId());
+		return new VirtualOrderSummaryResponse(summary.totalAmount(), summary.orderCount());
 	}
 
 	/**

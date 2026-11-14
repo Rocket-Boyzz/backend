@@ -111,6 +111,7 @@ class RoleAccessApiTests {
 				rule(HttpMethod.GET, "/api/v1/products/" + ID, CONSUMER_OR_OPERATOR),
 				rule(HttpMethod.POST, "/api/v1/virtual-orders", CONSUMER, ErrorCode.CONSUMER_ONLY),
 				rule(HttpMethod.GET, "/api/v1/virtual-orders", CONSUMER, ErrorCode.CONSUMER_ONLY),
+				rule(HttpMethod.GET, "/api/v1/virtual-orders/summary", CONSUMER, ErrorCode.CONSUMER_ONLY),
 				rule(HttpMethod.GET, "/api/v1/virtual-orders/" + ORDER_OF_B, CONSUMER, ErrorCode.CONSUMER_ONLY),
 				rule(HttpMethod.POST, "/api/v1/events", CONSUMER, ErrorCode.CONSUMER_ONLY),
 				rule(HttpMethod.GET, "/api/v1/world-cups", CONSUMER, ErrorCode.CONSUMER_ONLY),
@@ -363,7 +364,7 @@ class RoleAccessApiTests {
 				"/api/v1/operator/product-reviews/{id}", "/api/v1/operator/product-reviews/{id}/approve",
 				"/api/v1/operator/product-reviews/{id}/reject", "/api/v1/company/products",
 				"/api/v1/company/products/{id}", "/api/v1/company/products/{id}/insights", "/api/v1/products",
-				"/api/v1/products/{id}", "/api/v1/virtual-orders", "/api/v1/events", "/api/v1/ai-jobs/{jobId}",
+				"/api/v1/products/{id}", "/api/v1/virtual-orders", "/api/v1/virtual-orders/summary", "/api/v1/events", "/api/v1/ai-jobs/{jobId}",
 				"/api/v1/world-cups", "/api/v1/world-cups/{id}", "/api/v1/world-cups/{id}/results",
 				"/api/v1/company/world-cups", "/api/v1/company/world-cups/{id}/close",
 				"/api/v1/unlisted" })

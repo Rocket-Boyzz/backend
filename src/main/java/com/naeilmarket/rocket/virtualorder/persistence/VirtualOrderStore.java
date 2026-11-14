@@ -159,6 +159,24 @@ public class VirtualOrderStore {
 	}
 
 	/**
+	 * 소비자 본인 주문 전체의 합계와 주문 수를 집계 쿼리 한 번으로 읽는다(ROC-338). 항목을 읽지 않아 N+1이 없다. 주문이 없으면
+	 * {@code coalesce}로 {@code (0, 0)}이다. 인덱스 {@code virtualOrder_consumerId_createdAt_idx}의 첫 컬럼({@code consumerId})으로
+	 * 그 소비자의 주문만 찾고 {@code totalAmount}는 행에서 읽는다(커버링 인덱스는 아니다).
+	 * @param consumerId 토큰의 소비자 ID. 요청 값은 쓰지 않는다
+	 */
+	public OrderSummary summarize(UUID consumerId) {
+		return this.jdbc.queryForObject(
+				"select coalesce(sum(\"totalAmount\"), 0) as total, count(*) as orders from \"virtualOrder\" "
+						+ "where \"consumerId\" = :consumerId",
+				new MapSqlParameterSource("consumerId", consumerId),
+				(rs, rowNum) -> new OrderSummary(rs.getLong("total"), rs.getLong("orders")));
+	}
+
+	/** 소비자의 주문 합계와 주문 수. */
+	public record OrderSummary(long totalAmount, long orderCount) {
+	}
+
+	/**
 	 * 소비자의 주문 행(항목 없음)을 createdAt 내림차순, 같으면 id 내림차순으로 읽는다(keyset). 항목은 부르는 쪽이 페이지를 자른 뒤
 	 * 남은 주문만 {@link #findItems}로 한 번에 읽는다(N+1 없음, 다음 페이지 확인용으로 더 읽은 행의 항목은 읽지 않음).
 	 *
