@@ -18,6 +18,7 @@ import com.naeilmarket.rocket.common.security.AuthenticatedAccount;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderListResponse;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderRequest;
 import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderResponse;
+import com.naeilmarket.rocket.virtualorder.dto.VirtualOrderSummaryResponse;
 import com.naeilmarket.rocket.virtualorder.service.VirtualOrderService;
 import com.naeilmarket.rocket.virtualorder.service.VirtualOrderService.VirtualOrderPage;
 
@@ -57,6 +58,14 @@ public class VirtualOrderController {
 			@RequestParam(required = false) String cursor, @RequestParam(required = false) String size) {
 		VirtualOrderPage page = this.service.list(account, cursor, size);
 		return new VirtualOrderListResponse(page.items(), page.nextCursor());
+	}
+
+	/**
+	 * 본인 주문 누적 합계(ROC-338). 리터럴 경로라 {@code /{virtualOrderId}}보다 먼저 잡혀 주문 ID로 해석(400)되지 않는다.
+	 */
+	@GetMapping("/summary")
+	public VirtualOrderSummaryResponse summary(@AuthenticationPrincipal AuthenticatedAccount account) {
+		return this.service.summary(account);
 	}
 
 	@GetMapping("/{virtualOrderId}")
