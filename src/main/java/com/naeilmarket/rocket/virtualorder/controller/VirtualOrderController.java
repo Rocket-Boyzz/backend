@@ -61,7 +61,7 @@ public class VirtualOrderController {
 	}
 
 	/**
-	 * 본인 주문 누적 합계(ROC-338). 리터럴 경로라 {@code /{virtualOrderId}}보다 먼저 잡혀 주문 ID로 해석(400)되지 않는다.
+	 * 본인 주문 누적 합계(ROC-338). 더 구체적인 리터럴 매핑이라 {@code /{virtualOrderId}}보다 우선한다(선언 순서와 무관). 그래서 주문 ID로 해석(400)되지 않는다.
 	 */
 	@GetMapping("/summary")
 	public VirtualOrderSummaryResponse summary(@AuthenticationPrincipal AuthenticatedAccount account) {

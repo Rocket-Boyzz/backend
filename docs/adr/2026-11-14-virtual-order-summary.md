@@ -17,7 +17,7 @@
 - 쿼리는 집계 한 번이다: `select coalesce(sum("totalAmount"), 0), count(*) from "virtualOrder" where "consumerId" = :consumerId`(`VirtualOrderStore.summarize`). 품목을 읽지 않아 N+1이 없다. 스키마·마이그레이션은 바꾸지 않는다. `virtualOrder_consumerId_createdAt_idx`의 첫 컬럼으로 그 소비자의 행만 찾는다(합계 컬럼은 행에서 읽으므로 커버링 인덱스는 아니다. 아래 확인 필요).
 - 확인 순서는 주문 조회와 같다(2026-11-02-virtual-order-lookup): 역할(경로 규칙 `/virtual-orders/**` 소비자 전용, 기업·운영자 403 `CONSUMER_ONLY`) → 토큰 없음 401 `UNAUTHORIZED` → 토큰의 소비자 행 없음 401 `UNAUTHORIZED` → 탈퇴 403 `ACCOUNT_WITHDRAWN`. 입력(경로·쿼리)이 없어 형식 검사 단계는 없다.
 - 사용자 식별은 토큰의 소비자 ID로만 한다(`Ownership.requireConsumer`, 조회 조건으로 쓴다). 쿼리 파라미터에 `consumerId`를 보내도 무시한다. NFR-006을 지킨다.
-- 경로: `/summary`는 리터럴 매핑이라 `GET /virtual-orders/{virtualOrderId}`보다 먼저 잡힌다. 주문 ID로 해석돼 400 `INVALID_INPUT`이 되지 않는다(테스트로 확인). 서비스는 읽기 전용 트랜잭션이다.
+- 경로: `/summary`는 더 구체적인 리터럴 매핑이라 `GET /virtual-orders/{virtualOrderId}`보다 우선한다(선언 순서와 무관). 주문 ID로 해석돼 400 `INVALID_INPUT`이 되지 않는다(테스트로 확인). 서비스는 읽기 전용 트랜잭션이다.
 - 테스트: `VirtualOrderSummaryApiTests`(합계·주문 수, 0/0, 다른 소비자 제외, 권한·탈퇴, 경로 충돌, SQL 수 = 소비자 확인 1 + 집계 1이고 주문·품목 수와 무관).
 
 ## 고려한 대안
